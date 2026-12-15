@@ -1,0 +1,12 @@
+﻿{
+  "name": "ouch",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Know who says ouch before you ship: blast-radius change control for humans and AI agents, built on Atlassian Forge.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=20" }
+}
