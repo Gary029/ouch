@@ -1,7 +1,8 @@
 // A small in-memory Jira Cloud REST fake: enough of the API for seed.js and graphSource.js.
 // project: 'legacy' (PAY made by the old seed: demo name, no owner property; the default), 'ouch' (owner property set),
 // 'foreign' (someone else's PAY), 'hidden' (a PAY the caller cannot see: GET 404, create 400) or 'none'.
-export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy' } = {}) {
+// currentUser: the account id JQL currentUser() stands for (the caller of a user-context request).
+export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy', currentUser = 'me' } = {}) {
   const fail = (status) => { throw new Error(`Jira request failed (${status})`); };
   const project = {
     key: 'PAY', id: '10000', name: kind === 'foreign' ? 'Payments' : 'Payments (Ouch demo)',
@@ -13,6 +14,7 @@ export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy' } = {}) 
   const issues = new Map();
   let seq = 0;
   const calls = [];
+  const jqls = [];
   const jira = async (path, { method = 'GET', body } = {}) => {
     calls.push(`${method} ${path.split('?')[0]}`);
     const p = path.split('?')[0];
@@ -33,6 +35,20 @@ export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy' } = {}) 
       if (method === 'DELETE') { delete projectProps[m[1]]; return {}; }
     }
     if (method === 'POST' && p === '/rest/api/3/search/jql') {
+      jqls.push(body.jql);
+      // Assignment search: assignee = "<accountId>" | currentUser(), AND statusCategory != Done. Anything else
+      // in an assignee query (for example a broken-out quote) is a JQL error, as in Jira.
+      if (/^assignee /.test(body.jql)) {
+        const am = /^assignee = (?:"([A-Za-z0-9:_-]+)"|currentUser\(\)) AND statusCategory != Done ORDER BY updated DESC$/.exec(body.jql);
+        if (!am) fail(400);
+        const who = am[1] ?? currentUser;
+        return {
+          issues: [...issues.values()]
+            .filter((i) => i.fields.assignee?.accountId === who && i.fields.status?.name !== 'Done')
+            .slice(0, body.maxResults ?? 50)
+            .map((i) => ({ key: i.key, fields: { summary: i.fields.summary } })),
+        };
+      }
       const label = /labels = ([\w-]+)/.exec(body.jql)?.[1];
       return { issues: [...issues.values()].filter((i) => i.fields.labels.includes(label)).map((i) => ({ key: i.key, fields: i.fields })) };
     }
@@ -65,5 +81,5 @@ export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy' } = {}) 
     }
     throw new Error(`fake jira: unhandled ${method} ${path}`);
   };
-  return { jira, issues, calls, created, projectProps, writes: () => calls.filter((c) => !c.startsWith('GET ') && !c.startsWith('POST /rest/api/3/search/jql')), setAssignee(key, assignee) { issues.get(key).fields.assignee = assignee; } };
+  return { jira, issues, calls, jqls, created, projectProps, writes: () => calls.filter((c) => !c.startsWith('GET ') && !c.startsWith('POST /rest/api/3/search/jql')), setAssignee(key, assignee) { issues.get(key).fields.assignee = assignee; }, setStatus(key, name) { issues.get(key).fields.status = { name }; } };
 }

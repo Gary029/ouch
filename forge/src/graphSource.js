@@ -36,7 +36,7 @@ export async function buildGraph(jira, rootKey, { maxDepth = 6, maxIssues = 80 }
   let frontier = [rootKey];
   for (let depth = 0; depth <= maxDepth && frontier.length && issues.size < maxIssues; depth++) {
     const batch = frontier.filter((k) => !issues.has(k)).slice(0, maxIssues - issues.size);
-    const fetched = await Promise.all(batch.map((k) => getIssue(jira, k).catch(() => null)));
+    const fetched = await Promise.all(batch.map((k) => getIssue(jira, k).catch((e) => { if (e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e; return null; })));
     const next = new Set();
     for (const iss of fetched) {
       if (!iss) continue;
@@ -111,6 +111,79 @@ function rebuildAdjacency(g) {
 export const defaultClearance = (issueKey) => ({
   anchors: [issueKey], reach: 1, denyTypes: ['decision', 'customer', 'incident', 'goal'], guardHops: 2,
 });
+
+const KEY_RE = /^[A-Z][A-Z0-9_]{0,9}-\d{1,9}$/;
+/** A Jira work item key, upper-cased, or an error. */
+export function validKey(k) {
+  const key = String(k ?? '').trim().toUpperCase();
+  if (!KEY_RE.test(key)) throw new Error('Not a valid Jira work item key');
+  return key;
+}
+
+// Atlassian account ids look like "557058:0d1e...", "712020:..." or 24 hex digits. Only letters, digits,
+// ':', '_' and '-' are accepted, so an id can never close the quoted JQL string it is placed in.
+const ACCOUNT_RE = /^[A-Za-z0-9:_-]{1,128}$/;
+export function validAccountId(id) {
+  const s = String(id ?? '');
+  if (!ACCOUNT_RE.test(s)) throw new Error('Not a valid Atlassian account id');
+  return s;
+}
+
+/** Most open work items an agent's clearance is anchored on. */
+export const ASSIGNMENT_LIMIT = 20;
+
+const listKeys = (keys) => (keys.length > 5 ? `${keys.slice(0, 5).join(', ')} and ${keys.length - 5} more` : keys.join(', '));
+
+/** Clearance with no anchors: nothing is inside it, so every change an agent makes is outside clearance. */
+export function noAssignment(source, note = 'no assignment found, so every change is outside clearance', extra = {}, settings = null) {
+  return { ...withSettings(defaultClearance(null), settings), anchors: [], basis: { source, note, failClosed: true, ...extra } };
+}
+
+/** defaultClearance with reach, guardHops and denyTypes replaced by resolved settings (settings.js), if given. */
+function withSettings(base, settings) {
+  if (!settings) return base;
+  return { ...base, reach: settings.reach, guardHops: settings.guardHops, denyTypes: [...settings.denyTypes] };
+}
+
+/**
+ * An agent's clearance, anchored on the work it was really given (not on the item being checked):
+ *   taskKey         the work item the agent says it was asked to do (MCP and Rovo). Anchors = that item,
+ *                   if the caller can open it; otherwise fail closed.
+ *   agentAccountId  the agent's account (assignment trigger). Anchors = its open assigned work items.
+ *   neither         the open work items assigned to the calling user (currentUser(): an MCP client or
+ *                   Rovo acts as that user). Read with a user client, this is the caller.
+ *   include         keys known to be assigned already (the item just assigned, which the search index
+ *                   may not show yet).
+ *   settings        resolved clearance settings for the project (settings.js); reach, denyTypes and guardHops
+ *                   are taken from them. Without settings they are those of defaultClearance.
+ * With no assignment found, the anchors
+ * are empty and every change is outside clearance (fail closed). `basis` says which rule applied.
+ * `jira(path, opts)` is the same injected client buildGraph takes.
+ */
+export async function agentClearance(jira, { agentAccountId, taskKey, include = [], limit = ASSIGNMENT_LIMIT, settings = null } = {}) {
+  const base = withSettings(defaultClearance(null), settings);
+  if (taskKey != null && String(taskKey).trim() !== '') {
+    const key = validKey(taskKey);
+    const visible = await jira(`/rest/api/3/issue/${encodeURIComponent(key)}?fields=summary`).then(() => true, () => false);
+    if (!visible) return noAssignment('task', `task ${key} was not found or cannot be opened, so every change is outside clearance`, { taskKey: key }, settings);
+    return { ...base, anchors: [key], basis: { source: 'task', taskKey: key, note: `clearance anchored on ${key}, the work item the agent says it was asked to do` } };
+  }
+  const who = agentAccountId != null && agentAccountId !== '' ? validAccountId(agentAccountId) : null;
+  const source = who ? 'assignee' : 'caller';
+  const cap = Math.min(Math.max(1, Math.trunc(Number(limit)) || ASSIGNMENT_LIMIT), 50);
+  const jql = `assignee = ${who ? `"${who}"` : 'currentUser()'} AND statusCategory != Done ORDER BY updated DESC`;
+  let found;
+  try {
+    const res = await jira('/rest/api/3/search/jql', { method: 'POST', body: { jql, fields: ['summary'], maxResults: cap } });
+    found = (res.issues || []).map((i) => i.key).filter((k) => KEY_RE.test(String(k)));
+  } catch {
+    return noAssignment(source, 'the assignment could not be read, so every change is outside clearance', who ? { accountId: who } : {}, settings);
+  }
+  const anchors = [...new Set([...[].concat(include).map(validKey), ...found])].slice(0, cap);
+  if (!anchors.length) return noAssignment(source, undefined, who ? { accountId: who } : {}, settings);
+  const whose = who ? 'the agent' : 'the calling user (the agent acts as that user)';
+  return { ...base, anchors, basis: { source, ...(who ? { accountId: who } : {}), note: `clearance anchored on ${listKeys(anchors)}, assigned to ${whose}` } };
+}
 
 /** Labelled site: code and services carry impact. Unlabelled site (no code or service nodes): work items do too. */
 export function conduitsFor(graph) {

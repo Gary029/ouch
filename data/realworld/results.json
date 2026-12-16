@@ -1,0 +1,6074 @@
+{
+ "data": {
+  "fetched": 13656,
+  "oldLinked": 1752,
+  "dropped": {
+   "otherProject": 271,
+   "afterWindow": 615,
+   "missingInRange": 827
+  },
+  "incidentLike": 3814,
+  "bugs": 11517,
+  "components": 112,
+  "withComponent": 12946,
+  "withLink": 8745,
+  "linkEntries": {
+   "Relates": 11345,
+   "Blocks": 1672,
+   "Problem/Incident": 4054,
+   "PartOf": 1353,
+   "Duplicate": 2658,
+   "Issue split": 325
+  },
+  "causesPairs": 1331,
+  "workChanges": 332,
+  "workByType": {
+   "Task": 197,
+   "New Feature": 103,
+   "Technical task": 32
+  },
+  "bugFixChanges": 2083
+ },
+ "q1": {
+  "A": {
+   "changes": 332,
+   "perHop": [
+    {
+     "hop": 1,
+     "nodes": {
+      "n": 332,
+      "mean": 3.3,
+      "median": 2,
+      "p90": 5,
+      "max": 45,
+      "zero": 0
+     },
+     "high": {
+      "n": 332,
+      "mean": 0.4,
+      "median": 0,
+      "p90": 1,
+      "max": 7,
+      "zero": 254
+     }
+    },
+    {
+     "hop": 2,
+     "nodes": {
+      "n": 332,
+      "mean": 89.8,
+      "median": 62,
+      "p90": 203,
+      "max": 215,
+      "zero": 0
+     },
+     "high": {
+      "n": 332,
+      "mean": 86.8,
+      "median": 58,
+      "p90": 200,
+      "max": 207,
+      "zero": 4
+     }
+    },
+    {
+     "hop": 3,
+     "nodes": {
+      "n": 332,
+      "mean": 89.8,
+      "median": 62,
+      "p90": 203,
+      "max": 215,
+      "zero": 0
+     },
+     "high": {
+      "n": 332,
+      "mean": 86.8,
+      "median": 58,
+      "p90": 200,
+      "max": 207,
+      "zero": 4
+     }
+    },
+    {
+     "hop": 4,
+     "nodes": {
+      "n": 332,
+      "mean": 89.8,
+      "median": 62,
+      "p90": 203,
+      "max": 215,
+      "zero": 0
+     },
+     "high": {
+      "n": 332,
+      "mean": 86.8,
+      "median": 58,
+      "p90": 200,
+      "max": 207,
+      "zero": 4
+     }
+    }
+   ],
+   "truncated": 57,
+   "noComponent": 0,
+   "isolated": 0
+  },
+  "B": {
+   "changes": 332,
+   "perHop": [
+    {
+     "hop": 1,
+     "nodes": {
+      "n": 332,
+      "mean": 2.1,
+      "median": 1,
+      "p90": 4,
+      "max": 44,
+      "zero": 92
+     },
+     "high": {
+      "n": 332,
+      "mean": 0.4,
+      "median": 0,
+      "p90": 1,
+      "max": 7,
+      "zero": 254
+     }
+    },
+    {
+     "hop": 2,
+     "nodes": {
+      "n": 332,
+      "mean": 13.6,
+      "median": 2,
+      "p90": 36,
+      "max": 145,
+      "zero": 92
+     },
+     "high": {
+      "n": 332,
+      "mean": 4.5,
+      "median": 0,
+      "p90": 4,
+      "max": 78,
+      "zero": 189
+     }
+    },
+    {
+     "hop": 3,
+     "nodes": {
+      "n": 332,
+      "mean": 20.8,
+      "median": 3,
+      "p90": 61,
+      "max": 190,
+      "zero": 92
+     },
+     "high": {
+      "n": 332,
+      "mean": 6.2,
+      "median": 1,
+      "p90": 12,
+      "max": 80,
+      "zero": 156
+     }
+    },
+    {
+     "hop": 4,
+     "nodes": {
+      "n": 332,
+      "mean": 31.4,
+      "median": 3,
+      "p90": 110,
+      "max": 353,
+      "zero": 92
+     },
+     "high": {
+      "n": 332,
+      "mean": 8.8,
+      "median": 1,
+      "p90": 28,
+      "max": 81,
+      "zero": 145
+     }
+    }
+   ],
+   "truncated": 0,
+   "noComponent": 0,
+   "isolated": 92
+  }
+ },
+ "q2": {
+  "A": {
+   "changesWithRegression": 77,
+   "afterCutoff": {
+    "pairs": 100,
+    "hit": 62,
+    "hitPct": 62
+   },
+   "rankOfHit": {
+    "n": 247,
+    "mean": 89.4,
+    "median": 76,
+    "p90": 201,
+    "max": 208,
+    "zero": 0,
+    "top10": 10
+   },
+   "pairs": 312,
+   "pairsWithFootprint": 310,
+   "bugCreatedBeforeCutoff": 212,
+   "pairsHit": 247,
+   "pairsHitPct": 79.2,
+   "changesAnyHit": 58,
+   "changesAnyHitPct": 75.3,
+   "byHop": {
+    "1": 245,
+    "2": 2
+   },
+   "byKind": {
+    "component": 241,
+    "linked issue": 6
+   },
+   "baseline": {
+    "later": 42094,
+    "hits": 2999,
+    "withFootprint": 40710,
+    "hitPct": 7.1
+   }
+  },
+  "B": {
+   "changesWithRegression": 77,
+   "afterCutoff": {
+    "pairs": 100,
+    "hit": 13,
+    "hitPct": 13
+   },
+   "rankOfHit": {
+    "n": 27,
+    "mean": 11.9,
+    "median": 4,
+    "p90": 30,
+    "max": 50,
+    "zero": 0,
+    "top10": 18
+   },
+   "pairs": 312,
+   "pairsWithFootprint": 237,
+   "bugCreatedBeforeCutoff": 212,
+   "pairsHit": 27,
+   "pairsHitPct": 8.7,
+   "changesAnyHit": 19,
+   "changesAnyHitPct": 24.7,
+   "byHop": {
+    "1": 17,
+    "2": 5,
+    "3": 5
+   },
+   "byKind": {
+    "linked issue": 27
+   },
+   "baseline": {
+    "later": 42094,
+    "hits": 222,
+    "withFootprint": 19555,
+    "hitPct": 0.5
+   }
+  },
+  "A_createdCutoff": {
+   "changesWithRegression": 77,
+   "afterCutoff": {
+    "pairs": 311,
+    "hit": 246,
+    "hitPct": 79.1
+   },
+   "rankOfHit": null,
+   "pairs": 312,
+   "pairsWithFootprint": 310,
+   "bugCreatedBeforeCutoff": 1,
+   "pairsHit": 246,
+   "pairsHitPct": 78.8,
+   "changesAnyHit": 58,
+   "changesAnyHitPct": 75.3,
+   "byHop": {
+    "1": 244,
+    "2": 2
+   },
+   "byKind": {
+    "component": 241,
+    "linked issue": 5
+   },
+   "baseline": {
+    "later": 44543,
+    "hits": 3116,
+    "withFootprint": 43038,
+    "hitPct": 7
+   }
+  },
+  "A_noLinks": {
+   "changesWithRegression": 77,
+   "afterCutoff": {
+    "pairs": 100,
+    "hit": 61,
+    "hitPct": 61
+   },
+   "rankOfHit": null,
+   "pairs": 312,
+   "pairsWithFootprint": 310,
+   "bugCreatedBeforeCutoff": 212,
+   "pairsHit": 243,
+   "pairsHitPct": 77.9,
+   "changesAnyHit": 56,
+   "changesAnyHitPct": 72.7,
+   "byHop": {
+    "1": 241,
+    "2": 2
+   },
+   "byKind": {
+    "component": 241,
+    "linked issue": 2
+   },
+   "baseline": {
+    "later": 42094,
+    "hits": 2974,
+    "withFootprint": 40710,
+    "hitPct": 7.1
+   }
+  },
+  "bugFixes_A": {
+   "changesWithRegression": 150,
+   "afterCutoff": {
+    "pairs": 217,
+    "hit": 173,
+    "hitPct": 79.7
+   },
+   "rankOfHit": null,
+   "pairs": 245,
+   "pairsWithFootprint": 243,
+   "bugCreatedBeforeCutoff": 28,
+   "pairsHit": 197,
+   "pairsHitPct": 80.4,
+   "changesAnyHit": 125,
+   "changesAnyHitPct": 83.3,
+   "byHop": {
+    "1": 197
+   },
+   "byKind": {
+    "component": 195,
+    "linked issue": 2
+   },
+   "baseline": {
+    "later": 83506,
+    "hits": 9568,
+    "withFootprint": 80688,
+    "hitPct": 11.5
+   }
+  },
+  "bugFixes_B": {
+   "changesWithRegression": 150,
+   "afterCutoff": {
+    "pairs": 217,
+    "hit": 20,
+    "hitPct": 9.2
+   },
+   "rankOfHit": null,
+   "pairs": 245,
+   "pairsWithFootprint": 83,
+   "bugCreatedBeforeCutoff": 28,
+   "pairsHit": 27,
+   "pairsHitPct": 11,
+   "changesAnyHit": 23,
+   "changesAnyHitPct": 15.3,
+   "byHop": {
+    "1": 22,
+    "2": 4,
+    "3": 1
+   },
+   "byKind": {
+    "linked issue": 27
+   },
+   "baseline": {
+    "later": 83506,
+    "hits": 374,
+    "withFootprint": 38422,
+    "hitPct": 0.4
+   }
+  }
+ },
+ "q3": {
+  "A": {
+   "changes": 332,
+   "human": {
+    "pass": 12,
+    "warn": 31,
+    "stop": 289
+   },
+   "agent": {
+    "pass": 4,
+    "warn": 0,
+    "stop": 328
+   },
+   "agentBreach": 328,
+   "humanScore": {
+    "n": 332,
+    "mean": 91.1,
+    "median": 100,
+    "p90": 100,
+    "max": 100,
+    "zero": 0
+   },
+   "humanMatchedIncident": 0
+  },
+  "B": {
+   "changes": 332,
+   "human": {
+    "pass": 202,
+    "warn": 60,
+    "stop": 70
+   },
+   "agent": {
+    "pass": 144,
+    "warn": 33,
+    "stop": 155
+   },
+   "agentBreach": 143,
+   "humanScore": {
+    "n": 332,
+    "mean": 34.7,
+    "median": 17,
+    "p90": 98,
+    "max": 100,
+    "zero": 92
+   },
+   "humanMatchedIncident": 61
+  },
+  "AV": {
+   "changes": 332,
+   "human": {
+    "pass": 5,
+    "warn": 30,
+    "stop": 297
+   },
+   "agent": {
+    "pass": 0,
+    "warn": 0,
+    "stop": 332
+   },
+   "agentBreach": 332,
+   "humanScore": {
+    "n": 332,
+    "mean": 92.9,
+    "median": 100,
+    "p90": 100,
+    "max": 100,
+    "zero": 0
+   },
+   "humanMatchedIncident": 0
+  }
+ },
+ "examples": {
+  "MDEV-31856": {
+   "A": {
+    "summary": "use ephemeral ssl certificates",
+    "components": [
+     "SSL"
+    ],
+    "radius": 27,
+    "counts": {
+     "incident": 24,
+     "service": 1,
+     "work": 2
+    },
+    "truncated": false,
+    "reasons": [
+     "Reaches MDEV-26015 Remove DH param stuff in 2 hop(s)",
+     "Reaches MDEV-26236 ssl_8k_key test fails on x86 in 2 hop(s)",
+     "Reaches MDEV-26913 Long-running commit on Galera cluster in 2 hop(s)"
+    ],
+    "topHits": [
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-26015 Remove DH param stuff",
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "component SSL",
+       "MDEV-26015 Remove DH param stuff"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-26236 ssl_8k_key test fails on x86",
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "component SSL",
+       "MDEV-26236 ssl_8k_key test fails on x86"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-26913 Long-running commit on Galera cluster",
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "component SSL",
+       "MDEV-26913 Long-running commit on Galera cluster"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-27236 mysql_upgrade crashes server process",
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "component SSL",
+       "MDEV-27236 mysql_upgrade crashes server process"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-27531 Compilation errors upon building with bundled SSL",
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "component SSL",
+       "MDEV-27531 Compilation errors upon building with bundled SSL"
+      ]
+     }
+    ],
+    "agentBreach": {
+     "reason": "reaches incident \"MDEV-26015 Remove DH param stuff\" in 2 hop(s)",
+     "path": [
+      "MDEV-31856 use ephemeral ssl certificates",
+      "component SSL",
+      "MDEV-26015 Remove DH param stuff"
+     ]
+    },
+    "regressions": [
+     {
+      "bug": "MDEV-32210",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 3,
+      "hit": {
+       "id": "comp:SSL",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 25,
+      "radius": 27,
+      "summary": "Ephemeral certificate missing DN",
+      "components": [
+       "SSL"
+      ],
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "component SSL"
+      ]
+     },
+     {
+      "bug": "MDEV-32229",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 3,
+      "hit": {
+       "id": "comp:SSL",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 25,
+      "radius": 27,
+      "summary": "Memory leaks while using ephemeral certificates",
+      "components": [
+       "SSL"
+      ],
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "component SSL"
+      ]
+     },
+     {
+      "bug": "MDEV-33430",
+      "bugPriority": "Blocker",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 4,
+      "hit": {
+       "id": "comp:SSL",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 25,
+      "radius": 27,
+      "summary": "Command line client error  ERROR 2026 (HY000): TLS/SSL error: Server certificate validatio",
+      "components": [
+       "Platform Windows",
+       "Scripts & Clients",
+       "SSL"
+      ],
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "component SSL"
+      ]
+     },
+     {
+      "bug": "MDEV-33592",
+      "bugPriority": "Blocker",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 27,
+      "summary": "Self-signed certificates are x509 Version 1, which are rejected by some TLS libraries",
+      "components": [
+       "Server"
+      ],
+      "path": null
+     }
+    ]
+   },
+   "B": {
+    "summary": "use ephemeral ssl certificates",
+    "components": [
+     "SSL"
+    ],
+    "radius": 4,
+    "counts": {
+     "incident": 2,
+     "work": 2
+    },
+    "truncated": false,
+    "reasons": [
+     "Same path as MDEV-32473 MariaBackup requires disable-ssl-verify-server-cert (100% of its path)",
+     "Reaches MDEV-32210 Ephemeral certificate missing DN in 2 hop(s)",
+     "Reaches MDEV-32473 MariaBackup requires disable-ssl-verify-server-cert in 2 hop(s)"
+    ],
+    "topHits": [
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-32210 Ephemeral certificate missing DN",
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "MDEV-31855 validate ssl certificates using client password",
+       "MDEV-32210 Ephemeral certificate missing DN"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-32473 MariaBackup requires disable-ssl-verify-server-cert",
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "MDEV-31857 enable --ssl-verify-server-cert by default",
+       "MDEV-32473 MariaBackup requires disable-ssl-verify-server-cert"
+      ]
+     },
+     {
+      "hops": 1,
+      "type": "work",
+      "label": "MDEV-31855 validate ssl certificates using client password",
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "MDEV-31855 validate ssl certificates using client password"
+      ]
+     },
+     {
+      "hops": 1,
+      "type": "work",
+      "label": "MDEV-31857 enable --ssl-verify-server-cert by default",
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "MDEV-31857 enable --ssl-verify-server-cert by default"
+      ]
+     }
+    ],
+    "agentBreach": {
+     "reason": "reaches incident \"MDEV-32210 Ephemeral certificate missing DN\" in 2 hop(s)",
+     "path": [
+      "MDEV-31856 use ephemeral ssl certificates",
+      "MDEV-31855 validate ssl certificates using client password",
+      "MDEV-32210 Ephemeral certificate missing DN"
+     ]
+    },
+    "regressions": [
+     {
+      "bug": "MDEV-32210",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": {
+       "id": "MDEV-31855",
+       "kind": "linked issue",
+       "hop": 1
+      },
+      "rankInRadius": 3,
+      "radius": 4,
+      "summary": "Ephemeral certificate missing DN",
+      "components": [
+       "SSL"
+      ],
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "MDEV-31855 validate ssl certificates using client password"
+      ]
+     },
+     {
+      "bug": "MDEV-32229",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 4,
+      "summary": "Memory leaks while using ephemeral certificates",
+      "components": [
+       "SSL"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-33430",
+      "bugPriority": "Blocker",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 1,
+      "hit": {
+       "id": "MDEV-31857",
+       "kind": "linked issue",
+       "hop": 1
+      },
+      "rankInRadius": 4,
+      "radius": 4,
+      "summary": "Command line client error  ERROR 2026 (HY000): TLS/SSL error: Server certificate validatio",
+      "components": [
+       "Platform Windows",
+       "Scripts & Clients",
+       "SSL"
+      ],
+      "path": [
+       "MDEV-31856 use ephemeral ssl certificates",
+       "MDEV-31857 enable --ssl-verify-server-cert by default"
+      ]
+     },
+     {
+      "bug": "MDEV-33592",
+      "bugPriority": "Blocker",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 0,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 4,
+      "summary": "Self-signed certificates are x509 Version 1, which are rejected by some TLS libraries",
+      "components": [
+       "Server"
+      ],
+      "path": null
+     }
+    ]
+   }
+  },
+  "MDEV-33454": {
+   "A": {
+    "summary": "release row locks for non-modified rows at XA PREPARE",
+    "components": [
+     "Replication",
+     "XA"
+    ],
+    "radius": 180,
+    "counts": {
+     "incident": 176,
+     "service": 2,
+     "work": 2
+    },
+    "truncated": false,
+    "reasons": [
+     "Reaches MDEV-24526 binlog rotate via FLUSH LOGS may obsolate binlog file for recovery too early in 2 hop(s)",
+     "Reaches MDEV-24617 OPTIMIZE on a sequence causes unexpected ER_BINLOG_UNSAFE_STATEMENT warning in 2 hop(s)",
+     "Reaches MDEV-24622 Replication does not support bulk insert into empty table in 2 hop(s)"
+    ],
+    "topHits": [
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-24526 binlog rotate via FLUSH LOGS may obsolate binlog file for recovery too early",
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "component Replication",
+       "MDEV-24526 binlog rotate via FLUSH LOGS may obsolate binlog file for recovery too early"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-24617 OPTIMIZE on a sequence causes unexpected ER_BINLOG_UNSAFE_STATEMENT warning",
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "component Replication",
+       "MDEV-24617 OPTIMIZE on a sequence causes unexpected ER_BINLOG_UNSAFE_STATEMENT warning"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-24622 Replication does not support bulk insert into empty table",
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "component Replication",
+       "MDEV-24622 Replication does not support bulk insert into empty table"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-24625 Failure to open binary log does not cause a fatal error, but leads to further assorted spo",
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "component Replication",
+       "MDEV-24625 Failure to open binary log does not cause a fatal error, but leads to further assorted spo"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-24646 ASAN heap-use-after-free in Field_blob::pack / THD::binlog_update_row upon DML on table wi",
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "component Replication",
+       "MDEV-24646 ASAN heap-use-after-free in Field_blob::pack / THD::binlog_update_row upon DML on table wi"
+      ]
+     }
+    ],
+    "agentBreach": {
+     "reason": "reaches incident \"MDEV-16142 (filed before 2021)\" in 2 hop(s)",
+     "path": [
+      "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+      "MDEV-26682 slave lock timeout with xa and gap locks",
+      "MDEV-16142 (filed before 2021)"
+     ]
+    },
+    "regressions": [
+     {
+      "bug": "MDEV-34466",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 2,
+      "hit": {
+       "id": "MDEV-32020",
+       "kind": "linked issue",
+       "hop": 2
+      },
+      "rankInRadius": 133,
+      "radius": 180,
+      "summary": "XA prepare don't release unmodified records in non-blocking mode",
+      "components": [
+       "Storage Engine - InnoDB"
+      ],
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "component Replication",
+       "MDEV-32020 XA transaction replicates incorrectly, must be applied at XA COMMIT, not XA PREPARE"
+      ]
+     },
+     {
+      "bug": "MDEV-34690",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 180,
+      "summary": "lock_rec_unlock_unmodified() causes deadlock",
+      "components": [
+       "Storage Engine - InnoDB"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-34777",
+      "bugPriority": "Major",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 2,
+      "hit": {
+       "id": "MDEV-32020",
+       "kind": "linked issue",
+       "hop": 2
+      },
+      "rankInRadius": 133,
+      "radius": 180,
+      "summary": "Wrong page mode during getting page from buffer pool for lock_rec_unlock_unmodified() ",
+      "components": [
+       "Storage Engine - InnoDB"
+      ],
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "component Replication",
+       "MDEV-32020 XA transaction replicates incorrectly, must be applied at XA COMMIT, not XA PREPARE"
+      ]
+     }
+    ]
+   },
+   "B": {
+    "summary": "release row locks for non-modified rows at XA PREPARE",
+    "components": [
+     "Replication",
+     "XA"
+    ],
+    "radius": 48,
+    "counts": {
+     "incident": 23,
+     "work": 25
+    },
+    "truncated": false,
+    "reasons": [
+     "Same path as MDEV-25433 SKIP LOCKED should imply NOWAIT (100% of its path)",
+     "Same path as MDEV-31236 Assertion `prebuilt->select_lock_type == LOCK_NONE || (index)->is_spatial()' failed in row (100% of its path)",
+     "Same path as MDEV-32272 lock_release_on_prepare_try() does not release lock if supremum bit is set along with othe (100% of its path)",
+     "Reaches MDEV-16142 (filed before 2021) in 2 hop(s)",
+     "Reaches MDEV-26670 Unable to maintain replication since upgrading from 10.4 to 10.5 in 2 hop(s)",
+     "Reaches MDEV-28709 unexpected X lock on Supremum in READ COMMITTED in 2 hop(s)"
+    ],
+    "topHits": [
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-16142 (filed before 2021)",
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "MDEV-26682 slave lock timeout with xa and gap locks",
+       "MDEV-16142 (filed before 2021)"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-26670 Unable to maintain replication since upgrading from 10.4 to 10.5",
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "MDEV-26682 slave lock timeout with xa and gap locks",
+       "MDEV-26670 Unable to maintain replication since upgrading from 10.4 to 10.5"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-28709 unexpected X lock on Supremum in READ COMMITTED",
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "MDEV-26682 slave lock timeout with xa and gap locks",
+       "MDEV-28709 unexpected X lock on Supremum in READ COMMITTED"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-32272 lock_release_on_prepare_try() does not release lock if supremum bit is set along with othe",
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "MDEV-26682 slave lock timeout with xa and gap locks",
+       "MDEV-32272 lock_release_on_prepare_try() does not release lock if supremum bit is set along with othe"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-32898 Phantom rows caused by UPDATE of PRIMARY KEY",
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "MDEV-33455 skip modified rows in parallel XA replication, don't wait",
+       "MDEV-32898 Phantom rows caused by UPDATE of PRIMARY KEY"
+      ]
+     }
+    ],
+    "agentBreach": {
+     "reason": "reaches incident \"MDEV-16142 (filed before 2021)\" in 2 hop(s)",
+     "path": [
+      "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+      "MDEV-26682 slave lock timeout with xa and gap locks",
+      "MDEV-16142 (filed before 2021)"
+     ]
+    },
+    "regressions": [
+     {
+      "bug": "MDEV-34466",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 1,
+      "hit": {
+       "id": "MDEV-32020",
+       "kind": "linked issue",
+       "hop": 3
+      },
+      "rankInRadius": 10,
+      "radius": 48,
+      "summary": "XA prepare don't release unmodified records in non-blocking mode",
+      "components": [
+       "Storage Engine - InnoDB"
+      ],
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "MDEV-26682 slave lock timeout with xa and gap locks",
+       "MDEV-742 (filed before 2021)",
+       "MDEV-32020 XA transaction replicates incorrectly, must be applied at XA COMMIT, not XA PREPARE"
+      ]
+     },
+     {
+      "bug": "MDEV-34690",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 0,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 48,
+      "summary": "lock_rec_unlock_unmodified() causes deadlock",
+      "components": [
+       "Storage Engine - InnoDB"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-34777",
+      "bugPriority": "Major",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 1,
+      "hit": {
+       "id": "MDEV-32020",
+       "kind": "linked issue",
+       "hop": 3
+      },
+      "rankInRadius": 10,
+      "radius": 48,
+      "summary": "Wrong page mode during getting page from buffer pool for lock_rec_unlock_unmodified() ",
+      "components": [
+       "Storage Engine - InnoDB"
+      ],
+      "path": [
+       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
+       "MDEV-26682 slave lock timeout with xa and gap locks",
+       "MDEV-742 (filed before 2021)",
+       "MDEV-32020 XA transaction replicates incorrectly, must be applied at XA COMMIT, not XA PREPARE"
+      ]
+     }
+    ]
+   }
+  },
+  "MDEV-26974": {
+   "A": {
+    "summary": "Improve selectivity and related costs in optimizer",
+    "components": [
+     "Optimizer"
+    ],
+    "radius": 185,
+    "counts": {
+     "incident": 183,
+     "service": 1,
+     "work": 1
+    },
+    "truncated": false,
+    "reasons": [
+     "Reaches MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con in 1 hop(s)",
+     "Reaches MDEV-30375 Server crashes in TABLE_LIST::is_active_sjm/TABLE_LIST::is_sjm_scan_table after query WITH in 1 hop(s)",
+     "Reaches MDEV-24510 Assertion `tmp != ((long long) 0x8000000000000000LL)' failed in TIME_from_longlong_datetim in 2 hop(s)"
+    ],
+    "topHits": [
+     {
+      "hops": 1,
+      "type": "incident",
+      "label": "MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con",
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con"
+      ]
+     },
+     {
+      "hops": 1,
+      "type": "incident",
+      "label": "MDEV-30375 Server crashes in TABLE_LIST::is_active_sjm/TABLE_LIST::is_sjm_scan_table after query WITH",
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "MDEV-30375 Server crashes in TABLE_LIST::is_active_sjm/TABLE_LIST::is_sjm_scan_table after query WITH"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-24510 Assertion `tmp != ((long long) 0x8000000000000000LL)' failed in TIME_from_longlong_datetim",
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer",
+       "MDEV-24510 Assertion `tmp != ((long long) 0x8000000000000000LL)' failed in TIME_from_longlong_datetim"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-24560 SIGSEGV in st_join_table::cleanup + server and client hang + cross-mysqld-interaction + do",
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer",
+       "MDEV-24560 SIGSEGV in st_join_table::cleanup + server and client hang + cross-mysqld-interaction + do"
+      ]
+     },
+     {
+      "hops": 2,
+      "type": "incident",
+      "label": "MDEV-24739 Assertion `root->weight >= (1 + (key->next_key_part ? key->next_key_part->weight : 0))' fa",
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer",
+       "MDEV-24739 Assertion `root->weight >= (1 + (key->next_key_part ? key->next_key_part->weight : 0))' fa"
+      ]
+     }
+    ],
+    "agentBreach": {
+     "reason": "reaches incident \"MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con\" in 1 hop(s)",
+     "path": [
+      "MDEV-26974 Improve selectivity and related costs in optimizer",
+      "MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con"
+     ]
+    },
+    "regressions": [
+     {
+      "bug": "MDEV-30088",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Assertion `cond_selectivity <= 1.0' failed in get_range_limit_read_cost",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30098",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Server crashes in ha_myisam::index_read_map with index_merge_sort_intersection=on",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30104",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Server crashes in handler_rowid_filter_check upon ANALYZE TABLE",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30256",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Wrong result (missing rows) upon join with empty table",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30310",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Assertion failure in best_access_path upon IN exceeding IN_PREDICATE_CONVERSION_THRESHOLD,",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30313",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Sporadic assertion `cond_selectivity <= 1.0' failure in get_range_limit_read_cost",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30327",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 185,
+      "summary": "Client crashes in print_last_query_cost",
+      "components": [
+       "Scripts & Clients"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30328",
+      "bugPriority": "Major",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 3,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Assertion `avg_io_cost != 0.0 || index_cost.io + row_cost.io == 0' failed in Cost_estimate",
+      "components": [
+       "Optimizer",
+       "Scripts & Clients"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30360",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Assertion `cond_selectivity <= 1.000000001' failed in get_range_limit_read_cost with LIMIT",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30373",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Wrong result with range access",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30395",
+      "bugPriority": "Major",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 4,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Wrong result with semijoin and Federated as outer table",
+      "components": [
+       "Optimizer",
+       "Storage Engine - Federated"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30525",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 3,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Assertion `ranges > 0' fails in IO_AND_CPU_COST handler::keyread_time",
+      "components": [
+       "Optimizer",
+       "Storage Engine - MyISAM"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30529",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Assertion `rnd_records <= s->found_records' failed in best_access_path",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30540",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Wrong result with IN list length reaching IN_PREDICATE_CONVERSION_THRESHOLD",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30568",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Assertion `cond_selectivity <= 1.000000001' failed in get_range_limit_read_cost on empty M",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30569",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 5,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Assertion `!(p->table->table->file->ha_table_flags() & (1ULL << 60))' failed in Duplicate_",
+      "components": [
+       "Optimizer",
+       "Storage Engine - Federated",
+       "Views"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-30603",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Wrong result with non-default JOIN_CACHE_LEVEL=[4|5] and USE_STAT_TABLES=[NEVER|COMPLEMENT",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-31237",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 1,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Assertion `!(tab->select && tab->select->quick)' failed in make_join_readinfo",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-31243",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 1,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Assertion `field->orig_table->stats_is_read' failed in is_eits_usable with JOIN_CACHE_LEVE",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-31247",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 1,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Assertion `c >= 0' failed in COST_MULT upon query with many joins",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-31258",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 1,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Assertion `cond_selectivity <= 1.000000001' upon range query (actual value 1.33)",
+      "components": [
+       "Optimizer"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     },
+     {
+      "bug": "MDEV-31864",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 2,
+      "hit": {
+       "id": "comp:Optimizer",
+       "kind": "component",
+       "hop": 1
+      },
+      "rankInRadius": 184,
+      "radius": 185,
+      "summary": "Assertion `d >= 0' failed in COST_ADD with join_cache_level > 2 and partitions",
+      "components": [
+       "Optimizer",
+       "Partitioning"
+      ],
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "component Optimizer"
+      ]
+     }
+    ]
+   },
+   "B": {
+    "summary": "Improve selectivity and related costs in optimizer",
+    "components": [
+     "Optimizer"
+    ],
+    "radius": 3,
+    "counts": {
+     "incident": 2,
+     "work": 1
+    },
+    "truncated": false,
+    "reasons": [
+     "Reaches MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con in 1 hop(s)",
+     "Reaches MDEV-30375 Server crashes in TABLE_LIST::is_active_sjm/TABLE_LIST::is_sjm_scan_table after query WITH in 1 hop(s)"
+    ],
+    "topHits": [
+     {
+      "hops": 1,
+      "type": "incident",
+      "label": "MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con",
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con"
+      ]
+     },
+     {
+      "hops": 1,
+      "type": "incident",
+      "label": "MDEV-30375 Server crashes in TABLE_LIST::is_active_sjm/TABLE_LIST::is_sjm_scan_table after query WITH",
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "MDEV-30375 Server crashes in TABLE_LIST::is_active_sjm/TABLE_LIST::is_sjm_scan_table after query WITH"
+      ]
+     },
+     {
+      "hops": 1,
+      "type": "work",
+      "label": "MDEV-30486 Table is not eliminated in bb-11.0",
+      "path": [
+       "MDEV-26974 Improve selectivity and related costs in optimizer",
+       "MDEV-30486 Table is not eliminated in bb-11.0"
+      ]
+     }
+    ],
+    "agentBreach": {
+     "reason": "reaches incident \"MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con\" in 1 hop(s)",
+     "path": [
+      "MDEV-26974 Improve selectivity and related costs in optimizer",
+      "MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con"
+     ]
+    },
+    "regressions": [
+     {
+      "bug": "MDEV-30088",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Assertion `cond_selectivity <= 1.0' failed in get_range_limit_read_cost",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30098",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Server crashes in ha_myisam::index_read_map with index_merge_sort_intersection=on",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30104",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Server crashes in handler_rowid_filter_check upon ANALYZE TABLE",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30256",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Wrong result (missing rows) upon join with empty table",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30310",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Assertion failure in best_access_path upon IN exceeding IN_PREDICATE_CONVERSION_THRESHOLD,",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30313",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Sporadic assertion `cond_selectivity <= 1.0' failure in get_range_limit_read_cost",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30327",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Client crashes in print_last_query_cost",
+      "components": [
+       "Scripts & Clients"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30328",
+      "bugPriority": "Major",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Assertion `avg_io_cost != 0.0 || index_cost.io + row_cost.io == 0' failed in Cost_estimate",
+      "components": [
+       "Optimizer",
+       "Scripts & Clients"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30360",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Assertion `cond_selectivity <= 1.000000001' failed in get_range_limit_read_cost with LIMIT",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30373",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Wrong result with range access",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30395",
+      "bugPriority": "Major",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Wrong result with semijoin and Federated as outer table",
+      "components": [
+       "Optimizer",
+       "Storage Engine - Federated"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30525",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Assertion `ranges > 0' fails in IO_AND_CPU_COST handler::keyread_time",
+      "components": [
+       "Optimizer",
+       "Storage Engine - MyISAM"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30529",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Assertion `rnd_records <= s->found_records' failed in best_access_path",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30540",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Wrong result with IN list length reaching IN_PREDICATE_CONVERSION_THRESHOLD",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30568",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Assertion `cond_selectivity <= 1.000000001' failed in get_range_limit_read_cost on empty M",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30569",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 2,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Assertion `!(p->table->table->file->ha_table_flags() & (1ULL << 60))' failed in Duplicate_",
+      "components": [
+       "Optimizer",
+       "Storage Engine - Federated",
+       "Views"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-30603",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": true,
+      "footprint": 1,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Wrong result with non-default JOIN_CACHE_LEVEL=[4|5] and USE_STAT_TABLES=[NEVER|COMPLEMENT",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-31237",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 0,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Assertion `!(tab->select && tab->select->quick)' failed in make_join_readinfo",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-31243",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 0,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Assertion `field->orig_table->stats_is_read' failed in is_eits_usable with JOIN_CACHE_LEVE",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-31247",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 0,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Assertion `c >= 0' failed in COST_MULT upon query with many joins",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-31258",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 0,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Assertion `cond_selectivity <= 1.000000001' upon range query (actual value 1.33)",
+      "components": [
+       "Optimizer"
+      ],
+      "path": null
+     },
+     {
+      "bug": "MDEV-31864",
+      "bugPriority": "Critical",
+      "bugCreatedBeforeCutoff": false,
+      "footprint": 0,
+      "hit": null,
+      "rankInRadius": null,
+      "radius": 3,
+      "summary": "Assertion `d >= 0' failed in COST_ADD with join_cache_level > 2 and partitions",
+      "components": [
+       "Optimizer",
+       "Partitioning"
+      ],
+      "path": null
+     }
+    ]
+   }
+  }
+ },
+ "regressionPairsA": [
+  {
+   "change": "MDEV-24670",
+   "bug": "MDEV-33340",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 210
+  },
+  {
+   "change": "MDEV-24670",
+   "bug": "MDEV-34753",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Storage Engine - InnoDB",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 203,
+   "radius": 210
+  },
+  {
+   "change": "MDEV-25008",
+   "bug": "MDEV-35318",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 19
+  },
+  {
+   "change": "MDEV-25008",
+   "bug": "MDEV-35662",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 19
+  },
+  {
+   "change": "MDEV-25080",
+   "bug": "MDEV-36387",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 4,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 169
+  },
+  {
+   "change": "MDEV-25829",
+   "bug": "MDEV-33696",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Character Sets",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 70,
+   "radius": 77
+  },
+  {
+   "change": "MDEV-25829",
+   "bug": "MDEV-33698",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Character Sets",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 70,
+   "radius": 77
+  },
+  {
+   "change": "MDEV-25829",
+   "bug": "MDEV-33701",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Character Sets",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 70,
+   "radius": 77
+  },
+  {
+   "change": "MDEV-25829",
+   "bug": "MDEV-35041",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Character Sets",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 70,
+   "radius": 77
+  },
+  {
+   "change": "MDEV-26182",
+   "bug": "MDEV-33149",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 64,
+   "radius": 64
+  },
+  {
+   "change": "MDEV-26182",
+   "bug": "MDEV-36808",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 64,
+   "radius": 64
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30088",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30098",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30104",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30256",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30310",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30313",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30327",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30328",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30360",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30373",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30395",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30525",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30529",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30540",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30568",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30569",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 5,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-30603",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-31237",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-31243",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-31247",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-31258",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-26974",
+   "bug": "MDEV-31864",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 184,
+   "radius": 185
+  },
+  {
+   "change": "MDEV-27087",
+   "bug": "MDEV-32906",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Plugin - SQL_ERROR_LOG",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 1,
+   "radius": 3
+  },
+  {
+   "change": "MDEV-27128",
+   "bug": "MDEV-30287",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 56,
+   "radius": 62
+  },
+  {
+   "change": "MDEV-27128",
+   "bug": "MDEV-30677",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 56,
+   "radius": 62
+  },
+  {
+   "change": "MDEV-27128",
+   "bug": "MDEV-30689",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 56,
+   "radius": 62
+  },
+  {
+   "change": "MDEV-27128",
+   "bug": "MDEV-30690",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 56,
+   "radius": 62
+  },
+  {
+   "change": "MDEV-27128",
+   "bug": "MDEV-30703",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 56,
+   "radius": 62
+  },
+  {
+   "change": "MDEV-27128",
+   "bug": "MDEV-30704",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 56,
+   "radius": 62
+  },
+  {
+   "change": "MDEV-27128",
+   "bug": "MDEV-30705",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 56,
+   "radius": 62
+  },
+  {
+   "change": "MDEV-27128",
+   "bug": "MDEV-30976",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 56,
+   "radius": 62
+  },
+  {
+   "change": "MDEV-27128",
+   "bug": "MDEV-30977",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 56,
+   "radius": 62
+  },
+  {
+   "change": "MDEV-27128",
+   "bug": "MDEV-30995",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 56,
+   "radius": 62
+  },
+  {
+   "change": "MDEV-27128",
+   "bug": "MDEV-31009",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 56,
+   "radius": 62
+  },
+  {
+   "change": "MDEV-27128",
+   "bug": "MDEV-31032",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 56,
+   "radius": 62
+  },
+  {
+   "change": "MDEV-27128",
+   "bug": "MDEV-31599",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:JSON",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 56,
+   "radius": 62
+  },
+  {
+   "change": "MDEV-27247",
+   "bug": "MDEV-32184",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Replication",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 128,
+   "radius": 129
+  },
+  {
+   "change": "MDEV-27277",
+   "bug": "MDEV-35275",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Server",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 201,
+   "radius": 201
+  },
+  {
+   "change": "MDEV-27277",
+   "bug": "MDEV-35307",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Server",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 201,
+   "radius": 201
+  },
+  {
+   "change": "MDEV-27293",
+   "bug": "MDEV-34904",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Versioned Tables",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 54,
+   "radius": 54
+  },
+  {
+   "change": "MDEV-28152",
+   "bug": "MDEV-33012",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Sequences",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 16,
+   "radius": 18
+  },
+  {
+   "change": "MDEV-28152",
+   "bug": "MDEV-33734",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Sequences",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 16,
+   "radius": 18
+  },
+  {
+   "change": "MDEV-28152",
+   "bug": "MDEV-33739",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Sequences",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 16,
+   "radius": 18
+  },
+  {
+   "change": "MDEV-28152",
+   "bug": "MDEV-33836",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Sequences",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 16,
+   "radius": 18
+  },
+  {
+   "change": "MDEV-28699",
+   "bug": "MDEV-33101",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Storage Engine - InnoDB",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 207,
+   "radius": 211
+  },
+  {
+   "change": "MDEV-28699",
+   "bug": "MDEV-34256",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Storage Engine - InnoDB",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 207,
+   "radius": 211
+  },
+  {
+   "change": "MDEV-28852",
+   "bug": "MDEV-28928",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 203,
+   "radius": 205
+  },
+  {
+   "change": "MDEV-28852",
+   "bug": "MDEV-29072",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 203,
+   "radius": 205
+  },
+  {
+   "change": "MDEV-28852",
+   "bug": "MDEV-29073",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 203,
+   "radius": 205
+  },
+  {
+   "change": "MDEV-28856",
+   "bug": "MDEV-32486",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Storage Engine - Spider",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 114,
+   "radius": 119
+  },
+  {
+   "change": "MDEV-28856",
+   "bug": "MDEV-32558",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Storage Engine - Spider",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 114,
+   "radius": 119
+  },
+  {
+   "change": "MDEV-28861",
+   "bug": "MDEV-32999",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 131
+  },
+  {
+   "change": "MDEV-28861",
+   "bug": "MDEV-33195",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Storage Engine - Spider",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 127,
+   "radius": 131
+  },
+  {
+   "change": "MDEV-28883",
+   "bug": "MDEV-28965",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Data Manipulation - Delete",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 24,
+   "radius": 30
+  },
+  {
+   "change": "MDEV-28883",
+   "bug": "MDEV-29174",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Data Manipulation - Update",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 25,
+   "radius": 30
+  },
+  {
+   "change": "MDEV-28883",
+   "bug": "MDEV-29189",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Data Manipulation - Delete",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 24,
+   "radius": 30
+  },
+  {
+   "change": "MDEV-28883",
+   "bug": "MDEV-29428",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Data Manipulation - Delete",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 24,
+   "radius": 30
+  },
+  {
+   "change": "MDEV-28883",
+   "bug": "MDEV-32934",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Data Manipulation - Update",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 25,
+   "radius": 30
+  },
+  {
+   "change": "MDEV-28883",
+   "bug": "MDEV-33121",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 5,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 30
+  },
+  {
+   "change": "MDEV-28883",
+   "bug": "MDEV-33790",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Data Manipulation - Update",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 25,
+   "radius": 30
+  },
+  {
+   "change": "MDEV-29167",
+   "bug": "MDEV-33554",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Authentication and Privilege System",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 21,
+   "radius": 21
+  },
+  {
+   "change": "MDEV-29668",
+   "bug": "MDEV-30582",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Authentication and Privilege System",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 20,
+   "radius": 22
+  },
+  {
+   "change": "MDEV-29694",
+   "bug": "MDEV-30895",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 215
+  },
+  {
+   "change": "MDEV-29694",
+   "bug": "MDEV-31443",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Storage Engine - InnoDB",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 206,
+   "radius": 215
+  },
+  {
+   "change": "MDEV-29694",
+   "bug": "MDEV-36556",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Storage Engine - InnoDB",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 206,
+   "radius": 215
+  },
+  {
+   "change": "MDEV-29986",
+   "bug": "MDEV-32974",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Storage Engine - InnoDB",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 208,
+   "radius": 212
+  },
+  {
+   "change": "MDEV-30136",
+   "bug": "MDEV-30447",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Storage Engine - InnoDB",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 202,
+   "radius": 205
+  },
+  {
+   "change": "MDEV-30136",
+   "bug": "MDEV-33203",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Storage Engine - InnoDB",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 202,
+   "radius": 205
+  },
+  {
+   "change": "MDEV-30136",
+   "bug": "MDEV-37843",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Storage Engine - InnoDB",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 202,
+   "radius": 205
+  },
+  {
+   "change": "MDEV-30178",
+   "bug": "MDEV-32123",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:SSL",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 20,
+   "radius": 20
+  },
+  {
+   "change": "MDEV-30203",
+   "bug": "MDEV-30571",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Packaging",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 31,
+   "radius": 35
+  },
+  {
+   "change": "MDEV-30203",
+   "bug": "MDEV-30574",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Packaging",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 31,
+   "radius": 35
+  },
+  {
+   "change": "MDEV-30203",
+   "bug": "MDEV-30585",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Packaging",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 31,
+   "radius": 35
+  },
+  {
+   "change": "MDEV-30581",
+   "bug": "MDEV-31101",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Storage Engine - Spider",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 94,
+   "radius": 94
+  },
+  {
+   "change": "MDEV-30812",
+   "bug": "MDEV-31199",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 201,
+   "radius": 202
+  },
+  {
+   "change": "MDEV-30812",
+   "bug": "MDEV-31380",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 201,
+   "radius": 202
+  },
+  {
+   "change": "MDEV-30879",
+   "bug": "MDEV-33729",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Data types",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 45,
+   "radius": 45
+  },
+  {
+   "change": "MDEV-31340",
+   "bug": "MDEV-33806",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Character Sets",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 66,
+   "radius": 81
+  },
+  {
+   "change": "MDEV-31340",
+   "bug": "MDEV-35717",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Character Sets",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 66,
+   "radius": 81
+  },
+  {
+   "change": "MDEV-31404",
+   "bug": "MDEV-33116",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Replication",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 147,
+   "radius": 151
+  },
+  {
+   "change": "MDEV-31404",
+   "bug": "MDEV-33282",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Replication",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 147,
+   "radius": 151
+  },
+  {
+   "change": "MDEV-31404",
+   "bug": "MDEV-33319",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Replication",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 147,
+   "radius": 151
+  },
+  {
+   "change": "MDEV-31404",
+   "bug": "MDEV-33320",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Replication",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 147,
+   "radius": 151
+  },
+  {
+   "change": "MDEV-31404",
+   "bug": "MDEV-34961",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 151
+  },
+  {
+   "change": "MDEV-31466",
+   "bug": "MDEV-34931",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Data Manipulation - Subquery",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 17,
+   "radius": 20
+  },
+  {
+   "change": "MDEV-31466",
+   "bug": "MDEV-34941",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Data Manipulation - Subquery",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 17,
+   "radius": 20
+  },
+  {
+   "change": "MDEV-31496",
+   "bug": "MDEV-33461",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 204
+  },
+  {
+   "change": "MDEV-31531",
+   "bug": "MDEV-33223",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Character Sets",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 61,
+   "radius": 78
+  },
+  {
+   "change": "MDEV-31531",
+   "bug": "MDEV-33733",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Character Sets",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 61,
+   "radius": 78
+  },
+  {
+   "change": "MDEV-31558",
+   "bug": "MDEV-30875",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 203
+  },
+  {
+   "change": "MDEV-31558",
+   "bug": "MDEV-32910",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 203
+  },
+  {
+   "change": "MDEV-31558",
+   "bug": "MDEV-34296",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Storage Engine - InnoDB",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 201,
+   "radius": 203
+  },
+  {
+   "change": "MDEV-31577",
+   "bug": "MDEV-31764",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Optimizer",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 201,
+   "radius": 203
+  },
+  {
+   "change": "MDEV-31609",
+   "bug": "MDEV-38179",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 3,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 5
+  },
+  {
+   "change": "MDEV-31855",
+   "bug": "MDEV-33639",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Authentication and Privilege System",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 69,
+   "radius": 72
+  },
+  {
+   "change": "MDEV-31856",
+   "bug": "MDEV-32210",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:SSL",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 25,
+   "radius": 27
+  },
+  {
+   "change": "MDEV-31856",
+   "bug": "MDEV-32229",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:SSL",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 25,
+   "radius": 27
+  },
+  {
+   "change": "MDEV-31856",
+   "bug": "MDEV-33430",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:SSL",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 25,
+   "radius": 27
+  },
+  {
+   "change": "MDEV-31856",
+   "bug": "MDEV-33592",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 27
+  },
+  {
+   "change": "MDEV-31857",
+   "bug": "MDEV-32473",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:SSL",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 25,
+   "radius": 26
+  },
+  {
+   "change": "MDEV-31857",
+   "bug": "MDEV-33430",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:SSL",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 25,
+   "radius": 26
+  },
+  {
+   "change": "MDEV-31948",
+   "bug": "MDEV-32026",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Character Sets",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 52,
+   "radius": 54
+  },
+  {
+   "change": "MDEV-31978",
+   "bug": "MDEV-32026",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Character Sets",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 52,
+   "radius": 55
+  },
+  {
+   "change": "MDEV-31982",
+   "bug": "MDEV-32026",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 5,
+   "hit": {
+    "id": "comp:Character Sets",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 52,
+   "radius": 54
+  },
+  {
+   "change": "MDEV-31986",
+   "bug": "MDEV-32026",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 6,
+   "hit": {
+    "id": "comp:Character Sets",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 52,
+   "radius": 54
+  },
+  {
+   "change": "MDEV-32014",
+   "bug": "MDEV-34930",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Replication",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 201,
+   "radius": 204
+  },
+  {
+   "change": "MDEV-32188",
+   "bug": "MDEV-32930",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 29
+  },
+  {
+   "change": "MDEV-32188",
+   "bug": "MDEV-33013",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Temporal Types",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 17,
+   "radius": 29
+  },
+  {
+   "change": "MDEV-32188",
+   "bug": "MDEV-33017",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Temporal Types",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 17,
+   "radius": 29
+  },
+  {
+   "change": "MDEV-32188",
+   "bug": "MDEV-33032",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Temporal Types",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 17,
+   "radius": 29
+  },
+  {
+   "change": "MDEV-32188",
+   "bug": "MDEV-33239",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 29
+  },
+  {
+   "change": "MDEV-32188",
+   "bug": "MDEV-33248",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Temporal Types",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 17,
+   "radius": 29
+  },
+  {
+   "change": "MDEV-32188",
+   "bug": "MDEV-33302",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Temporal Types",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 17,
+   "radius": 29
+  },
+  {
+   "change": "MDEV-32188",
+   "bug": "MDEV-33310",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Temporal Types",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 17,
+   "radius": 29
+  },
+  {
+   "change": "MDEV-32188",
+   "bug": "MDEV-33358",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Temporal Types",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 17,
+   "radius": 29
+  },
+  {
+   "change": "MDEV-32188",
+   "bug": "MDEV-33718",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 29
+  },
+  {
+   "change": "MDEV-32188",
+   "bug": "MDEV-34121",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Temporal Types",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 17,
+   "radius": 29
+  },
+  {
+   "change": "MDEV-32188",
+   "bug": "MDEV-34134",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "MDEV-33449",
+    "kind": "linked issue",
+    "hop": 1
+   },
+   "rankInRadius": 27,
+   "radius": 29
+  },
+  {
+   "change": "MDEV-32188",
+   "bug": "MDEV-37508",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 29
+  },
+  {
+   "change": "MDEV-32189",
+   "bug": "MDEV-33096",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 9
+  },
+  {
+   "change": "MDEV-32189",
+   "bug": "MDEV-38029",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 9
+  },
+  {
+   "change": "MDEV-32203",
+   "bug": "MDEV-32388",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 203
+  },
+  {
+   "change": "MDEV-32203",
+   "bug": "MDEV-32531",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 203
+  },
+  {
+   "change": "MDEV-32218",
+   "bug": "MDEV-37088",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 28
+  },
+  {
+   "change": "MDEV-32250",
+   "bug": "MDEV-35921",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 50
+  },
+  {
+   "change": "MDEV-32336",
+   "bug": "MDEV-32975",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 16
+  },
+  {
+   "change": "MDEV-32365",
+   "bug": "MDEV-32961",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Replication",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 128,
+   "radius": 128
+  },
+  {
+   "change": "MDEV-32618",
+   "bug": "MDEV-34424",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 32
+  },
+  {
+   "change": "MDEV-32618",
+   "bug": "MDEV-34742",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 32
+  },
+  {
+   "change": "MDEV-32618",
+   "bug": "MDEV-34743",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 32
+  },
+  {
+   "change": "MDEV-32618",
+   "bug": "MDEV-34854",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Authentication and Privilege System",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 30,
+   "radius": 32
+  },
+  {
+   "change": "MDEV-32841",
+   "bug": "MDEV-34964",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 201
+  },
+  {
+   "change": "MDEV-32932",
+   "bug": "MDEV-34194",
+   "bugPriority": "Trivial",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 46
+  },
+  {
+   "change": "MDEV-32932",
+   "bug": "MDEV-35257",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Backup",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 43,
+   "radius": 46
+  },
+  {
+   "change": "MDEV-32932",
+   "bug": "MDEV-36253",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Backup",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 43,
+   "radius": 46
+  },
+  {
+   "change": "MDEV-32932",
+   "bug": "MDEV-37634",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 46
+  },
+  {
+   "change": "MDEV-33144",
+   "bug": "MDEV-33872",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 9
+  },
+  {
+   "change": "MDEV-33145",
+   "bug": "MDEV-33965",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 9
+  },
+  {
+   "change": "MDEV-33145",
+   "bug": "MDEV-33992",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 9
+  },
+  {
+   "change": "MDEV-33145",
+   "bug": "MDEV-36835",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 9
+  },
+  {
+   "change": "MDEV-33151",
+   "bug": "MDEV-33881",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Plugin - userstat",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 6,
+   "radius": 6
+  },
+  {
+   "change": "MDEV-33151",
+   "bug": "MDEV-33913",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Plugin - userstat",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 6,
+   "radius": 6
+  },
+  {
+   "change": "MDEV-33151",
+   "bug": "MDEV-33916",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Plugin - userstat",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 6,
+   "radius": 6
+  },
+  {
+   "change": "MDEV-33151",
+   "bug": "MDEV-34153",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Plugin - userstat",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 6,
+   "radius": 6
+  },
+  {
+   "change": "MDEV-33151",
+   "bug": "MDEV-34154",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Plugin - userstat",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 6,
+   "radius": 6
+  },
+  {
+   "change": "MDEV-33152",
+   "bug": "MDEV-33881",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Plugin - userstat",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 6,
+   "radius": 7
+  },
+  {
+   "change": "MDEV-33152",
+   "bug": "MDEV-33901",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Plugin - userstat",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 6,
+   "radius": 7
+  },
+  {
+   "change": "MDEV-33152",
+   "bug": "MDEV-33903",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Plugin - userstat",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 6,
+   "radius": 7
+  },
+  {
+   "change": "MDEV-33152",
+   "bug": "MDEV-33904",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Plugin - userstat",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 6,
+   "radius": 7
+  },
+  {
+   "change": "MDEV-33449",
+   "bug": "MDEV-33826",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 125
+  },
+  {
+   "change": "MDEV-33449",
+   "bug": "MDEV-33955",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 125
+  },
+  {
+   "change": "MDEV-33449",
+   "bug": "MDEV-34096",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 5,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 125
+  },
+  {
+   "change": "MDEV-33449",
+   "bug": "MDEV-34134",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "MDEV-32188",
+    "kind": "linked issue",
+    "hop": 1
+   },
+   "rankInRadius": 122,
+   "radius": 125
+  },
+  {
+   "change": "MDEV-33449",
+   "bug": "MDEV-35820",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 4,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 125
+  },
+  {
+   "change": "MDEV-33449",
+   "bug": "MDEV-35933",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 0,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 125
+  },
+  {
+   "change": "MDEV-33454",
+   "bug": "MDEV-34466",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "MDEV-32020",
+    "kind": "linked issue",
+    "hop": 2
+   },
+   "rankInRadius": 133,
+   "radius": 180
+  },
+  {
+   "change": "MDEV-33454",
+   "bug": "MDEV-34690",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 180
+  },
+  {
+   "change": "MDEV-33454",
+   "bug": "MDEV-34777",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "MDEV-32020",
+    "kind": "linked issue",
+    "hop": 2
+   },
+   "rankInRadius": 133,
+   "radius": 180
+  },
+  {
+   "change": "MDEV-33501",
+   "bug": "MDEV-33931",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 1
+  },
+  {
+   "change": "MDEV-33501",
+   "bug": "MDEV-33932",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 1
+  },
+  {
+   "change": "MDEV-33501",
+   "bug": "MDEV-34000",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 1
+  },
+  {
+   "change": "MDEV-33501",
+   "bug": "MDEV-34031",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 1
+  },
+  {
+   "change": "MDEV-33501",
+   "bug": "MDEV-34032",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 1
+  },
+  {
+   "change": "MDEV-33501",
+   "bug": "MDEV-34034",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 1
+  },
+  {
+   "change": "MDEV-33501",
+   "bug": "MDEV-34966",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 1
+  },
+  {
+   "change": "MDEV-33526",
+   "bug": "MDEV-35693",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Replication",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 202,
+   "radius": 205
+  },
+  {
+   "change": "MDEV-33582",
+   "bug": "MDEV-34473",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 149
+  },
+  {
+   "change": "MDEV-33582",
+   "bug": "MDEV-34799",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Replication",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 149,
+   "radius": 149
+  },
+  {
+   "change": "MDEV-33627",
+   "bug": "MDEV-37087",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 46
+  },
+  {
+   "change": "MDEV-33627",
+   "bug": "MDEV-38226",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 46
+  },
+  {
+   "change": "MDEV-33655",
+   "bug": "MDEV-33737",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Variables",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 32,
+   "radius": 36
+  },
+  {
+   "change": "MDEV-33853",
+   "bug": "MDEV-35265",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 202
+  },
+  {
+   "change": "MDEV-33856",
+   "bug": "MDEV-34354",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Replication",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 202,
+   "radius": 208
+  },
+  {
+   "change": "MDEV-33856",
+   "bug": "MDEV-34420",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Information Schema",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 201,
+   "radius": 208
+  },
+  {
+   "change": "MDEV-33856",
+   "bug": "MDEV-34765",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Replication",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 202,
+   "radius": 208
+  },
+  {
+   "change": "MDEV-33856",
+   "bug": "MDEV-35939",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Replication",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 202,
+   "radius": 208
+  },
+  {
+   "change": "MDEV-33856",
+   "bug": "MDEV-36001",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 0,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 208
+  },
+  {
+   "change": "MDEV-33988",
+   "bug": "MDEV-34598",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Data Manipulation - Delete",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 17,
+   "radius": 19
+  },
+  {
+   "change": "MDEV-34223",
+   "bug": "MDEV-34963",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 202
+  },
+  {
+   "change": "MDEV-34316",
+   "bug": "MDEV-35229",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Parser",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 23,
+   "radius": 27
+  },
+  {
+   "change": "MDEV-34494",
+   "bug": "MDEV-34962",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 24
+  },
+  {
+   "change": "MDEV-34571",
+   "bug": "MDEV-34782",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Plugin - userstat",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 201,
+   "radius": 202
+  },
+  {
+   "change": "MDEV-34571",
+   "bug": "MDEV-34984",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 202
+  },
+  {
+   "change": "MDEV-34704",
+   "bug": "MDEV-34831",
+   "bugPriority": "Trivial",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Scripts & Clients",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 47,
+   "radius": 47
+  },
+  {
+   "change": "MDEV-34716",
+   "bug": "MDEV-35136",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "MDEV-15696",
+    "kind": "linked issue",
+    "hop": 1
+   },
+   "rankInRadius": 203,
+   "radius": 204
+  },
+  {
+   "change": "MDEV-34716",
+   "bug": "MDEV-35557",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 204
+  },
+  {
+   "change": "MDEV-34716",
+   "bug": "MDEV-36087",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Server",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 202,
+   "radius": 204
+  },
+  {
+   "change": "MDEV-34811",
+   "bug": "MDEV-35417",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 37
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-34967",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-34970",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-34971",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-34989",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35005",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35006",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35020",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35021",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35028",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35029",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35031",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35033",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35034",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35035",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35036",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35037",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35038",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35039",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35042",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35043",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35044",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35055",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35058",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35060",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35061",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35063",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35069",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35071",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35077",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35078",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35081",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35083",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35084",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35087",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35092",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 5,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35105",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35130",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35131",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35141",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35146",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35147",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35148",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35150",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35151",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35152",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35158",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35159",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35160",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35175",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35176",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35177",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35178",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35182",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35184",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35185",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35186",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35191",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35192",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35194",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35195",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35198",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35203",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35204",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35205",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35210",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35211",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35212",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35213",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35214",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35215",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35219",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35220",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35221",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35223",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35230",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35241",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35244",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35245",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35246",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35258",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35263",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35267",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35271",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 4,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35284",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35287",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35292",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35296",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35302",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35305",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35308",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35309",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35317",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35319",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35320",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35321",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35322",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35323",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35324",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35325",
+   "bugPriority": "Trivial",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35328",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35337",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35338",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35339",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35340",
+   "bugPriority": "Minor",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 3,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35354",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": true,
+   "footprint": 2,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35769",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35792",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35793",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-35834",
+   "bugPriority": "Critical",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-36005",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-34939",
+   "bug": "MDEV-36011",
+   "bugPriority": "Blocker",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": {
+    "id": "comp:Vector search",
+    "kind": "component",
+    "hop": 1
+   },
+   "rankInRadius": 76,
+   "radius": 92
+  },
+  {
+   "change": "MDEV-35124",
+   "bug": "MDEV-35488",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 1,
+   "hit": null,
+   "rankInRadius": null,
+   "radius": 204
+  },
+  {
+   "change": "MDEV-35431",
+   "bug": "MDEV-35474",
+   "bugPriority": "Major",
+   "bugCreatedBeforeCutoff": false,
+   "footprint": 2,
+   "hit": {
+    "id": "MDEV-11675",
+    "kind": "linked issue",
+    "hop": 1
+   },
+   "rankInRadius": 202,
+   "radius": 204
+  }
+ ]
+}

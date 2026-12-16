@@ -1,5 +1,5 @@
 // Fake @forge/bridge for the panel UI harness: runs the real engine on the demo workspace, or a stress case.
-// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error
+// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow
 import { Graph, assess } from '../../engine/index.js';
 import demo from '../../data/demo-workspace.json';
 
@@ -17,7 +17,7 @@ function real(kind) {
     issueKey: EPI,
     graph: { nodes: [...g.nodes.values()].map((n) => ({ id: n.id, type: n.type, label: n.label, hops: dist[n.id] ?? null })), edges: g.edges.map((e) => ({ from: e.from, to: e.to, type: e.type })) },
     verdict: r.verdict, score: r.score, reasons: r.reasons, handTo: r.verdict === 'pass' ? null : 'Dewi Lestari', hitCounts: r.counts,
-    breach: r.breach ? { reason: r.breach.reason, path: r.breach.path } : null, stale: [], breakdown: r.breakdown,
+    breach: r.breach ? { reason: r.breach.reason, path: r.breach.path } : null, incidents: r.incidents, stale: [], breakdown: r.breakdown,
   };
 }
 
@@ -66,14 +66,49 @@ function fixture(kind) {
   }
   if (CASE === 'warnbreach') return { ...real('agent'), verdict: 'warn', score: 30 };
   if (CASE === 'stopnobreach') return { ...real('human'), verdict: 'stop', score: 88, breach: null };
+  // Upcoming resolver fields: who the change was assessed as, and what the agent's clearance is anchored on.
+  if (CASE === 'anchored') {
+    const d = real(kind);
+    return kind === 'agent'
+      ? { ...d, actor: { kind: 'agent', reason: 'assessed as an AI agent: called through MCP' }, clearance: { anchors: ['PAY-2'], basis: 'assigned to the agent' } }
+      : { ...d, actor: { kind: 'human', reason: 'assessed as a person: changed in Jira' } };
+  }
+  // The same fields in the resolver's current shape: actor as a kind string, assessedAs, basis as a source code.
+  if (CASE === 'anchoredsrc') {
+    const d = real(kind);
+    return kind === 'agent'
+      ? { ...d, actor: 'agent', assessedAs: 'assessed as an AI agent: the panel’s agent view', clearance: { anchors: ['PAY-2', 'PAY-7', 'PAY-9', 'PAY-11'], basis: 'assignee', note: 'clearance anchored on 4 items' } }
+      : { ...d, actor: 'human', assessedAs: 'assessed as a person: the panel’s person view', clearance: null };
+  }
+  if (CASE === 'noanchor' && kind === 'agent') {
+    return { ...real(kind), actor: 'agent', assessedAs: 'assessed as an AI agent: called through MCP', clearance: { anchors: [], basis: 'caller', note: 'no assignment found, so every change is outside clearance' } };
+  }
   if (CASE === 'unknown') return { ...real(kind), verdict: 'review' };
   if (CASE === 'error') throw new Error('Ouch cannot open PAYMENTS-301: it does not exist or you cannot see it');
   return real(kind);
 }
 
-export async function invoke(name, payload) {
+// Panel actions. ?case=assigned: the item is assigned to an agent. ?case=appcaller: the caller is an app
+// account (approval refused). ?case=noperm: Jira 403 on the label edit. ?case=noreviewer: no hand-to.
+// ?case=slow: actions take 600 ms, so the disabled state can be seen.
+let approved = false;
+const calls = (window.__ouchCalls = []);
+async function action(name, payload) {
+  await new Promise((r) => setTimeout(r, CASE === 'slow' ? 600 : 80));
+  if (name === 'askReview') return { ok: true, reviewer: 'Dewi Lestari', mentioned: true };
+  if (payload.action === 'status') return { ok: true, approved, assignedToAgent: CASE === 'assigned' };
+  if (CASE === 'appcaller') return { ok: false, error: 'An AI agent cannot approve its own changes. A person has to approve this work item.' };
+  if (CASE === 'noperm') return { ok: false, error: 'You need permission to edit this work item to approve it.' };
+  approved = payload.action === 'approve';
+  return { ok: true, approved };
+}
+
+export async function invoke(name, payload = {}) {
+  calls.push({ name, ...payload });
+  if (name === 'askReview' || name === 'approval') return action(name, payload);
   await new Promise((r) => setTimeout(r, 50));
-  return fixture(payload.actorKind);
+  const d = fixture(payload.actorKind);
+  return CASE === 'noreviewer' ? { ...d, handTo: null } : d;
 }
 export const view = { theme: { enable: async () => {} }, getContext: async () => ({ extension: { issue: { key: 'PAY-301' } } }) };
 // The test fires window.__ouchRealtime({ phase: 'verdict' }) to simulate a realtime push from the walker.

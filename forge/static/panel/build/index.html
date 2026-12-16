@@ -19,6 +19,10 @@ button:focus-visible,.stage:focus-visible{outline:2px solid var(--ds-border-focu
 .verdict.stop{background:var(--redbg)}.verdict.warn{background:var(--amberbg)}.verdict.pass{background:var(--tealbg)}
 .vt{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline}
 .vt b{font-size:16px}
+.score{white-space:nowrap}
+.counts .c{white-space:nowrap}
+.who{margin-top:2px}
+.by,.short{display:none}
 .stop .vt b{color:var(--red)}.warn .vt b{color:var(--amber)}.pass .vt b{color:var(--teal)}
 ul{margin:6px 0 0;padding-left:18px}
 li{margin:2px 0}
@@ -48,17 +52,39 @@ svg .n.hi text,svg .n.lo text,svg .n.ep text{opacity:1}
 @keyframes stamp{from{transform:rotate(-3deg) scale(1.2);opacity:0}to{transform:rotate(-3deg) scale(1);opacity:1}}
 .replay{position:absolute;right:8px;bottom:8px;z-index:2;background:var(--ds-surface-overlay,var(--bg));box-shadow:0 0 0 1px var(--line)}
 .muted{color:var(--sub);font-size:12px}
+.lead{margin:4px 0 2px}
+.actions{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}
+.actions button{white-space:normal;text-align:left;overflow-wrap:anywhere}
+.actions button.primary{background:var(--ds-background-brand-bold,#0c66e4);color:var(--ds-text-inverse,#fff)}
+.actions button:disabled{background:var(--ds-background-disabled,#091e4208);color:var(--ds-text-disabled,#091e424f);cursor:not-allowed}
+.actmsg{margin:0 0 8px;font-size:13px;color:var(--ink);overflow-wrap:anywhere}
+.actmsg:empty{display:none}
+.actmsg.bad{color:var(--red)}
 .err{color:var(--red);margin:0}
+@media(max-width:419px){
+.bar{gap:4px}
+.by{display:inline;font-size:12px;color:var(--sub);margin-right:2px}
+.long{display:none}.short{display:inline}
+.verdict{padding:8px 10px}
+.vt b{font-size:15px}
+ul{padding-left:16px}
+.stamp{left:8px;top:8px;font-size:16px;padding:1px 7px;border-width:1.5px}
+.lbl{font-size:10.5px;padding:0 4px}
+.replay{right:6px;bottom:6px;min-height:28px;padding:4px 8px;font-size:13px}
+}
 @media(prefers-reduced-motion:reduce){.stamp{animation:none}svg *,.lbl{transition:none!important}}
 </style>
 </head>
 <body>
 <div class="bar" role="group" aria-label="Who is making the change">
-  <button id="human" aria-pressed="true" type="button">Change by a person</button>
-  <button id="agent" aria-pressed="false" type="button">Change by an AI agent</button>
+  <span class="by" aria-hidden="true">Change by</span>
+  <button id="human" aria-pressed="true" type="button"><span class="long">Change by a person</span><span class="short">A person</span></button>
+  <button id="agent" aria-pressed="false" type="button"><span class="long">Change by an AI agent</span><span class="short">An AI agent</span></button>
   <span class="live" id="live" role="status">Walking the graph…</span>
 </div>
 <div id="verdict" aria-live="polite"></div>
+<div id="actions" class="actions" role="group" aria-label="Act on this verdict" hidden></div>
+<p id="actmsg" class="actmsg" role="status"></p>
 <div class="viz" id="viz">
   <button id="replay" class="replay" type="button" hidden>Replay</button>
   <div id="stage" class="stage" role="img" tabindex="0" aria-label="3D blast radius of this work item. Drag or use the arrow keys to rotate."><div id="gl"></div><div id="labels"></div></div>

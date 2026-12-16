@@ -19,6 +19,11 @@ modules:
         function: admin-resolver
       title: Ouch demo data
       useAsGetStarted: true
+    - key: ouch-activity
+      resource: activity
+      resolver:
+        function: activity-resolver
+      title: Ouch agent activity
 
   action:
     - key: check-change
@@ -38,7 +43,17 @@ modules:
           title: Actor kind
           type: string
           required: false
-          description: human or agent. Agents are checked against their clearance.
+          description: >-
+            agent if an AI agent (including Rovo) makes or proposes any part of the change, human if a person makes
+            all of it. Agents are checked against their clearance. Default human.
+        taskKey:
+          title: Task work item key
+          type: string
+          required: false
+          description: >-
+            The Jira work item the agent was asked to do, for example PAY-301. The agent's clearance is anchored
+            on it. Leave it out to anchor on the open work items assigned to the calling user; if there are none,
+            every change is outside clearance.
     - key: context-pack
       name: Get a context pack
       function: act-context
@@ -52,8 +67,77 @@ modules:
           type: string
           required: true
           description: The Jira work item to build the context pack for
+        taskKey:
+          title: Task work item key
+          type: string
+          required: false
+          description: >-
+            The Jira work item the agent was asked to do, for example PAY-301. The agent's clearance is anchored
+            on it. Leave it out to anchor on the open work items assigned to the calling user; if there are none,
+            every change is outside clearance.
     - key: explain-path
       name: Explain a blast radius path
+      function: act-explain
+      actionVerb: GET
+      description: Explain, step by step, why a change to a work item reaches a given node in the graph.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The work item at the epicenter
+        target:
+          title: Target
+          type: string
+          required: true
+          description: The node id or Jira key the change reaches
+
+    # MCP tools: separate actions with their own handlers, so every call that arrives through the MCP server
+    # is checked as an AI agent (an action handler cannot tell an MCP call from a Rovo call by its payload).
+    - key: check-change-mcp
+      name: Check a change (MCP)
+      function: act-check-mcp
+      actionVerb: GET
+      description: >-
+        Before an AI agent changes a Jira work item, check who and what the change will hit. Always checked as
+        an agent, against its clearance. Returns score, verdict (pass, warn, stop), reasons, clearance, handTo.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item the change belongs to, for example PAY-301
+        taskKey:
+          title: Task work item key
+          type: string
+          required: false
+          description: >-
+            The Jira work item the agent was asked to do, for example PAY-301. The agent's clearance is anchored
+            on it. Leave it out to anchor on the open work items assigned to the calling user; if there are none,
+            every change is outside clearance.
+    - key: context-pack-mcp
+      name: Get a context pack (MCP)
+      function: act-context-mcp
+      actionVerb: GET
+      description: >-
+        Get the cited context an AI agent needs before working on a Jira work item: the decisions it is built
+        on (with version), owners, only experts, linked incidents, customer impact and the agent's clearance.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item to build the context pack for
+        taskKey:
+          title: Task work item key
+          type: string
+          required: false
+          description: >-
+            The Jira work item the agent was asked to do, for example PAY-301. The agent's clearance is anchored
+            on it. Leave it out to anchor on the open work items assigned to the calling user; if there are none,
+            every change is outside clearance.
+    - key: explain-path-mcp
+      name: Explain a blast radius path (MCP)
       function: act-explain
       actionVerb: GET
       description: Explain, step by step, why a change to a work item reaches a given node in the graph.
@@ -99,9 +183,9 @@ modules:
     - key: ouch-mcp
       name: Ouch change check
       tools:
-        - check-change
-        - context-pack
-        - explain-path
+        - check-change-mcp
+        - context-pack-mcp
+        - explain-path-mcp
 
   trigger:
     - key: ouch-on-issue-change
@@ -115,6 +199,18 @@ modules:
       queue: ouch-walks
       function: walker
 
+  jira:workflowValidator:
+    - key: ouch-agent-guard
+      name: 'Ouch: stop unsafe agent changes'
+      description: >-
+        Blocks this transition for a work item assigned to an AI agent (an app account) while Ouch's verdict
+        for it is stop. Work items assigned to people always pass. A person can let an agent's item through
+        by adding the label ouch-approved.
+      function: validate
+      projectTypes:
+        - company-managed
+        - team-managed
+
   sql:
     - key: main
       engine: mysql
@@ -124,14 +220,22 @@ modules:
       handler: index.resolverHandler
     - key: admin-resolver
       handler: index.adminResolverHandler
+    - key: activity-resolver
+      handler: index.activityResolverHandler
     - key: act-check
       handler: index.checkChange
     - key: act-context
       handler: index.contextPack
     - key: act-explain
       handler: index.explainPath
+    - key: act-check-mcp
+      handler: index.checkChangeMcp
+    - key: act-context-mcp
+      handler: index.contextPackMcp
     - key: on-change
       handler: index.onChange
+    - key: validate
+      handler: index.validate
     - key: walker
       handler: index.walker
       timeoutSeconds: 300
@@ -141,6 +245,8 @@ resources:
     path: static/panel/build
   - key: admin
     path: static/admin/build
+  - key: activity
+    path: static/activity/build
   - key: prompts
     path: prompts
 

@@ -8,6 +8,8 @@ import * as THREE from 'three';
 const HIGH = new Set(['customer', 'incident', 'decision', 'goal']);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const LABEL_H = 18;
+const NARROW = 420; // Jira's issue view with its right sidebar renders the panel about 340px wide
+const TAN = Math.tan((45 / 2) * (Math.PI / 180));
 
 export function webglAvailable() {
   try {
@@ -86,12 +88,21 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     if (reduce && state) settle();
   });
 
+  let narrow = false;
   const size = () => {
     const w = host.clientWidth || 600;
-    const h = Math.max(300, Math.min(460, Math.round(w * 0.62)));
+    const h = w < NARROW ? Math.max(240, Math.round(w * 0.76)) : Math.max(300, Math.min(460, Math.round(w * 0.62)));
     renderer.setSize(w, h);
     camera.aspect = w / h;
+    // Keep the outer shell inside the frame horizontally on a tall, narrow stage.
+    const dist = Math.max(11, 6.6 / (TAN * camera.aspect));
+    camera.position.set(0, (3.2 * dist) / 11, dist);
+    camera.lookAt(0, 0, 0);
     camera.updateProjectionMatrix();
+    const was = narrow;
+    narrow = w < NARROW;
+    stage.classList.toggle('narrow', narrow);
+    if (state && was !== narrow) makeLabels();
   };
   new ResizeObserver(size).observe(host);
   size();
@@ -131,7 +142,7 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     stage.dataset.lit = '0';
   }
 
-  function show(data) {
+  function show(data, opts = state?.opts || {}) {
     clear();
     const P = palette(stage);
     renderer.setClearColor(P.bg);
@@ -191,24 +202,33 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
       world.add(fence);
     }
 
-    // labels for the nodes that matter
-    const labelled = nodes.filter((n) => n.id === key || (n.hops != null && HIGH.has(n.type)) || breach?.path.includes(n.id));
-    const labels = labelled.map((n) => {
+    const reachedMax = Math.max(0, ...nodes.map((n) => hopOf(n) ?? 0));
+    const stopHop = breach ? Math.max(1, breach.path.length - 1) : data.verdict === 'stop' ? reachedMax : Infinity;
+    state = { data, opts, P, hopOf, meshes, edgeObjs, wave, fence, labels: [], pos, SHELL, maxHop, stopHop, t0: performance.now(), lit: new Set(), stopped: false };
+    makeLabels();
+    if (reduce) settle();
+    cancelAnimationFrame(raf);
+    loop();
+  }
+
+  /** Labels for the nodes that matter; on a narrow stage only the epicentre, breach path and top high-risk nodes. */
+  function makeLabels() {
+    const { data, opts } = state;
+    labelsHost.innerHTML = '';
+    const key = data.issueKey;
+    const path = data.breach?.path || [];
+    const pick = opts.labels ? opts.labels(data, narrow) : null;
+    const max = narrow ? 24 : 34;
+    const labelled = data.graph.nodes.filter((n) => (pick ? pick.has(String(n.id)) : n.id === key || (n.hops != null && HIGH.has(n.type)) || path.includes(n.id)));
+    state.labels = labelled.map((n) => {
       const d = document.createElement('div');
       d.className = 'lbl';
       const name = String(n.label ?? n.id);
-      d.textContent = name.length > 34 ? name.slice(0, 33) + '…' : name;
+      d.textContent = name.length > max ? name.slice(0, max - 1) + '…' : name;
       d.style.opacity = '0';
       labelsHost.appendChild(d);
       return { n, d, w: d.offsetWidth, h: d.offsetHeight || LABEL_H };
     });
-
-    const reachedMax = Math.max(0, ...nodes.map((n) => hopOf(n) ?? 0));
-    const stopHop = breach ? Math.max(1, breach.path.length - 1) : data.verdict === 'stop' ? reachedMax : Infinity;
-    state = { data, P, hopOf, meshes, edgeObjs, wave, fence, labels, pos, SHELL, maxHop, stopHop, t0: performance.now(), lit: new Set(), stopped: false };
-    if (reduce) settle();
-    cancelAnimationFrame(raf);
-    loop();
   }
 
   /** Jump to the end state: light every reached node, no wave, no pop. */
@@ -328,5 +348,5 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     renderer.render(scene, camera);
   }
 
-  return { show, replay: () => state && show(state.data), clear };
+  return { show, replay: () => state && show(state.data, state.opts), clear };
 }

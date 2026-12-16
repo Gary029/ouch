@@ -1,0 +1,322 @@
+// The Jira admin page "Ouch agent activity": what Ouch decided about AI agents (and the people who checked
+// changes through Rovo), the per-agent kill switch, and the per-project clearance settings.
+// No Forge imports: Jira and the Forge SQL tables are injected, so tests run it in memory.
+//
+// Only Jira admins reach it: the page is a jira:adminPage, its resolver is its own function that refuses any
+// other module, and every call also asks Jira whether the signed-in user has the ADMINISTER permission.
+// Rows carry only what Ouch already stored; display names are read as the admin, from the work items.
+import { validAccountId } from './graphSource.js';
+import { validateSettings, validScope, DEFAULT_SCOPE, BUILT_IN, PROTECTABLE_TYPES, REACH_RANGE, GUARD_RANGE, describeSettings } from './settings.js';
+import { paginate, PAGE_SIZE } from './activityView.js';
+
+export { paginate, csvCell, toCsv, CSV_COLUMNS, PAGE_SIZE } from './activityView.js';
+
+export const ACTIVITY_MODULE = 'ouch-activity';
+export const PAUSED_MESSAGE = 'Ouch: this agent is paused by an admin';
+/** Periods the page offers, in days. */
+export const DAY_OPTIONS = [1, 7, 30, 90];
+export const DEFAULT_DAYS = 7;
+/** Most rows read per table for one period; the page says when the period holds more. */
+export const ROW_CAP = 2000;
+/** Most display-name lookups per page load. */
+export const NAME_LOOKUPS = 20;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const NEEDS_AUTH = 'NEEDS_AUTHENTICATION_ERR';
+const REASON_MAX = 200;
+
+const cut = (s, n = REASON_MAX) => {
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// ---------- access ----------
+
+class Refused extends Error {}
+
+/** True if the signed-in user (jira runs as them) holds Jira's ADMINISTER permission. Fails closed. */
+export async function isJiraAdmin(jira) {
+  try {
+    const r = await jira('/rest/api/3/mypermissions?permissions=ADMINISTER');
+    return r?.permissions?.ADMINISTER?.havePermission === true;
+  } catch (e) {
+    if (e?.name === NEEDS_AUTH) throw e;
+    return false;
+  }
+}
+
+async function guard(req, jira) {
+  if (req?.context?.moduleKey !== ACTIVITY_MODULE) throw new Refused('This can only be used from the Ouch agent activity page.');
+  if (!req.context.accountId) throw new Refused('Sign in to Jira to use this page.');
+  if (!(await isJiraAdmin(jira))) throw new Refused('Only Jira admins can use this page.');
+  return req.context.accountId;
+}
+
+/** Runs fn, turning refusals and bad input into { ok: false, error } and hiding anything unexpected. */
+async function answer(fn, log = console.error) {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e?.name === NEEDS_AUTH) throw e;
+    if (e instanceof Refused || e?.userFacing) return { ok: false, error: e.message };
+    log('activity page failed', e?.message);
+    return { ok: false, error: 'Something went wrong. Check the app logs for details.' };
+  }
+}
+const bad = (message) => Object.assign(new Error(message), { userFacing: true });
+
+// ---------- query ----------
+
+/** The filters the page sends, checked. */
+export function parseQuery(p = {}) {
+  const days = p.days == null || p.days === '' ? DEFAULT_DAYS : Number(p.days);
+  if (!DAY_OPTIONS.includes(days)) throw bad(`Choose one of ${DAY_OPTIONS.join(', ')} days`);
+  let agent = null;
+  if (p.agent != null && p.agent !== '') {
+    try { agent = validAccountId(p.agent); } catch { throw bad('Not a valid Atlassian account id'); }
+  }
+  const page = Math.max(1, Math.trunc(Number(p.page)) || 1);
+  return { days, blockedOnly: p.blockedOnly === true, agent, page, all: p.all === true };
+}
+
+// ---------- rows ----------
+
+/** The one-line reason of a check: the pause, else the clearance breach, else the first reason. */
+export function oneLine(reasons) {
+  let list = reasons;
+  if (typeof list === 'string') {
+    try { list = JSON.parse(list); } catch { list = [list]; }
+  }
+  if (!Array.isArray(list) || !list.length) return '';
+  const pick = list.find((r) => String(r).startsWith(PAUSED_MESSAGE)) ?? list.find((r) => /^Outside clearance/.test(String(r))) ?? list[0];
+  return cut(pick);
+}
+
+const HINT_RE = /\s*A person can review and add the label [\w-]+ to let it through\.?\s*$/;
+const decisionReason = (d) => {
+  if (d.decision === 'overridden') return 'The ouch-approved label was added by a person';
+  if (d.decision === 'blocked') return cut(String(d.message ?? '').replace(HINT_RE, ''));
+  return d.verdict ? `Ouch verdict ${d.verdict}` : '';
+};
+const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+const tsMs = (v) => (num(v) == null ? null : Math.round(Number(v) * 1000));
+
+/**
+ * Rows from the three tables, newest first:
+ *   checks     verdicts:            { id, issue_key, actor_kind, actor_id, via, score, verdict, reasons, ts (epoch s) }
+ *   decisions  validator_decisions: { id, issue_key, actor_id, decision, verdict, source, message, approved_by, score, ts }
+ *   pauses     agent_pause_events:  { id, account_id, action, by_account, at_ms }
+ */
+export function toRows({ checks = [], decisions = [], pauses = [] } = {}) {
+  const rows = [];
+  for (const c of checks) {
+    rows.push({
+      id: `c${c.id}`, kind: 'check', atMs: tsMs(c.ts), issueKey: c.issue_key ?? null,
+      actorKind: c.actor_kind === 'agent' ? 'agent' : 'person', actorId: c.actor_id ?? null, via: c.via ?? null,
+      outcome: c.verdict, score: num(c.score), reason: oneLine(c.reasons), approvedBy: null, by: null,
+    });
+  }
+  for (const d of decisions) {
+    rows.push({
+      id: `v${d.id}`, kind: 'validator', atMs: tsMs(d.ts), issueKey: d.issue_key ?? null,
+      actorKind: 'agent', actorId: d.actor_id ?? null, via: 'validator',
+      outcome: d.decision, score: num(d.score), reason: decisionReason(d), approvedBy: d.approved_by ?? null, by: null,
+    });
+  }
+  for (const p of pauses) {
+    rows.push({
+      id: `p${p.id}`, kind: 'pause', atMs: num(p.at_ms), issueKey: null,
+      actorKind: 'agent', actorId: p.account_id, via: null,
+      outcome: p.action === 'pause' ? 'paused' : 'resumed', score: null, reason: '', approvedBy: null, by: p.by_account ?? null,
+    });
+  }
+  return rows.sort((a, b) => (b.atMs ?? 0) - (a.atMs ?? 0) || b.id.localeCompare(a.id));
+}
+
+export function filterRows(rows, { blockedOnly = false, agent = null } = {}) {
+  return rows.filter((r) => (!agent || r.actorId === agent) && (!blockedOnly || (r.kind === 'validator' && (r.outcome === 'blocked' || r.outcome === 'overridden'))));
+}
+
+const period = (days) => (days === 1 ? 'Last 24 hours' : `Last ${days} days`);
+
+/** "Last 7 days: 12 agent checks, 3 blocked, 1 overridden by a person." */
+export function summarize(rows, days) {
+  const checks = rows.filter((r) => r.kind === 'check' && r.actorKind === 'agent').length;
+  const blocked = rows.filter((r) => r.kind === 'validator' && r.outcome === 'blocked').length;
+  const overridden = rows.filter((r) => r.kind === 'validator' && r.outcome === 'overridden').length;
+  return `${period(days)}: ${plural(checks, 'agent check')}, ${blocked} blocked, ${overridden} overridden by a person.`;
+}
+
+const VIA = { mcp: 'through MCP', rovo: 'through Rovo', trigger: 'on assignment', panel: 'in the panel' };
+const person = (id, names) => (id ? names.get(id) || 'a person' : 'a person');
+
+/** The page's columns for one row: who, what happened, in words. */
+export function describeRow(r, names = new Map()) {
+  const actor = r.actorKind === 'agent' ? names.get(r.actorId) || 'AI agent' : names.get(r.actorId) || 'Person';
+  let what;
+  if (r.kind === 'check') what = `Checked ${VIA[r.via] ?? ''}: ${r.outcome}`.replace(' :', ':');
+  else if (r.kind === 'validator') what = r.outcome === 'overridden' ? `Validator: overridden, approved by ${person(r.approvedBy, names)}` : `Validator: ${r.outcome}`;
+  else what = r.outcome === 'paused' ? `Paused by ${person(r.by, names)}` : `Resumed by ${person(r.by, names)}`;
+  return {
+    atMs: r.atMs, issueKey: r.issueKey, actor, actorKind: r.actorKind, actorId: r.actorId, kind: r.kind, outcome: r.outcome,
+    what, score: r.score, reason: r.reason, approvedBy: r.approvedBy, by: r.by,
+  };
+}
+
+// ---------- kill switch ----------
+
+/** The latest pause event per account: Map accountId -> { paused, by, atMs }. Events in any order. */
+export function pauseState(events = []) {
+  const latest = new Map();
+  for (const e of events) {
+    const at = num(e.at_ms) ?? 0;
+    const cur = latest.get(e.account_id);
+    if (!cur || at > cur.atMs || (at === cur.atMs && Number(e.id) > cur.id)) latest.set(e.account_id, { paused: e.action === 'pause', by: e.by_account ?? null, atMs: at, id: Number(e.id) || 0 });
+  }
+  return latest;
+}
+
+/**
+ * Whether an account is paused, from its latest event ({ action, by_account, at_ms } or null).
+ * Returns { paused: true, by, atMs } or null.
+ */
+export function pausedFrom(latest) {
+  return latest && latest.action === 'pause' ? { paused: true, by: latest.by_account ?? null, atMs: num(latest.at_ms) } : null;
+}
+
+// ---------- display names ----------
+
+/**
+ * Display names for accounts, read as the admin from data Ouch can already see with read:jira-work: an agent's
+ * name from the assignee of a work item it appears on. Anyone not found keeps a plain label ("AI agent",
+ * "a person"); the page links their Atlassian profile instead. At most NAME_LOOKUPS reads.
+ */
+export async function resolveNames(jira, rows) {
+  const names = new Map();
+  const itemOf = new Map();
+  for (const r of rows) if (r.actorId && r.issueKey && !itemOf.has(r.actorId)) itemOf.set(r.actorId, r.issueKey);
+  const lookups = [...itemOf].slice(0, NAME_LOOKUPS);
+  await Promise.all(lookups.map(async ([id, key]) => {
+    try {
+      const issue = await jira(`/rest/api/3/issue/${encodeURIComponent(key)}?fields=assignee`);
+      const a = issue?.fields?.assignee;
+      if (a?.accountId === id && a.displayName) names.set(id, String(a.displayName).slice(0, 80));
+    } catch (e) {
+      if (e?.name === NEEDS_AUTH) throw e;
+    }
+  }));
+  return names;
+}
+
+// ---------- resolver handlers ----------
+
+/**
+ * deps:
+ *   jira(path, opts)                      Jira as the signed-in admin
+ *   readActivity({ sinceMs, limit })  ->  { checks, decisions, pauses }  (rows since sinceMs, newest first, at most limit each)
+ *   readPauseEvents()                 ->  every pause event (for the current state)
+ *   now() -> ms
+ */
+export function listActivity(req, deps) {
+  return answer(async () => {
+    await guard(req, deps.jira);
+    const q = parseQuery(req.payload);
+    const now = (deps.now ?? Date.now)();
+    const sinceMs = now - q.days * DAY_MS;
+    const raw = await deps.readActivity({ sinceMs, limit: ROW_CAP });
+    const truncated = ['checks', 'decisions', 'pauses'].some((k) => (raw[k]?.length ?? 0) >= ROW_CAP);
+    const all = toRows(raw).filter((r) => r.atMs == null || r.atMs >= sinceMs);
+    const state = pauseState(await deps.readPauseEvents());
+    const paused = [...state].filter(([, s]) => s.paused).map(([accountId, s]) => ({ accountId, by: s.by, atMs: s.atMs }));
+
+    const forAgent = filterRows(all, { agent: q.agent });
+    const shown = filterRows(forAgent, { blockedOnly: q.blockedOnly });
+    const pageOut = q.all ? { rows: shown.slice(0, ROW_CAP), page: 1, pages: 1, total: shown.length } : paginate(shown, q.page, PAGE_SIZE);
+
+    // Names for the rows on this page, plus the agents in the filter list.
+    const agentIds = [...new Set([...all.filter((r) => r.actorKind === 'agent' && r.actorId).map((r) => r.actorId), ...paused.map((p) => p.accountId)])];
+    const names = await resolveNames(deps.jira, [...pageOut.rows, ...agentIds.map((id) => all.find((r) => r.actorId === id && r.issueKey)).filter(Boolean)]);
+    return {
+      ok: true,
+      days: q.days, blockedOnly: q.blockedOnly, agent: q.agent,
+      summary: summarize(forAgent, q.days),
+      rows: pageOut.rows.map((r) => describeRow(r, names)),
+      page: pageOut.page, pages: pageOut.pages, total: pageOut.total, pageSize: PAGE_SIZE, truncated,
+      agents: agentIds.map((id) => ({ accountId: id, name: names.get(id) || null, paused: state.get(id)?.paused === true })),
+      paused: paused.map((p) => ({ ...p, name: names.get(p.accountId) || null })),
+    };
+  }, deps.log);
+}
+
+/**
+ * Pause or resume an agent. payload { accountId, paused: true | false }. Records who and when, as a new event;
+ * a request that changes nothing records nothing.
+ * deps: jira, readPauseEvents(accountId?) -> events, recordPause({ accountId, action, by, atMs }), now
+ */
+export function setPause(req, deps) {
+  return answer(async () => {
+    const by = await guard(req, deps.jira);
+    let accountId;
+    try { accountId = validAccountId(String(req.payload?.accountId ?? '').trim()); } catch { throw bad('Not a valid Atlassian account id'); }
+    if (typeof req.payload?.paused !== 'boolean') throw bad('Say whether to pause or resume the agent');
+    const want = req.payload.paused;
+    const cur = pauseState(await deps.readPauseEvents(accountId)).get(accountId);
+    if ((cur?.paused === true) === want) return { ok: true, accountId, paused: want, changed: false };
+    const atMs = (deps.now ?? Date.now)();
+    await deps.recordPause({ accountId, action: want ? 'pause' : 'resume', by, atMs });
+    return { ok: true, accountId, paused: want, changed: true, by, atMs };
+  }, deps.log);
+}
+
+// ---------- clearance settings ----------
+
+const settingsRow = (r) => ({
+  scope: r.scope, reach: num(r.reach), guardHops: num(r.guard_hops),
+  denyTypes: String(r.deny_types ?? '').split(',').filter(Boolean), updatedBy: r.updated_by ?? null, updatedAtMs: num(r.updated_at_ms),
+});
+
+/**
+ * The saved settings and what the page needs to edit them.
+ * deps: jira, readSettings() -> [{ scope, reach, guard_hops, deny_types, updated_by, updated_at_ms }]
+ */
+export function getSettings(req, deps) {
+  return answer(async () => {
+    await guard(req, deps.jira);
+    const rows = (await deps.readSettings()).map(settingsRow);
+    const def = rows.find((r) => r.scope === DEFAULT_SCOPE) || null;
+    return {
+      ok: true,
+      builtIn: { ...BUILT_IN, denyTypes: [...BUILT_IN.denyTypes], text: describeSettings({ scope: 'built-in', ...BUILT_IN }) },
+      default: def,
+      projects: rows.filter((r) => r.scope !== DEFAULT_SCOPE).sort((a, b) => a.scope.localeCompare(b.scope)),
+      types: PROTECTABLE_TYPES, reachRange: REACH_RANGE, guardRange: GUARD_RANGE,
+    };
+  }, deps.log);
+}
+
+/**
+ * Saves settings for one scope. payload { scope: '*' | project key, reach, guardHops, denyTypes }.
+ * deps: jira, saveSettings({ scope, reach, guardHops, denyTypes, by, atMs }), now
+ */
+export function saveSettings(req, deps) {
+  return answer(async () => {
+    const by = await guard(req, deps.jira);
+    const p = req.payload || {};
+    let scope; let v;
+    try { scope = validScope(p.scope); v = validateSettings(p); } catch (e) { throw bad(e.message); }
+    const atMs = (deps.now ?? Date.now)();
+    await deps.saveSettings({ scope, ...v, by, atMs });
+    return { ok: true, scope, ...v, text: describeSettings({ scope: scope === DEFAULT_SCOPE ? 'default' : 'project', projectKey: scope === DEFAULT_SCOPE ? null : scope, ...v }) };
+  }, deps.log);
+}
+
+/** Removes the settings of one scope (a project then follows the default again). deps: jira, deleteSettings(scope) */
+export function removeSettings(req, deps) {
+  return answer(async () => {
+    await guard(req, deps.jira);
+    let scope;
+    try { scope = validScope(req.payload?.scope); } catch (e) { throw bad(e.message); }
+    await deps.deleteSettings(scope);
+    return { ok: true, scope };
+  }, deps.log);
+}

@@ -1,0 +1,143 @@
+// Issue panel actions: ask the next expert to review, and a person's approval (ouch-approved) for an agent's item.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fakeJira } from './fakeJira.js';
+import { seedDemo } from '../forge/src/seed.js';
+import { askReview, approval, reviewerOf, reviewComment, OVERRIDE_LABEL, PANEL_MODULE } from '../forge/src/panelActions.js';
+
+// fakeJira plus the endpoints the panel actions use: /myself, issue comments and label updates.
+// fail: { [`${METHOD} ${path}`]: status } makes that request fail as Jira would.
+async function site({ me = { accountId: 'me', accountType: 'atlassian' }, fail = {} } = {}) {
+  const f = fakeJira();
+  const { keys } = await seedDemo(f.jira, {});
+  const comments = [];
+  const calls = [];
+  const jira = async (path, opts = {}) => {
+    const method = opts.method || 'GET';
+    const p = path.split('?')[0];
+    calls.push(`${method} ${p}`);
+    const status = fail[`${method} ${p}`];
+    if (status) throw new Error(`Jira request failed (${status})`);
+    let m;
+    if (method === 'GET' && p === '/rest/api/3/myself') return structuredClone(me);
+    if (method === 'POST' && (m = /^\/rest\/api\/3\/issue\/([\w-]+)\/comment$/.exec(p))) {
+      comments.push({ key: m[1], body: opts.body.body });
+      return { id: String(comments.length) };
+    }
+    if (method === 'PUT' && (m = /^\/rest\/api\/3\/issue\/([\w-]+)$/.exec(p)) && opts.body?.update?.labels) {
+      const issue = f.issues.get(m[1]);
+      if (!issue) throw new Error('Jira request failed (404)');
+      for (const op of opts.body.update.labels) {
+        if (op.add && !issue.fields.labels.includes(op.add)) issue.fields.labels.push(op.add);
+        if (op.remove) issue.fields.labels = issue.fields.labels.filter((l) => l !== op.remove);
+      }
+      return {};
+    }
+    return f.jira(path, opts);
+  };
+  return { ...f, jira, keys, comments, calls };
+}
+
+const ctx = (key, extra = {}) => ({ moduleKey: PANEL_MODULE, extension: { issue: { key } }, ...extra });
+const textOf = (doc) => doc.content[0].content.map((n) => n.text ?? n.attrs?.text).join('');
+
+test('askReview comments on the panel item, naming the reviewer Ouch picks, with the top reason', async () => {
+  const s = await site();
+  const key = s.keys.pay301;
+  const r = await askReview({ payload: { actorKind: 'agent' }, context: ctx(key) }, s.jira);
+  assert.equal(r.ok, true, r.error);
+  assert.equal(typeof r.reviewer, 'string');
+  assert.equal(s.comments.length, 1);
+  assert.equal(s.comments[0].key, key);
+  const text = textOf(s.comments[0].body);
+  assert.ok(text.startsWith(r.reviewer), text);
+  assert.match(text, /could you review this before it ships\? Ouch: stopped, risk \d+\/100\. Outside clearance: reaches decision "[^"]*Decision: retries max 3" in 1 hop\.$/);
+  assert.doesNotMatch(text, /\(s\)/);
+});
+
+test('askReview @mentions a real Jira user by account id', () => {
+  const graph = { node: (id) => ({ 'user:acc-9': { type: 'person', label: 'Budi' } })[id] };
+  const result = { verdict: 'warn', score: 43, reasons: ['Reaches 14 open customer tickets in 4 hop(s)'], hits: [{ id: 'user:acc-9', type: 'person', label: 'Budi', hops: 1 }] };
+  const reviewer = reviewerOf({ graph, result, extras: { singlePoints: [] } });
+  assert.deepEqual(reviewer, { id: 'user:acc-9', label: 'Budi', accountId: 'acc-9' });
+  const doc = reviewComment(reviewer, result);
+  assert.deepEqual(doc.content[0].content[0], { type: 'mention', attrs: { id: 'acc-9', text: '@Budi' } });
+  assert.equal(textOf(doc), '@Budi, could you review this before it ships? Ouch: check before you ship, risk 43/100. Reaches 14 open customer tickets in 4 hops.');
+});
+
+test('reviewerOf never picks an agent and returns null when nobody is in the radius', () => {
+  const graph = { node: (id) => ({ 'user:bot': { type: 'agent', label: 'Coding agent' } })[id] };
+  assert.equal(reviewerOf({ graph, result: { hits: [] }, extras: { singlePoints: [] } }), null);
+  const sp = [{ id: 'x', sole: [{ id: 'h' }], next: { id: 'user:bot', label: 'Coding agent' } }];
+  assert.equal(reviewerOf({ graph, result: { hits: [{ id: 'h', type: 'code', hops: 1 }] }, extras: { singlePoints: sp } }), null);
+});
+
+test('panel actions take the key from the panel context only, never from the payload', async () => {
+  const s = await site();
+  const other = s.keys['dec-retries'];
+  for (const context of [undefined, {}, { ...ctx(s.keys.pay301), moduleKey: 'ouch-admin' }, ctx('not a key'), ctx('PAY-1"; DROP')]) {
+    const a = await askReview({ payload: { issueKey: other }, context }, s.jira);
+    const b = await approval({ payload: { action: 'approve', issueKey: other }, context }, s.jira);
+    assert.equal(a.ok, false);
+    assert.equal(b.ok, false);
+  }
+  assert.deepEqual(s.comments, []);
+  assert.ok(!s.calls.some((c) => c.startsWith('PUT ')));
+  // A payload key is ignored: the approval lands on the panel's item.
+  const r = await approval({ payload: { action: 'approve', issueKey: other }, context: ctx(s.keys.pay301) }, s.jira);
+  assert.equal(r.ok, true);
+  assert.ok(s.issues.get(s.keys.pay301).fields.labels.includes(OVERRIDE_LABEL));
+  assert.ok(!s.issues.get(other).fields.labels.includes(OVERRIDE_LABEL));
+});
+
+test('approve adds ouch-approved as the person, status reads it back, undo removes it', async () => {
+  const s = await site();
+  const key = s.keys.pay301;
+  s.setAssignee(key, { accountId: 'bot', displayName: 'Coding agent', accountType: 'app' });
+  assert.deepEqual(await approval({ payload: { action: 'status' }, context: ctx(key) }, s.jira), { ok: true, approved: false, assignedToAgent: true });
+  assert.deepEqual(await approval({ payload: { action: 'approve' }, context: ctx(key) }, s.jira), { ok: true, approved: true });
+  assert.deepEqual(await approval({ payload: { action: 'status' }, context: ctx(key) }, s.jira), { ok: true, approved: true, assignedToAgent: true });
+  assert.deepEqual(await approval({ payload: { action: 'undo' }, context: ctx(key) }, s.jira), { ok: true, approved: false });
+  assert.ok(!s.issues.get(key).fields.labels.includes(OVERRIDE_LABEL));
+  assert.ok(s.calls.includes('GET /rest/api/3/myself'));
+});
+
+test('an app account (an AI agent) cannot approve or undo, and nothing is written', async () => {
+  const s = await site({ me: { accountId: 'bot', accountType: 'app' } });
+  for (const action of ['approve', 'undo']) {
+    const r = await approval({ payload: { action }, context: ctx(s.keys.pay301) }, s.jira);
+    assert.equal(r.ok, false);
+    assert.match(r.error, /An AI agent cannot approve its own changes/);
+  }
+  assert.ok(!s.calls.some((c) => c.startsWith('PUT ')));
+});
+
+test('Jira refusals become plain messages; details stay in the log', async () => {
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    const key = (await site()).keys.pay301;
+    const s403 = await site({ fail: { [`PUT /rest/api/3/issue/${key}`]: 403 } });
+    assert.deepEqual(await approval({ payload: { action: 'approve' }, context: ctx(key) }, s403.jira), { ok: false, error: 'You need permission to edit this work item to approve it.' });
+    const s500 = await site({ fail: { [`PUT /rest/api/3/issue/${key}`]: 500 } });
+    const r = await approval({ payload: { action: 'undo' }, context: ctx(key) }, s500.jira);
+    assert.equal(r.error, 'Could not save the approval. Try again.');
+    assert.doesNotMatch(r.error, /500|Jira request/);
+    const c403 = await site({ fail: { [`POST /rest/api/3/issue/${key}/comment`]: 403 } });
+    assert.deepEqual(await askReview({ payload: {}, context: ctx(key) }, c403.jira), { ok: false, error: 'You need permission to comment on this work item to ask for a review.' });
+    assert.equal((await approval({ payload: { action: 'delete' }, context: ctx(key) }, s403.jira)).ok, false);
+  } finally {
+    console.error = quiet;
+  }
+});
+
+test('a consent error is rethrown so Forge can ask the user for access', async () => {
+  const consent = async () => {
+    const e = new Error('needs consent');
+    e.name = 'NEEDS_AUTHENTICATION_ERR';
+    throw e;
+  };
+  await assert.rejects(approval({ payload: { action: 'approve' }, context: ctx('PAY-12') }, consent), { name: 'NEEDS_AUTHENTICATION_ERR' });
+  await assert.rejects(approval({ payload: { action: 'status' }, context: ctx('PAY-12') }, consent), { name: 'NEEDS_AUTHENTICATION_ERR' });
+  await assert.rejects(askReview({ payload: {}, context: ctx('PAY-12') }, consent), { name: 'NEEDS_AUTHENTICATION_ERR' });
+});

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ouch agent activity</title>
+<style>
+:root{--ink:var(--ds-text,#172b4d);--sub:var(--ds-text-subtle,#44546f);--bg:var(--ds-surface,#fff);--line:var(--ds-border,#091e4224);--red:var(--ds-text-danger,#ae2e24);--teal:var(--ds-text-success,#216e4e);--warn:var(--ds-text-warning,#a54800);--brand:var(--ds-background-brand-bold,#0c66e4);--onbrand:var(--ds-text-inverse,#fff);--link:var(--ds-link,#0c66e4);--neutral:var(--ds-background-neutral,#091e420f);--neutral-hover:var(--ds-background-neutral-hovered,#091e4224);--input:var(--ds-background-input,#fff);--input-border:var(--ds-border-input,#8590a2);--focus:var(--ds-border-focused,#388bff)}
+*{box-sizing:border-box}
+body{margin:0;padding:16px 0 32px;font:14px/1.45 var(--ds-font-family-body,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);color:var(--ink);background:var(--bg);max-width:1040px}
+h1{font-size:20px;font-weight:600;margin:0 0 4px}
+h2{font-size:16px;font-weight:600;margin:32px 0 4px}
+p{margin:0 0 12px;overflow-wrap:anywhere}
+.sub{color:var(--sub);font-size:12px}
+.row{display:flex;gap:12px 16px;align-items:flex-end;flex-wrap:wrap;margin:12px 0}
+.field{display:flex;flex-direction:column;gap:4px}
+.field>span{font-size:12px;font-weight:600;color:var(--sub)}
+.check{display:flex;gap:6px;align-items:center;cursor:pointer;min-height:32px}
+select,input[type=text]{font:inherit;color:var(--ink);background:var(--input);border:1px solid var(--input-border);border-radius:3px;min-height:32px;padding:4px 8px}
+input[type=text]{width:16em}
+button{font:inherit;font-weight:500;border:0;border-radius:3px;padding:4px 12px;min-height:32px;background:var(--neutral);color:var(--ink);cursor:pointer}
+button:hover{background:var(--neutral-hover)}
+button.primary{background:var(--brand);color:var(--onbrand);font-weight:600}
+button.link{background:none;padding:0;min-height:0;color:var(--link);font-weight:inherit;text-align:left}
+button.link:hover{text-decoration:underline;background:none}
+button.link+button.link{margin-left:12px}
+button:disabled{background:var(--ds-background-disabled,#091e4208);color:var(--ds-text-disabled,#091e424f);cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.push{margin-left:auto}
+table{width:100%;border-collapse:collapse;margin:8px 0}
+caption{text-align:left;font-size:12px;color:var(--sub);padding:0 0 6px}
+th,td{text-align:left;vertical-align:top;padding:6px 8px;border-bottom:1px solid var(--line)}
+th{font-size:12px;font-weight:600;color:var(--sub);white-space:nowrap}
+td.actor{white-space:nowrap}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+td.when{white-space:nowrap;color:var(--sub)}
+td.reason{max-width:360px;overflow-wrap:anywhere}
+.mono{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;overflow-wrap:anywhere}
+.stop,.blocked,.paused{color:var(--red);font-weight:600}
+.warn,.overridden{color:var(--warn);font-weight:600}
+.pass,.allowed{color:var(--teal)}
+.pager{display:flex;gap:12px;align-items:center}
+.msg:empty{display:none}
+.msg.ok{color:var(--teal)}
+.msg.err{color:var(--red)}
+fieldset{border:0;padding:0;margin:0;display:flex;gap:4px 16px;flex-wrap:wrap;align-items:center}
+legend{font-size:12px;font-weight:600;color:var(--sub);padding:0;margin-bottom:4px;float:left;width:100%}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>Ouch agent activity</h1>
+<p class="sub">What Ouch decided about AI agents on this site: checks, workflow validator decisions, overrides and pauses. Only Jira admins can see this page.</p>
+<p id="summary" role="status" aria-live="polite"></p>
+
+<div class="row" role="group" aria-label="Filters">
+  <label class="field"><span>Period</span>
+    <select id="days">
+      <option value="1">Last 24 hours</option>
+      <option value="7" selected>Last 7 days</option>
+      <option value="30">Last 30 days</option>
+      <option value="90">Last 90 days</option>
+    </select>
+  </label>
+  <label class="field"><span>Agent</span>
+    <select id="agent"><option value="">All agents and people</option></select>
+  </label>
+  <label class="check"><input id="blockedOnly" type="checkbox"> Blocked and overridden only</label>
+  <button id="export" type="button" class="push">Export CSV</button>
+</div>
+<p id="listMsg" class="msg" role="alert"></p>
+
+<table id="table" hidden>
+  <caption id="caption">Ouch decisions, newest first</caption>
+  <thead><tr>
+    <th scope="col">Time</th><th scope="col">Work item</th><th scope="col">Actor</th>
+    <th scope="col">What happened</th><th scope="col" class="num">Score</th><th scope="col">Reason</th>
+  </tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<p id="empty" hidden>No Ouch decisions match this period and filter.</p>
+<div class="pager" id="pager" hidden>
+  <button id="prev" type="button">Previous</button>
+  <span id="pageText"></span>
+  <button id="next" type="button">Next</button>
+</div>
+
+<h2>Paused agents</h2>
+<p class="sub">A paused agent is blocked on every guarded workflow transition, and Ouch's Rovo and MCP checks return stop for it, until an admin resumes it. Every pause and resume is recorded with who and when.</p>
+<table id="agentsTable" hidden>
+  <caption>Agents seen in this period and agents that are paused</caption>
+  <thead><tr><th scope="col">Agent</th><th scope="col">Account ID</th><th scope="col">Status</th><th scope="col"><span class="sub">Action</span></th></tr></thead>
+  <tbody id="agentRows"></tbody>
+</table>
+<form id="pauseForm" class="row" novalidate>
+  <label class="field"><span>Account ID of an agent</span><input id="pauseId" type="text" autocomplete="off" spellcheck="false" placeholder="557058:…"></label>
+  <button type="submit">Pause agent</button>
+</form>
+<p id="pauseMsg" class="msg" role="status" aria-live="polite"></p>
+
+<h2>Clearance settings</h2>
+<p class="sub">How far an AI agent may reach from the work item it was given, how close a protected item may be before a change leaves its clearance, and which item types are protected. A project's own settings win over the default for all projects. Every verdict says which settings applied.</p>
+<table id="settingsTable">
+  <caption>Saved settings</caption>
+  <thead><tr><th scope="col">Applies to</th><th scope="col" class="num">Reach</th><th scope="col" class="num">Guard distance</th><th scope="col">Protects</th><th scope="col">Last changed</th><th scope="col"><span class="sub">Action</span></th></tr></thead>
+  <tbody id="settingsRows"></tbody>
+</table>
+<form id="settingsForm" novalidate>
+  <div class="row">
+    <label class="field"><span>Project key</span><input id="sProject" type="text" autocomplete="off" spellcheck="false" placeholder="Empty: all projects" aria-describedby="sProjectHint"></label>
+    <label class="field"><span>Reach (hops from the task)</span><select id="sReach"></select></label>
+    <label class="field"><span>Guard distance (hops)</span><select id="sGuard"></select></label>
+  </div>
+  <p id="sProjectHint" class="sub">Leave the project key empty to set the default for all projects.</p>
+  <fieldset id="sTypes"><legend>Protected item types</legend></fieldset>
+  <div class="row"><button type="submit" class="primary">Save settings</button></div>
+</form>
+<p id="settingsMsg" class="msg" role="status" aria-live="polite"></p>
+<script src="main.js"></script>
+</body>
+</html>

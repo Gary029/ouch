@@ -1,0 +1,439 @@
+// The "Ouch agent activity" admin page (forge/src/activity.js): access checks, rows and filters, the summary line,
+// pagination, CSV export, the override approver, and the per-agent kill switch in the validator and in checks.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fakeJira } from './fakeJira.js';
+import { seedDemo } from '../forge/src/seed.js';
+import { validateTransition, OVERRIDE_LABEL } from '../forge/src/validator.js';
+import { checkChangeVia, contextPackVia, summary, runAssessment, resolveActor, clearanceFor } from '../forge/src/assessment.js';
+import {
+  ACTIVITY_MODULE, PAUSED_MESSAGE, listActivity, setPause, getSettings, saveSettings, removeSettings, parseQuery,
+  toRows, filterRows, summarize, describeRow, pauseState, pausedFrom, paginate, csvCell, toCsv, oneLine, ROW_CAP, PAGE_SIZE,
+} from '../forge/src/activity.js';
+
+const BOT = { accountId: '557058:0d1e2f3a-aaaa-bbbb-cccc-1234567890ab', displayName: 'Coding agent', accountType: 'app' };
+const BOT2 = { accountId: '557058:ffffffff-0000-0000-0000-000000000000', displayName: 'Docs agent', accountType: 'app' };
+const PERSON = { accountId: '712020:11111111-2222-3333-4444-555555555555', displayName: 'Dewi', accountType: 'atlassian' };
+const ADMIN = '712020:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const T0 = Date.parse('2026-12-16T03:00:00.000Z');
+const DAY = 24 * 60 * 60 * 1000;
+const manifest = readFileSync(new URL('../forge/manifest.yml', import.meta.url), 'utf8');
+
+/** Jira as the signed-in admin: the permission check, and work items with assignees (for display names). */
+function adminJira({ admin = true, assignees = {} } = {}) {
+  const calls = [];
+  const jira = async (path) => {
+    calls.push(path);
+    if (path.startsWith('/rest/api/3/mypermissions')) {
+      if (admin === 'error') throw new Error('Jira request failed (500)');
+      return { permissions: { ADMINISTER: { havePermission: admin === true } } };
+    }
+    const m = /^\/rest\/api\/3\/issue\/([\w-]+)\?fields=assignee$/.exec(path);
+    if (m) {
+      if (!(m[1] in assignees)) throw new Error('Jira request failed (404)');
+      return { key: m[1], fields: { assignee: assignees[m[1]] } };
+    }
+    throw new Error(`unhandled ${path}`);
+  };
+  return { jira, calls };
+}
+
+/** In-memory stand-ins for the SQL tables the page reads and writes. */
+function tables({ checks = [], decisions = [], pauses = [], settings = [] } = {}) {
+  const t = { checks, decisions, pauses, settings, reads: 0 };
+  t.deps = (jira) => ({
+    jira,
+    now: () => T0,
+    log: () => {},
+    readActivity: async ({ sinceMs, limit }) => {
+      t.reads++;
+      const since = (rows, ms) => rows.filter((r) => ms(r) >= sinceMs).slice(0, limit);
+      return { checks: since(t.checks, (r) => r.ts * 1000), decisions: since(t.decisions, (r) => r.ts * 1000), pauses: since(t.pauses, (r) => r.at_ms) };
+    },
+    readPauseEvents: async (accountId) => t.pauses.filter((p) => !accountId || p.account_id === accountId),
+    recordPause: async ({ accountId, action, by, atMs }) => { t.pauses.push({ id: t.pauses.length + 1, account_id: accountId, action, by_account: by, at_ms: atMs }); },
+    readSettings: async () => t.settings,
+    saveSettings: async (v) => {
+      t.settings = t.settings.filter((s) => s.scope !== v.scope);
+      t.settings.push({ scope: v.scope, reach: v.reach, guard_hops: v.guardHops, deny_types: v.denyTypes.join(','), updated_by: v.by, updated_at_ms: v.atMs });
+    },
+    deleteSettings: async (scope) => { t.settings = t.settings.filter((s) => s.scope !== scope); },
+  });
+  return t;
+}
+const req = (payload = {}, context = {}) => ({ payload, context: { moduleKey: ACTIVITY_MODULE, accountId: ADMIN, ...context } });
+const sec = (ms) => ms / 1000;
+
+// ---------- manifest and access ----------
+
+test('manifest: the activity page is a second admin page with its own resolver function, not the get-started page', () => {
+  const block = /- key: ouch-activity\s*\n\s*resource: activity\s*\n\s*resolver:\s*\n\s*function: activity-resolver\s*\n\s*title: Ouch agent activity\s*\n/.exec(manifest);
+  assert.ok(block, 'ouch-activity admin page');
+  assert.doesNotMatch(manifest.slice(block.index, block.index + block[0].length + 40), /useAsGetStarted/);
+  assert.match(manifest, /- key: activity-resolver\s*\n\s*handler: index\.activityResolverHandler/);
+  assert.match(manifest, /- key: activity\s*\n\s*path: static\/activity\/build/);
+});
+
+test('every handler refuses any other module, and touches neither Jira nor the tables', async () => {
+  for (const context of [{ moduleKey: 'ouch-admin', accountId: ADMIN }, { moduleKey: 'ouch-panel', accountId: ADMIN }, { accountId: ADMIN }, undefined]) {
+    const j = adminJira();
+    const t = tables();
+    const deps = t.deps(j.jira);
+    for (const fn of [listActivity, setPause, getSettings, saveSettings, removeSettings]) {
+      const r = await fn({ payload: { accountId: BOT.accountId, paused: true, scope: '*', reach: 1, guardHops: 2, denyTypes: [] }, context }, deps);
+      assert.equal(r.ok, false);
+      assert.match(r.error, /Ouch agent activity page/);
+    }
+    assert.equal(j.calls.length, 0);
+    assert.equal(t.reads, 0);
+    assert.equal(t.pauses.length, 0);
+    assert.equal(t.settings.length, 0);
+  }
+});
+
+test('a signed-in user who is not a Jira admin (or whose permission cannot be read) is refused', async () => {
+  for (const admin of [false, 'error']) {
+    const t = tables();
+    const r = await listActivity(req(), t.deps(adminJira({ admin }).jira));
+    assert.deepEqual(r, { ok: false, error: 'Only Jira admins can use this page.' });
+    const p = await setPause(req({ accountId: BOT.accountId, paused: true }), t.deps(adminJira({ admin }).jira));
+    assert.equal(p.ok, false);
+    assert.equal(t.pauses.length, 0);
+    assert.equal(t.reads, 0);
+  }
+  const anon = await listActivity(req({}, { accountId: undefined }), tables().deps(adminJira().jira));
+  assert.match(anon.error, /Sign in/);
+});
+
+test('query: last 7 days by default, only the offered periods, and a real account id for the agent filter', () => {
+  assert.deepEqual(parseQuery({}), { days: 7, blockedOnly: false, agent: null, page: 1, all: false });
+  assert.equal(parseQuery({ days: 30, page: '3' }).page, 3);
+  assert.equal(parseQuery({ blockedOnly: 'yes' }).blockedOnly, false, 'only a real true');
+  assert.throws(() => parseQuery({ days: 9 }), /Choose one of 1, 7, 30, 90 days/);
+  assert.throws(() => parseQuery({ agent: 'x" OR 1=1' }), /valid Atlassian account id/);
+});
+
+// ---------- rows, filters, summary ----------
+
+function sampleTables() {
+  return tables({
+    checks: [
+      { id: 1, issue_key: 'PAY-12', actor_kind: 'agent', actor_id: BOT.accountId, via: 'trigger', score: 55, verdict: 'stop', reasons: JSON.stringify(['Risk from 2 decisions', 'Outside clearance: reaches decision "PAY-11" in 1 hop(s)']), ts: sec(T0 - 3 * 60_000) },
+      { id: 2, issue_key: 'PAY-13', actor_kind: 'agent', actor_id: BOT2.accountId, via: 'mcp', score: 12, verdict: 'pass', reasons: '[]', ts: sec(T0 - 2 * DAY) },
+      { id: 3, issue_key: 'PAY-5', actor_kind: 'human', actor_id: PERSON.accountId, via: 'rovo', score: 43, verdict: 'warn', reasons: JSON.stringify(['Touches 1 customer']), ts: sec(T0 - 3 * DAY) },
+      { id: 4, issue_key: 'PAY-1', actor_kind: 'agent', actor_id: BOT.accountId, via: 'trigger', score: 80, verdict: 'stop', reasons: '[]', ts: sec(T0 - 20 * DAY) },
+    ],
+    decisions: [
+      { id: 1, issue_key: 'PAY-12', actor_id: BOT.accountId, decision: 'blocked', verdict: 'stop', source: 'computed', score: 55, approved_by: null, message: 'Ouch stopped this: PAY-12 → PAY-11 Decision: retries max 3 (a decision outside the agent\'s clearance). A person can review and add the label ouch-approved to let it through.', ts: sec(T0 - 2 * 60_000) },
+      { id: 2, issue_key: 'PAY-12', actor_id: BOT.accountId, decision: 'overridden', verdict: null, source: 'override', score: null, approved_by: PERSON.accountId, message: null, ts: sec(T0 - 60_000) },
+      { id: 3, issue_key: 'PAY-13', actor_id: BOT2.accountId, decision: 'allowed', verdict: 'pass', source: 'computed', score: 12, approved_by: null, message: null, ts: sec(T0 - 2 * DAY + 1000) },
+    ],
+    pauses: [{ id: 1, account_id: BOT2.accountId, action: 'pause', by_account: ADMIN, at_ms: T0 - 30_000 }],
+  });
+}
+
+test('the page lists the last 7 days newest first, with the summary line, names and the one-line reason', async () => {
+  const t = sampleTables();
+  const j = adminJira({ assignees: { 'PAY-12': BOT, 'PAY-13': BOT2, 'PAY-5': null } });
+  const r = await listActivity(req(), t.deps(j.jira));
+  assert.equal(r.ok, true);
+  assert.equal(r.summary, 'Last 7 days: 2 agent checks, 1 blocked, 1 overridden by a person.');
+  assert.equal(r.total, 7, 'the 20-day-old check is outside the period');
+  assert.deepEqual(r.rows.map((x) => x.what), [
+    'Paused by a person',
+    'Validator: overridden, approved by a person',
+    'Validator: blocked',
+    'Checked on assignment: stop',
+    'Validator: allowed',
+    'Checked through MCP: pass',
+    'Checked through Rovo: warn',
+  ]);
+  const [pause, override, blocked, check] = r.rows;
+  assert.equal(pause.actor, 'Docs agent');
+  assert.equal(pause.by, ADMIN);
+  assert.equal(override.actor, 'Coding agent');
+  assert.equal(override.approvedBy, PERSON.accountId);
+  assert.equal(blocked.reason, 'Ouch stopped this: PAY-12 → PAY-11 Decision: retries max 3 (a decision outside the agent\'s clearance).', 'override hint dropped');
+  assert.equal(check.reason, 'Outside clearance: reaches decision "PAY-11" in 1 hop(s)', 'the breach is the one-line reason');
+  assert.equal(check.score, 55);
+  assert.equal(r.rows[6].actor, 'Person', 'a person who checked through Rovo, no name looked up beyond the work items');
+  assert.deepEqual(r.agents.map((a) => [a.name, a.paused]).sort(), [['Coding agent', false], ['Docs agent', true]]);
+  assert.deepEqual(r.paused.map((p) => [p.accountId, p.by, p.name]), [[BOT2.accountId, ADMIN, 'Docs agent']]);
+  assert.ok(j.calls.filter((c) => c.includes('?fields=assignee')).length <= 20, 'name lookups are capped');
+});
+
+test('filters: blocked and overridden only, per agent, and a longer period', async () => {
+  const t = sampleTables();
+  const deps = t.deps(adminJira({ assignees: { 'PAY-12': BOT } }).jira);
+  const blocked = await listActivity(req({ blockedOnly: true }), deps);
+  assert.deepEqual(blocked.rows.map((x) => x.outcome), ['overridden', 'blocked']);
+  assert.equal(blocked.summary, 'Last 7 days: 2 agent checks, 1 blocked, 1 overridden by a person.', 'the summary is for the period, not the toggle');
+  const one = await listActivity(req({ agent: BOT2.accountId }), deps);
+  assert.ok(one.rows.every((x) => x.actorId === BOT2.accountId));
+  assert.equal(one.summary, 'Last 7 days: 1 agent check, 0 blocked, 0 overridden by a person.');
+  const month = await listActivity(req({ days: 30 }), deps);
+  assert.equal(month.total, 8);
+  assert.match(month.summary, /^Last 30 days: 3 agent checks/);
+  const day = await listActivity(req({ days: 1 }), deps);
+  assert.match(day.summary, /^Last 24 hours:/);
+  const bad = await listActivity(req({ days: 9 }), deps);
+  assert.deepEqual(bad, { ok: false, error: 'Choose one of 1, 7, 30, 90 days' });
+});
+
+test('an empty period returns no rows and a zero summary', async () => {
+  const r = await listActivity(req(), tables().deps(adminJira().jira));
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.rows, []);
+  assert.equal(r.total, 0);
+  assert.equal(r.pages, 1);
+  assert.equal(r.summary, 'Last 7 days: 0 agent checks, 0 blocked, 0 overridden by a person.');
+});
+
+test('pagination: 50 rows a page, clamped, and the export asks for all rows', async () => {
+  const checks = Array.from({ length: 120 }, (_, i) => ({ id: i + 1, issue_key: `PAY-${i + 1}`, actor_kind: 'agent', actor_id: BOT.accountId, via: 'mcp', score: i, verdict: 'pass', reasons: '[]', ts: sec(T0 - i * 1000) }));
+  const t = tables({ checks });
+  const deps = t.deps(adminJira().jira);
+  const p1 = await listActivity(req(), deps);
+  assert.equal(PAGE_SIZE, 50);
+  assert.deepEqual([p1.rows.length, p1.page, p1.pages, p1.total], [50, 1, 3, 120]);
+  assert.equal(p1.rows[0].issueKey, 'PAY-1');
+  const p3 = await listActivity(req({ page: 3 }), deps);
+  assert.deepEqual([p3.rows.length, p3.rows[0].issueKey], [20, 'PAY-101']);
+  assert.equal((await listActivity(req({ page: 99 }), deps)).page, 3);
+  assert.equal((await listActivity(req({ page: -4 }), deps)).page, 1);
+  const all = await listActivity(req({ all: true }), deps);
+  assert.equal(all.rows.length, 120);
+  assert.deepEqual(paginate([], 5), { rows: [], page: 1, pages: 1, total: 0 });
+  // A period that holds more than the read cap says so.
+  const many = tables({ checks: Array.from({ length: ROW_CAP }, (_, i) => ({ ...checks[0], id: i + 1 })) });
+  assert.equal((await listActivity(req(), many.deps(adminJira().jira))).truncated, true);
+  assert.equal(p1.truncated, false);
+});
+
+// ---------- CSV ----------
+
+test('CSV: commas, quotes and line breaks are quoted, and formulas are neutralised', () => {
+  assert.equal(csvCell('plain'), 'plain');
+  assert.equal(csvCell('a,b'), '"a,b"');
+  assert.equal(csvCell('say "hi"'), '"say ""hi"""');
+  assert.equal(csvCell('two\nlines'), '"two\nlines"');
+  assert.equal(csvCell('cr\rlf'), '"cr\rlf"');
+  for (const f of ['=HYPERLINK("http://x")', '+1+1', '-2+3', '@SUM(A1)', '\t=1', '\r=1']) {
+    const c = csvCell(f);
+    assert.ok(c === `'${f}` || c === `"'${f.replace(/"/g, '""')}"`, `${JSON.stringify(f)} -> ${c}`);
+  }
+  assert.equal(csvCell('=1,2'), `"'=1,2"`);
+  assert.equal(csvCell(null), '');
+  assert.equal(csvCell(55), '55');
+  assert.equal(csvCell('PAY-12'), 'PAY-12', 'a dash inside is fine');
+
+  const csv = toCsv([describeRow({ kind: 'validator', atMs: T0, issueKey: 'PAY-12', actorKind: 'agent', actorId: BOT.accountId, outcome: 'overridden', approvedBy: PERSON.accountId, score: null, reason: '=cmd|"/c calc"!A1, then\nmore' }, new Map([[BOT.accountId, 'Agent, "the" bot'], [PERSON.accountId, 'Dewi']]))]);
+  const lines = csv.split('\r\n');
+  assert.equal(lines[0], 'Time (UTC),Work item,Actor,Actor account,What happened,Approved by account,Score,Reason');
+  assert.equal(lines[1], `2026-12-16T03:00:00.000Z,PAY-12,"Agent, ""the"" bot",${BOT.accountId},"Validator: overridden, approved by Dewi",${PERSON.accountId},,"'=cmd|""/c calc""!A1, then\nmore"`);
+  assert.ok(csv.endsWith('\r\n'));
+});
+
+// ---------- override approver ----------
+
+/** The seeded demo plus the changelog the validator reads, as in test/validator.test.js. */
+async function siteWithChangelog() {
+  const f = fakeJira({});
+  await seedDemo(f.jira, {});
+  for (const i of f.issues.values()) i.fields.updated = '2026-12-16T09:00:00.000+0700';
+  const changelog = new Map();
+  const jira = async (path, opts = {}) => {
+    const m = /^\/rest\/api\/3\/issue\/([\w-]+)\/changelog\?startAt=(\d+)&maxResults=(\d+)$/.exec(path);
+    if (m) {
+      const all = changelog.get(m[1]) || [];
+      return { startAt: 0, total: all.length, values: all.slice(Number(m[2]), Number(m[2]) + Number(m[3])) };
+    }
+    return f.jira(path, opts);
+  };
+  const addLabel = (key, label, author) => {
+    const fields = f.issues.get(key).fields;
+    const from = fields.labels.join(' ');
+    fields.labels = [...fields.labels, label];
+    changelog.set(key, [...(changelog.get(key) || []), { author, items: [{ field: 'labels', fromString: from, toString: fields.labels.join(' ') }] }]);
+  };
+  return { ...f, jira, addLabel };
+}
+
+test('override: the person who added ouch-approved is recorded at decision time and shown on the page', async () => {
+  const f = await siteWithChangelog();
+  f.setAssignee('PAY-12', BOT);
+  f.addLabel('PAY-12', OVERRIDE_LABEL, PERSON);
+  const decisions = [];
+  const r = await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } } }, f.jira, { now: () => T0, recordDecision: async (d) => decisions.push(d) });
+  assert.equal(r.result, true);
+  assert.equal(decisions.length, 1);
+  assert.equal(decisions[0].decision, 'overridden');
+  assert.equal(decisions[0].approvedBy, PERSON.accountId);
+
+  // What index.js would store, read back by the page.
+  const t = tables({ decisions: [{ id: 1, issue_key: 'PAY-12', actor_id: decisions[0].accountId, decision: 'overridden', verdict: null, source: 'override', score: null, approved_by: decisions[0].approvedBy, message: null, ts: sec(T0 - 1000) }] });
+  const page = await listActivity(req(), t.deps(adminJira({ assignees: { 'PAY-12': BOT } }).jira));
+  assert.equal(page.rows[0].approvedBy, PERSON.accountId);
+  assert.equal(page.rows[0].what, 'Validator: overridden, approved by a person');
+  assert.equal(describeRow(toRows(t)[0], new Map([[PERSON.accountId, 'Dewi']])).what, 'Validator: overridden, approved by Dewi');
+
+  // Blocked and allowed decisions carry no approver.
+  const f2 = await siteWithChangelog();
+  f2.setAssignee('PAY-12', BOT);
+  const d2 = [];
+  await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } } }, f2.jira, { now: () => T0, recordDecision: async (d) => d2.push(d) });
+  assert.equal(d2[0].decision, 'blocked');
+  assert.equal(d2[0].approvedBy, undefined);
+  assert.equal(d2[0].score, 55);
+});
+
+// ---------- kill switch ----------
+
+test('kill switch: pause and resume are recorded with who and when; repeating a request records nothing', async () => {
+  const t = tables();
+  const deps = t.deps(adminJira().jira);
+  const p = await setPause(req({ accountId: BOT.accountId, paused: true }), deps);
+  assert.deepEqual(p, { ok: true, accountId: BOT.accountId, paused: true, changed: true, by: ADMIN, atMs: T0 });
+  assert.deepEqual(t.pauses, [{ id: 1, account_id: BOT.accountId, action: 'pause', by_account: ADMIN, at_ms: T0 }]);
+  assert.equal((await setPause(req({ accountId: BOT.accountId, paused: true }), deps)).changed, false);
+  assert.equal(t.pauses.length, 1);
+  await setPause(req({ accountId: BOT.accountId, paused: false }), deps);
+  assert.equal(t.pauses.length, 2);
+  assert.equal(pauseState(t.pauses).get(BOT.accountId).paused, false);
+  for (const bad of [{ accountId: 'x" OR 1', paused: true }, { accountId: '', paused: true }, { accountId: BOT.accountId, paused: 'yes' }, { accountId: BOT.accountId }]) {
+    const r = await setPause(req(bad), deps);
+    assert.equal(r.ok, false, JSON.stringify(bad));
+  }
+  assert.equal(t.pauses.length, 2);
+  // The page lists pause events in the period.
+  const page = await listActivity(req(), deps);
+  assert.deepEqual(page.rows.map((x) => x.what), ['Resumed by a person', 'Paused by a person'], 'same time: the later event first');
+  assert.deepEqual(page.paused, []);
+});
+
+test('pause state: the latest event wins, in any order', () => {
+  const ev = [
+    { id: 2, account_id: 'a', action: 'resume', by_account: ADMIN, at_ms: 20 },
+    { id: 1, account_id: 'a', action: 'pause', by_account: ADMIN, at_ms: 10 },
+    { id: 3, account_id: 'b', action: 'pause', by_account: ADMIN, at_ms: 30 },
+  ];
+  const s = pauseState(ev);
+  assert.equal(s.get('a').paused, false);
+  assert.equal(s.get('b').paused, true);
+  assert.deepEqual(pausedFrom({ action: 'pause', by_account: ADMIN, at_ms: '30' }), { paused: true, by: ADMIN, atMs: 30 });
+  assert.equal(pausedFrom({ action: 'resume' }), null);
+  assert.equal(pausedFrom(null), null);
+});
+
+const pausedSet = (...ids) => async (id) => (ids.includes(id) ? { paused: true, by: ADMIN, atMs: T0 } : null);
+
+test('kill switch: the validator blocks every guarded transition of a paused agent, before the override and the graph', async () => {
+  const f = await siteWithChangelog();
+  f.setAssignee('PAY-12', BOT);
+  f.addLabel('PAY-12', OVERRIDE_LABEL, PERSON); // a person's override does not lift a pause
+  f.calls.length = 0;
+  const decisions = [];
+  const r = await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } } }, f.jira, { now: () => T0, pausedFor: pausedSet(BOT.accountId), recordDecision: async (d) => decisions.push(d) });
+  assert.equal(r.result, false);
+  assert.equal(r.source, 'paused');
+  assert.match(r.errorMessage, /^Ouch: this agent is paused by an admin\./);
+  assert.ok(!f.calls.includes('POST /rest/api/3/search/jql'), 'no graph walk');
+  assert.deepEqual(decisions.map((d) => [d.decision, d.source, d.accountId]), [['blocked', 'paused', BOT.accountId]]);
+
+  // A pass-level item of the same agent is blocked too; another agent and people are not affected.
+  f.setAssignee('PAY-13', BOT);
+  assert.equal((await validateTransition({ issue: { key: 'PAY-13' } }, f.jira, { now: () => T0, pausedFor: pausedSet(BOT.accountId) })).result, false);
+  f.setAssignee('PAY-13', PERSON);
+  assert.equal((await validateTransition({ issue: { key: 'PAY-13' } }, f.jira, { now: () => T0, pausedFor: pausedSet(PERSON.accountId) })).result, true, 'Ouch never blocks people');
+  // An unreadable pause state does not let anything through that the normal check would stop.
+  const f2 = await siteWithChangelog();
+  f2.setAssignee('PAY-12', BOT);
+  const broken = await validateTransition({ issue: { key: 'PAY-12' } }, f2.jira, { now: () => T0, pausedFor: async () => { throw new Error('sql down'); } });
+  assert.equal(broken.result, false);
+  assert.equal(broken.source, 'computed');
+});
+
+test('kill switch: MCP and Rovo checks return stop for a paused caller; others are unchanged', async () => {
+  const f = await siteWithChangelog();
+  const opts = { pausedFor: pausedSet(BOT.accountId), callerId: BOT.accountId };
+  const free = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12', taskKey: 'PAY-12' }, 'mcp', { ...opts, callerId: BOT2.accountId }));
+  assert.equal(free.paused, undefined);
+  for (const via of ['mcp', 'rovo']) {
+    const s = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12', taskKey: 'PAY-12', actorKind: 'agent' }, via, opts));
+    assert.equal(s.verdict, 'stop', via);
+    assert.equal(s.paused, PAUSED_MESSAGE);
+    assert.equal(s.reasons[0], `${PAUSED_MESSAGE}.`);
+    assert.equal(s.score, 55, 'the score of the graph stays');
+  }
+  // A paused caller whose change would pass is still stopped.
+  const low = await checkChangeVia(f.jira, { issueKey: 'PAY-7', taskKey: 'PAY-7' }, 'mcp', { ...opts, callerId: BOT2.accountId });
+  const lowPaused = await checkChangeVia(f.jira, { issueKey: 'PAY-7', taskKey: 'PAY-7' }, 'mcp', opts);
+  assert.equal(low.result.verdict, 'pass');
+  assert.equal(lowPaused.result.verdict, 'stop');
+  assert.equal(lowPaused.rawResult.verdict, low.result.verdict, 'the verdict before the pause is kept for the cache');
+  // A person checking through Rovo is never paused.
+  const human = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12' }, 'rovo', opts));
+  assert.equal(human.verdict, 'warn');
+  assert.equal(human.paused, undefined);
+  const pack = await contextPackVia(f.jira, { issueKey: 'PAY-12', taskKey: 'PAY-12' }, 'mcp', opts);
+  assert.equal(pack.paused, PAUSED_MESSAGE);
+  assert.match(pack.rule, /paused by an admin\. Make no changes/);
+});
+
+test('kill switch: the panel agent view and the trigger stop for the paused agent assigned the item', async () => {
+  const f = await siteWithChangelog();
+  f.setAssignee('PAY-7', BOT);
+  const clearance = await clearanceFor(f.jira, 'panel', { issueKey: 'PAY-7' });
+  const panel = await runAssessment(f.jira, 'PAY-7', { actor: resolveActor({ via: 'panel', actorKind: 'agent' }), clearance, pausedFor: pausedSet(BOT.accountId) });
+  assert.equal(panel.result.verdict, 'stop');
+  assert.equal(panel.result.paused, true);
+  const trig = await clearanceFor(f.jira, 'trigger', { issueKey: 'PAY-7', agentAccountId: BOT.accountId });
+  const walker = await runAssessment(f.jira, 'PAY-7', { actor: { ...resolveActor({ via: 'trigger', actorKind: 'agent' }), accountId: BOT.accountId }, clearance: trig, pausedFor: pausedSet(BOT.accountId) });
+  assert.equal(walker.result.verdict, 'stop');
+  const other = await runAssessment(f.jira, 'PAY-7', { actor: resolveActor({ via: 'panel', actorKind: 'agent' }), clearance, pausedFor: pausedSet(BOT2.accountId) });
+  assert.equal(other.result.verdict, 'pass', 'another agent paused: the item passes as before');
+  assert.equal(panel.rawResult.verdict, 'pass');
+});
+
+// ---------- settings on the page ----------
+
+test('settings: the page saves valid settings with who and when, and refuses bad input', async () => {
+  const t = tables();
+  const deps = t.deps(adminJira().jira);
+  const g = await getSettings(req(), deps);
+  assert.equal(g.ok, true);
+  assert.deepEqual(g.builtIn.denyTypes, ['decision', 'customer', 'incident', 'goal']);
+  assert.equal(g.default, null);
+  for (const [payload, msg] of [
+    [{ scope: 'PAY', reach: 9, guardHops: 2, denyTypes: [] }, /Reach must be a whole number from 0 to 3/],
+    [{ scope: 'PAY', reach: 1, guardHops: 2, denyTypes: ['service'] }, /Unknown item type: service/],
+    [{ scope: 'PAY-12', reach: 1, guardHops: 2, denyTypes: [] }, /Not a valid Jira project key/],
+    [{ scope: "x'); DROP TABLE", reach: 1, guardHops: 2, denyTypes: [] }, /Not a valid Jira project key/],
+    [{ scope: '', reach: 1, guardHops: 2, denyTypes: [] }, /Not a valid Jira project key/],
+  ]) {
+    const r = await saveSettings(req(payload), deps);
+    assert.equal(r.ok, false);
+    assert.match(r.error, msg);
+  }
+  assert.equal(t.settings.length, 0);
+  const s = await saveSettings(req({ scope: 'pay', reach: 1, guardHops: 2, denyTypes: ['customer', 'decision'] }), deps);
+  assert.equal(s.text, 'project PAY settings: reach 1, guard 2 hops, protects decision, customer');
+  await saveSettings(req({ scope: '*', reach: 2, guardHops: 3, denyTypes: ['goal'] }), deps);
+  const after = await getSettings(req(), deps);
+  assert.deepEqual(after.projects, [{ scope: 'PAY', reach: 1, guardHops: 2, denyTypes: ['decision', 'customer'], updatedBy: ADMIN, updatedAtMs: T0 }]);
+  assert.equal(after.default.reach, 2);
+  assert.deepEqual(await removeSettings(req({ scope: 'PAY' }), deps), { ok: true, scope: 'PAY' });
+  assert.equal((await getSettings(req(), deps)).projects.length, 0);
+  assert.equal((await removeSettings(req({ scope: 'bad key!' }), deps)).ok, false);
+});
+
+test('oneLine picks the pause, then the clearance breach, then the first reason', () => {
+  assert.equal(oneLine(JSON.stringify(['a', 'Outside clearance: x', `${PAUSED_MESSAGE}.`])), `${PAUSED_MESSAGE}.`);
+  assert.equal(oneLine(['a', 'Outside clearance: x']), 'Outside clearance: x');
+  assert.equal(oneLine('not json'), 'not json');
+  assert.equal(oneLine(null), '');
+  assert.equal(oneLine([`${'x'.repeat(300)}`]).length, 200);
+  assert.deepEqual(filterRows(toRows({ checks: [{ id: 1, actor_kind: 'agent', actor_id: 'a', verdict: 'stop', ts: 1 }] }), { blockedOnly: true }), []);
+  assert.equal(summarize([], 90), 'Last 90 days: 0 agent checks, 0 blocked, 0 overridden by a person.');
+});

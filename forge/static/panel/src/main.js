@@ -24,6 +24,108 @@ function count(n, noun) {
 }
 const tidy = (reason) => String(reason).replace(/(\d[\d,]*)\s+([A-Za-z]+)\(s\)/g, (_, n, w) => count(Number(n.replace(/,/g, '')), w.toLowerCase()));
 
+// The engine can name one node in several reasons ("Outside clearance: reaches decision X in 1 hop" and
+// "Reaches X in 1 hop"). Show each node once: keep the most informative reason (breach > incident path >
+// reach) and fold the hop count into it. Engine strings are left alone; this is display only.
+const HOPS_TAIL = /\s+in\s+(\d[\d,]*)\s+hops?(?:\(s\))?$/;
+const toNum = (s) => Number(String(s).replace(/,/g, ''));
+function mergeReasons(d) {
+  const nodes = d.graph?.nodes || [];
+  const byId = new Map(nodes.map((n) => [String(n.id), n]));
+  const byLabel = new Map();
+  for (const n of nodes) if (n.label != null && !byLabel.has(String(n.label))) byLabel.set(String(n.label), n);
+  const keyOf = (name, idHint) => (idHint != null && byId.has(String(idHint)) ? String(idHint) : byLabel.get(name)?.id ?? `label:${name}`);
+  const items = (d.reasons || []).map((raw, i) => {
+    const text = String(raw ?? '');
+    let m;
+    if (text.startsWith('Outside clearance:') && d.breach?.path?.length > 1) {
+      return { i, text, kind: 0, key: String(d.breach.path[d.breach.path.length - 1]), hops: d.breach.path.length - 1 };
+    }
+    if ((m = text.match(/^Same path as (.+?) \(\d+% of its path/))) {
+      const inc = (d.incidents || []).find((x) => x?.label != null && text.startsWith(`Same path as ${x.label} (`));
+      const name = inc ? String(inc.label) : m[1];
+      return { i, text, kind: 1, key: keyOf(name, inc?.id), name };
+    }
+    if ((m = text.match(/^Reaches (.+) in (\d[\d,]*) hops?(?:\(s\))?$/))) return { i, text, kind: 2, key: keyOf(m[1]), name: m[1], hops: toNum(m[2]) };
+    return { i, text, kind: 3, key: null };
+  });
+  const groups = new Map();
+  for (const it of items) if (it.key) (groups.get(it.key) || groups.set(it.key, []).get(it.key)).push(it);
+  const out = [];
+  for (const it of items) {
+    const group = it.key ? groups.get(it.key) : [it];
+    const best = group.reduce((a, b) => (b.kind < a.kind ? b : a));
+    if (best !== it) continue;
+    let text = it.text;
+    if (group.length > 1) {
+      const hops = group.find((g) => g.hops != null)?.hops ?? byId.get(it.key)?.hops;
+      if (it.kind === 0 && HOPS_TAIL.test(text)) text = text.replace(HOPS_TAIL, (_, n) => ` (${count(toNum(n), 'hop')})`);
+      else if (it.kind === 1 && hops != null) text = text.replace(`Same path as ${it.name} (`, `Same path as ${it.name}, ${count(hops, 'hop')} (`);
+    }
+    const node = it.key && !it.key.startsWith('label:') ? it.key : null;
+    const hops = group.find((g) => g.hops != null)?.hops ?? (node ? byId.get(node)?.hops : null);
+    out.push({ text: tidy(text), node, kind: it.kind, name: node ? String(byId.get(node)?.label ?? it.name ?? '') : it.name, type: node ? byId.get(node)?.type : null, hops });
+  }
+  return out;
+}
+
+// One plain sentence that leads the verdict, built from the strongest reasons. The coloured title right above
+// it already says Stopped / Check before you ship, so the sentence does not repeat it.
+const shortName = (name, type) => {
+  let s = String(name ?? '').replace(/^[A-Z][A-Z0-9_]{0,9}-\d+\s+/, '');
+  if (type) s = s.replace(new RegExp(`^${type}:\\s*`, 'i'), '');
+  return s.length > 40 ? s.slice(0, 39) + '…' : s;
+};
+function phrase(r) {
+  const name = shortName(r.name, r.type);
+  if (r.kind === 1) return /^[A-Z][A-Z0-9_]{0,9}-\d+/.test(String(r.name)) ? `the path of past incident ${String(r.name).split(/\s+/)[0]}` : 'a past incident’s path';
+  if (r.kind !== 0 && r.kind !== 2) return null;
+  if (!name) return null;
+  const away = r.kind === 0 && r.hops != null ? ` ${count(r.hops, 'hop')} away` : '';
+  if (r.type === 'customer' && /^\d/.test(name)) return `${name}${away}`;
+  if (r.type === 'customer') return `customer "${name}"${away}`;
+  return `the ${r.type || 'item'} "${name}"${away}`;
+}
+function leadSentence(d, merged) {
+  const kind = (typeof d.actor === 'string' ? d.actor : d.actor?.kind) || actorKind;
+  const agent = kind === 'agent';
+  const outside = (d.reasons || []).some((r) => String(r).startsWith('Outside clearance:')) && !(d.breach?.path?.length > 1);
+  const parts = [];
+  if (outside) parts.push('work outside its assignment');
+  for (const r of merged) {
+    const p = phrase(r);
+    if (p && !parts.includes(p)) parts.push(p);
+    if (parts.length === 2) break;
+  }
+  if (!parts.length) {
+    const total = Object.values(d.hitCounts || {}).reduce((a, c) => a + (c > 0 ? c : 0), 0);
+    if (!total) return '';
+    parts.push(count(total, 'item'));
+  }
+  const what = parts.join(' and ');
+  return agent ? `An AI agent changing this would reach ${what}.` : `This change reaches ${what}.`;
+}
+
+// Optional context from the resolver: who the change was assessed as, and what an agent's clearance is
+// anchored on. Accepts actor as { kind, reason } or as a kind string with assessedAs, and clearance.basis
+// as prose or as a source code. Shown only for agent checks; a person's verdict stays as it was.
+const BASIS = { task: 'the agent’s task', assignee: 'assigned to the agent', caller: 'assigned to you' };
+function whoLine(d) {
+  const kind = typeof d.actor === 'string' ? d.actor : d.actor?.kind;
+  const c = d.clearance && typeof d.clearance === 'object' ? d.clearance : null;
+  if (kind !== 'agent' && !c) return '';
+  const head = kind === 'agent' ? 'Agent check' : kind === 'human' ? 'Person check' : 'Check';
+  if (!c) {
+    const why = String(d.actor?.reason ?? d.assessedAs ?? '').replace(/^[^:]*:\s*/, '');
+    return why ? `${head} (${why})` : head;
+  }
+  const anchors = Array.isArray(c.anchors) ? c.anchors.filter((x) => x != null && x !== '').map(String) : [];
+  if (!anchors.length) return `${head}: ${c.note || 'no assigned work found, so every change is outside clearance'}`;
+  const list = anchors.length > 3 ? `${anchors.slice(0, 3).join(', ')} and ${num.format(anchors.length - 3)} more` : anchors.join(', ');
+  const basis = c.basis ? BASIS[c.basis] ?? String(c.basis) : '';
+  return `${head}, clearance anchored on ${list}${basis ? ` (${basis})` : ''}`;
+}
+
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 let reduce = motion.matches;
 motion.addEventListener?.('change', (e) => (reduce = e.matches));
@@ -57,11 +159,34 @@ function showViz(on) {
 }
 
 // 2D fallback: epicentre in the middle, one ring per hop, unreached nodes on the outer ring.
+// Below this width (Jira's issue view with its right sidebar is about 340px) the panel labels only the
+// epicentre, the breach path and the top high-risk nodes, and keeps labels short.
+const NARROW = 420;
+function labelSet(data, narrow) {
+  const key = data.issueKey;
+  const path = data.breach?.path || [];
+  const reached = new Map((data.graph?.nodes || []).map((n) => [String(n.id), n]));
+  const set = new Set([key, ...path].map(String));
+  if (!narrow) {
+    for (const n of reached.values()) if (n.hops != null && HIGH.has(n.type)) set.add(String(n.id));
+    return set;
+  }
+  // Top high-risk: the nodes the reasons name, in reason order; else the nearest high-risk nodes.
+  const named = mergeReasons(data).map((r) => r.node).filter((id) => id && reached.get(id)?.hops != null);
+  const nearest = [...reached.values()].filter((n) => n.hops != null && HIGH.has(n.type)).sort((a, b) => a.hops - b.hops).map((n) => String(n.id));
+  let extra = 0;
+  for (const id of [...named, ...nearest]) {
+    if (extra >= 2) break;
+    if (!set.has(id)) set.add(id), extra++;
+  }
+  return set;
+}
+
 function layout(nodes, w, h, key) {
   const cx = w / 2, cy = h / 2;
   const hopOf = (n) => (n.id === key ? 0 : n.hops ?? null);
   const maxHop = Math.max(1, ...nodes.map((n) => hopOf(n) ?? 0));
-  const R = Math.max(0, Math.min(w / 2 - 90, h / 2 - 24));
+  const R = Math.max(0, Math.min(w / 2 - (w < NARROW ? 50 : 90), h / 2 - 24));
   const rings = {};
   for (const n of nodes) (rings[hopOf(n) ?? maxHop + 1] ||= []).push(n);
   const pos = {};
@@ -96,6 +221,9 @@ function draw(data) {
   const { pos, hopOf, rings, cx, cy } = layout(nodes, w, h, key);
   const path = data.breach?.path || [];
   const onPath = new Set(path);
+  const narrow = w < NARROW;
+  const labelled = labelSet(data, narrow);
+  const maxChars = narrow ? 24 : 40;
   const pathEdge = new Set(path.slice(1).flatMap((b, i) => [`${path[i]}\n${b}`, `${b}\n${path[i]}`]));
   let html = rings.map((r) => `<circle class="ring" cx="${cx}" cy="${cy}" r="${r}"/>`).join('');
   html += data.graph.edges
@@ -107,11 +235,11 @@ function draw(data) {
     const r = n.id === key ? 8 : HIGH.has(n.type) ? 6 : 4.5;
     const name = String(n.label ?? n.id);
     // Label only what matters; everything else keeps its name in the tooltip.
-    const named = n.id === key || (n.hops != null && HIGH.has(n.type)) || onPath.has(n.id);
+    const named = labelled.has(String(n.id));
     const left = x < cx - 4;
     const room = left ? x - r - 6 : w - (x + r + 6);
     const text = named && room > 24
-      ? `<text x="${left ? x - r - 4 : x + r + 4}" y="${y + 4}" text-anchor="${left ? 'end' : 'start'}" data-room="${room}" data-rank="${n.id === key ? 0 : onPath.has(n.id) ? 1 : 1 + (n.hops ?? 9)}">${esc(name.length > 40 ? name.slice(0, 39) + '…' : name)}</text>`
+      ? `<text x="${left ? x - r - 4 : x + r + 4}" y="${y + 4}" text-anchor="${left ? 'end' : 'start'}" data-room="${room}" data-rank="${n.id === key ? 0 : onPath.has(n.id) ? 1 : 1 + (n.hops ?? 9)}">${esc(name.length > maxChars ? name.slice(0, maxChars - 1) + '…' : name)}</text>`
       : '';
     return `<g class="n" data-id="${esc(n.id)}"><circle cx="${x}" cy="${y}" r="${r}"/>${text}<title>${esc(n.type ?? 'item')}: ${esc(name)}</title></g>`;
   }).join('');
@@ -158,17 +286,26 @@ function lightHop(svg, nodes, isEpicenter) {
 function verdict(d) {
   const box = $('verdict');
   const known = Object.hasOwn(TITLE, d.verdict);
-  const counts = Object.entries(d.hitCounts || {}).filter(([, c]) => c > 0).map(([t, c]) => count(c, t)).join(' · ');
-  const reasons = (d.reasons || []).map(tidy);
+  const counts = Object.entries(d.hitCounts || {})
+    .filter(([, c]) => c > 0)
+    .sort(([a], [b]) => HIGH.has(b) - HIGH.has(a))
+    .map(([t, c]) => `<span class="c">${esc(count(c, t))}</span>`)
+    .join(' · ');
+  const merged = mergeReasons(d);
+  const reasons = merged.map((r) => r.text);
+  const lead = known && d.verdict !== 'pass' ? leadSentence(d, merged) : '';
+  const who = whoLine(d);
   const shown = expanded ? reasons : reasons.slice(0, REASONS_SHOWN);
   const more = reasons.length - shown.length;
   const stale = d.stale?.length || 0;
   box.className = known ? `verdict ${d.verdict}` : 'verdict';
-  box.innerHTML = `<div class="vt"><b>${known ? TITLE[d.verdict] : 'Risk checked'}</b>${Number.isFinite(d.score) ? `<span>Risk ${num.format(d.score)}/100</span>` : ''}</div>
-    ${counts ? `<div class="muted">${esc(counts)}</div>` : ''}
+  box.innerHTML = `<div class="vt"><b>${known ? TITLE[d.verdict] : 'Risk checked'}</b>${Number.isFinite(d.score) ? `<span class="score">Risk ${num.format(d.score)}/100</span>` : ''}</div>
+    ${lead ? `<p class="lead">${esc(lead)}</p>` : ''}
+    ${who ? `<div class="muted who">${esc(who)}</div>` : ''}
+    ${counts ? `<div class="muted counts">${counts}</div>` : ''}
     ${shown.length ? `<ul>${shown.map((r) => `<li tabindex="-1">${esc(r)}</li>`).join('')}</ul>` : counts ? '' : '<div class="muted">Nothing else depends on this work item.</div>'}
     ${more > 0 ? `<button type="button" class="more" id="more">Show ${num.format(more)} more</button>` : ''}
-    ${d.handTo ? `<div class="hand">Hand to ${esc(d.handTo)}</div>` : ''}
+    ${d.handTo && !['warn', 'stop'].includes(d.verdict) ? `<div class="hand">Hand to ${esc(d.handTo)}</div>` : ''}
     ${stale ? `<div class="hand">${stale === 1 ? '1 item is' : `${num.format(stale)} items are`} still built on an older version of this decision</div>` : ''}`;
   $('more')?.addEventListener('click', () => {
     expanded = true;
@@ -177,20 +314,91 @@ function verdict(d) {
   });
 }
 
-async function run({ live = false } = {}) {
+// ---------- actions: ask the next expert, a person's approval for an agent's item ----------
+let approvalState = { approved: false, assignedToAgent: false };
+let asked = null; // reviewer name once asked on this page
+let busy = false;
+
+function say(text, bad = false) {
+  const m = $('actmsg');
+  m.textContent = text;
+  m.classList.toggle('bad', bad);
+}
+
+function actions(d) {
+  const box = $('actions');
+  const risky = d && (d.verdict === 'warn' || d.verdict === 'stop');
+  const name = d?.handTo ? String(d.handTo) : '';
+  const short = name.length > 32 ? name.slice(0, 31) + '…' : name;
+  const canApprove = risky && (approvalState.assignedToAgent || actorKind === 'agent');
+  const parts = [];
+  if (risky && name) {
+    parts.push(asked
+      ? `<button type="button" id="ask" disabled>Review requested</button>`
+      : `<button type="button" id="ask">Ask ${esc(short)} to review</button>`);
+  }
+  if (canApprove && !approvalState.approved) {
+    parts.push(`<button type="button" id="approve" class="primary">${approvalState.assignedToAgent ? 'Approve as a person' : 'Approve agent changes on this item'}</button>`);
+  }
+  if (canApprove && approvalState.approved) parts.push('<button type="button" id="undo">Undo approval</button>');
+  box.innerHTML = parts.join('');
+  box.hidden = !parts.length;
+  if (!parts.length && !busy) say('');
+  for (const b of box.querySelectorAll('button')) b.disabled = b.disabled || busy;
+  $('ask')?.addEventListener('click', () => act('ask'));
+  $('approve')?.addEventListener('click', () => act('approve'));
+  $('undo')?.addEventListener('click', () => act('undo'));
+}
+
+async function act(what) {
+  if (busy) return;
+  busy = true;
+  const focusId = what;
+  actions(last);
+  $('actions').setAttribute('aria-busy', 'true');
+  say(what === 'ask' ? 'Asking for a review…' : 'Saving…');
+  let rerun = false;
+  try {
+    const r = what === 'ask' ? await invoke('askReview', { actorKind }) : await invoke('approval', { action: what });
+    if (!r?.ok) say(r?.error || 'That did not work. Try again.', true);
+    else if (what === 'ask') {
+      asked = r.reviewer;
+      say(`Asked ${r.reviewer} to review.`);
+    } else {
+      approvalState = { ...approvalState, approved: what === 'approve' };
+      say(what === 'approve' ? 'Approved by you. An AI agent can now move this item.' : 'Approval removed. An AI agent needs a person’s approval again.');
+      rerun = true;
+    }
+  } catch {
+    say('That did not work. Try again.', true);
+  } finally {
+    busy = false;
+    $('actions').removeAttribute('aria-busy');
+    actions(last);
+    ($(focusId) || $(what === 'approve' ? 'undo' : what === 'undo' ? 'approve' : 'ask') || $('actmsg'))?.focus?.();
+  }
+  if (rerun) run({ keepMessage: true });
+}
+
+async function run({ live = false, keepMessage = false } = {}) {
   const mine = ++seq;
   $('live').textContent = 'Walking the graph…';
+  if (!keepMessage && !live) say('');
   try {
+    const status = invoke('approval', { action: 'status' }).catch(() => null);
     const d = await invoke('assess', { actorKind });
+    const st = await status;
+    if (st?.ok) approvalState = { approved: !!st.approved, assignedToAgent: !!st.assignedToAgent };
     if (mine !== seq) return;
     if (!d?.graph?.nodes) throw new Error('Ouch could not read the graph for this work item.');
     last = d;
     window.__ouchLast = d;
     expanded = false;
     verdict(d);
+    actions(d);
     clearStamp();
     showViz(true);
-    if (v3) v3.show(d);
+    if (v3) v3.show(d, { labels: labelSet });
     else draw(d);
     $('live').textContent = `${live ? 'Updated live' : 'Live'} · ${count(d.graph.nodes.length, 'node')}`;
     const b = d.breakdown;
@@ -202,6 +410,7 @@ async function run({ live = false } = {}) {
     clearStamp();
     showViz(false);
     v3?.clear();
+    actions(null);
     $('verdict').className = 'verdict';
     $('verdict').innerHTML = `<p class="err">${esc(e?.message || 'Ouch could not read the graph for this work item.')}</p>`;
     $('live').textContent = '';

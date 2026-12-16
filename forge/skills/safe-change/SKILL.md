@@ -20,15 +20,17 @@ Do not check for read-only questions (summaries, searches, status lookups).
 
 Pass `issueKey` (for example `PAY-301`) and always set `actorKind`; never leave it out.
 
-- Set `actorKind` to `agent` whenever you will make any part of the change yourself, through any action or tool. Ouch then checks the change against your clearance, the region of the graph you may change alone.
+- Set `actorKind` to `agent` whenever you will make or propose any part of the change yourself, through any action or tool. Ouch then checks the change against your clearance, the region of the graph you may change alone.
 - Use `human` only when a person will make the whole change and you only advise.
 - If you are unsure, use `agent`.
+
+With `actorKind` `agent`, also pass `taskKey`: the work item you were asked to do (the one the user asked you to work on). Your clearance is anchored on it, so a change to anything more than one link away from it is outside your clearance. If you were not given a work item, leave `taskKey` out: Ouch then anchors on the user's open assigned work items, and if there are none, every change is outside clearance. Never invent a `taskKey`, and never pass the item you are checking as `taskKey` unless it really is your task.
 
 If you do not know the work item key, ask for it. Never guess a key.
 
 ## Read the verdict
 
-`check-change` returns `verdict`, `score` (0-100), `reasons`, `handTo`, `hitCounts`, `breach`, `incidents` and, when the work item is a decision, `stale`.
+`check-change` returns `verdict`, `score` (0-100), `actor` and `assessedAs` (who Ouch assumed makes the change, and why), `clearance` (for an agent: `anchors` and a `note` saying what the clearance is anchored on), `reasons`, `handTo`, `hitCounts`, `breach`, `incidents` and, when the work item is a decision, `stale`. Say `assessedAs` and, for an agent, the clearance `note` after the verdict and score.
 
 First: if `breach` is set and you are the actor, the change is outside your clearance. Treat it as stop, whatever the verdict says.
 
@@ -42,12 +44,12 @@ If the tool fails, or returns a verdict other than pass, warn or stop, do not ma
 
 ## Before starting work
 
-Call `context-pack` with the `issueKey` before you start work on a work item, plan a change, or write code for it. Use it to:
+Call `context-pack` with the `issueKey` (and `taskKey`, as above) before you start work on a work item, plan a change, or write code for it. Use it to:
 
 - build on the `currentVersion` of each decision; if a decision is marked `stale`, say so before you rely on it;
 - name the `owners` and `onlyExperts` (and the `next` expert) the user should involve;
 - mention `pastIncidents` and `customerImpact` that the work could touch;
-- follow its `rule`: ask a human before changing anything outside this work item and its direct links.
+- follow its `rule`: ask a human before changing anything outside your clearance anchors and their direct links.
 
 ## Explain a path
 

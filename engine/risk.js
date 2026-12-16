@@ -12,6 +12,9 @@
 //      own propagation runs along.
 //   3. Diminishing returns. Raw points are mapped to 0..100 with 100 * (1 - exp(-raw / SCALE)), so the
 //      score keeps ranking changes instead of piling up at the cap.
+// A candidate v3 rule, a hub cap (option hubDecay), was evaluated and NOT adopted: on 40 fresh synthetic
+// seeds it cut false warns only as much as raising the warn threshold would, at a larger loss of recall.
+// It is kept as an option, off by default (HUB_DECAY 1). See docs/replay-results.md.
 // The agent clearance check stays an independent hard rule: a breach stops a change with real impact and
 // is at least a warn otherwise. Work items can be made conduits for unlabelled sites (assess option conduits).
 import { walk, pathTo, edgeKey } from './graph.js';
@@ -34,6 +37,14 @@ export const SAME_SERVICE = 0.5;
  * breach penalty). 10 is v1's effective rule (warn 35 minus penalty 25): about a service one hop away.
  */
 export const BREACH_IMPACT_FLOOR = 10;
+/**
+ * Hub cap (candidate v3, not adopted). Among the nodes one reached node passes impact on to, the k-th
+ * strongest counts hubDecay^k of its points. Evaluated with 0.5 ("a hub adds at most twice its strongest
+ * child"); the shipped default 1 turns it off, which is exactly engine v2. See docs/replay-results.md.
+ */
+export const HUB_DECAY = 1;
+/** The hub cap setting evaluated as v3 in docs/replay-results.md and docs/realworld-results.md. */
+export const HUB_DECAY_V3 = 0.5;
 
 const HIGH = new Set(['customer', 'incident', 'decision', 'goal']);
 /**
@@ -177,10 +188,16 @@ export function incidentEvidence(matches) {
 export function checkClearance(graph, epicenters, clearance) {
   if (!clearance) return null;
   const { anchors = [], reach = 1, denyTypes = [], guardHops = 2 } = clearance;
-  const allowed = anchors.length ? walk(graph, anchors, { maxHops: reach }).dist : new Map();
+  // Anchors outside the loaded graph (assigned work far away from this change) clear nothing here,
+  // but still count as an assignment: the agent has one, this change is just not part of it.
+  const present = anchors.filter((a) => graph.nodes.has(a));
+  const allowed = present.length ? walk(graph, present, { maxHops: reach }).dist : new Map();
   for (const id of [].concat(epicenters)) {
     if (!allowed.has(id)) {
-      return { kind: 'outside-reach', node: id, path: [id], reason: `${label(graph, id)} is not within ${reach} hop(s) of the assigned work` };
+      const reason = anchors.length
+        ? `${label(graph, id)} is outside the agent's assignment: not within ${reach} hop(s) of ${anchorList(anchors)}`
+        : 'no assignment found, so every change is outside clearance';
+      return { kind: 'outside-reach', node: id, path: [id], reason };
     }
   }
   const near = walk(graph, epicenters, { maxHops: guardHops });
@@ -194,26 +211,47 @@ export function checkClearance(graph, epicenters, clearance) {
 }
 
 const label = (graph, id) => graph.node(id)?.label || id;
+const anchorList = (anchors) => (anchors.length > 3 ? `${anchors.slice(0, 3).join(', ')} and ${anchors.length - 3} more` : anchors.join(', '));
 
 /** 0..100 with diminishing returns: twice the raw points is never twice the score. */
 export const squash = (raw) => Math.round(100 * (1 - Math.exp(-Math.max(0, raw) / SCALE)));
 
 /**
  * Assess one change.
- * change = { epicenters: [ids], actor: { id, kind: 'human' | 'agent', clearance? }, maxHops?, conduits? }
+ * change = { epicenters: [ids], actor: { id, kind: 'human' | 'agent', clearance? }, maxHops?, conduits?, hubDecay? }
+ * hubDecay defaults to HUB_DECAY (1, hub cap off); the replay passes HUB_DECAY_V3 to measure the candidate v3.
  * context = { incidents: [{id,label,path}] }
  */
 export function assess(graph, change, context = {}) {
   const maxHops = change.maxHops ?? 3;
   const prop = propagate(graph, change.epicenters, { maxHops, conduits: change.conduits ?? DEFAULT_CONDUITS });
-  const hits = [];
-  let base = 0;
+  const raws = [];
   for (const [id, d] of prop.dist) {
     if (d === 0) continue;
     const n = graph.node(id);
-    const contribution = CONTEXT.has(n.type) ? 0 : weightOf(n) * (CLOSENESS[d] ?? 0);
-    base += contribution;
-    hits.push({ id, type: n.type, label: n.label, hops: d, contribution: round(contribution), path: pathTo(prop, id) });
+    raws.push({ id, n, d, points: CONTEXT.has(n.type) ? 0 : weightOf(n) * (CLOSENESS[d] ?? 0) });
+  }
+  // Hub cap (candidate v3, off by default): the nodes one reached node passes impact on to are ranked by
+  // points; the k-th counts hubDecay^k of its points, so a hub adds at most 1 / (1 - hubDecay) times its
+  // strongest child.
+  // The change's own links (children of an epicenter) are the change's own evidence and count in full.
+  const hubDecay = change.hubDecay ?? HUB_DECAY;
+  const groups = new Map();
+  for (const r of raws) {
+    const p = prop.parent.get(r.id);
+    const key = prop.dist.get(p) === 0 ? `self:${r.id}` : p;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  }
+  for (const g of groups.values()) {
+    g.sort((a, b) => b.points - a.points || a.id.localeCompare(b.id));
+    g.forEach((r, k) => (r.points *= hubDecay ** k));
+  }
+  const hits = [];
+  let base = 0;
+  for (const { id, n, d, points } of raws) {
+    base += points;
+    hits.push({ id, type: n.type, label: n.label, hops: d, contribution: round(points), path: pathTo(prop, id) });
   }
   hits.sort((a, b) => b.contribution - a.contribution || a.hops - b.hops || a.id.localeCompare(b.id));
 
