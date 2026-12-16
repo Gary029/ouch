@@ -17,7 +17,29 @@ const profile = (id, label) => (id
   ? el('button', { type: 'button', className: 'link', textContent: label, title: `Open the Atlassian profile of ${id}`, onclick: () => router.open(`/jira/people/${encodeURIComponent(id)}`) })
   : document.createTextNode(label));
 
-const state = { page: 1, settings: null };
+const state = { page: 1, settings: null, apps: null, loadSeq: 0, pausing: false, savingApp: false, savingSettings: false };
+
+// Forge's consent error is rethrown by call(), so the bridge can show its consent prompt; the page says so plainly.
+const CONSENT = 'Ouch needs your permission. Allow access when Jira asks, then try again.';
+const isConsent = (e) => e?.name === 'NEEDS_AUTHENTICATION_ERR' || e?.message === 'NEEDS_AUTHENTICATION_ERR';
+async function call(name, payload) {
+  try {
+    return await invoke(name, payload);
+  } catch (e) {
+    if (isConsent(e)) e.consent = true;
+    throw e;
+  }
+}
+/** A failed call as { ok: false, error } with a plain message. */
+const failed = (e, fallback) => ({ ok: false, error: e?.consent || isConsent(e) ? CONSENT : fallback });
+const errOf = (r, fallback) => (typeof r?.error === 'string' && r.error.trim() ? r.error : fallback);
+const arr = (v) => (Array.isArray(v) ? v : null);
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const strOr = (v, d = '') => (typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : d);
+const finOr = (v, d = null) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+/** The refusal for someone who is not a Jira admin: the editing forms go away too. */
+const notAdmin = (r) => r?.ok === false && /admin/i.test(String(r.error || ''));
+class BadReply extends Error {}
 const query = (extra = {}) => ({ days: Number($('days').value), agent: $('agent').value, blockedOnly: $('blockedOnly').checked, page: state.page, ...extra });
 
 // ---------- activity ----------
@@ -58,7 +80,7 @@ function fillAgents(agents, chosen) {
   const sel = $('agent');
   sel.replaceChildren(el('option', { value: '', textContent: 'All agents and people' }));
   for (const a of agents) sel.append(el('option', { value: a.accountId, textContent: a.name ? `${a.name}${a.paused ? ' (paused)' : ''}` : `AI agent ${a.accountId.slice(-6)}${a.paused ? ' (paused)' : ''}` }));
-  if (chosen && !agents.some((a) => a.accountId === chosen)) sel.append(el('option', { value: chosen, textContent: `Account ${chosen.slice(-6)}` }));
+  if (chosen && !agents.some((a) => a.accountId === chosen)) sel.append(el('option', { value: chosen, textContent: `Account ${String(chosen).slice(-6)}` }));
   sel.value = chosen || '';
 
   const body = $('agentRows');
@@ -66,34 +88,69 @@ function fillAgents(agents, chosen) {
     el('td', {}, a.name || 'AI agent'),
     el('td', { className: 'mono', textContent: a.accountId }),
     el('td', {}, el('span', { className: a.paused ? 'paused' : '', textContent: a.paused ? 'Paused' : 'Active' })),
-    el('td', {}, el('button', { type: 'button', textContent: a.paused ? 'Resume' : 'Pause', onclick: () => pause(a.accountId, !a.paused, a.name) })))));
+    el('td', {}, (() => {
+      const b = el('button', { type: 'button', textContent: a.paused ? 'Resume' : 'Pause', disabled: state.pausing, onclick: () => pause(a.accountId, !a.paused, a.name) });
+      b.dataset.account = a.accountId;
+      return b;
+    })()))));
   $('agentsTable').hidden = agents.length === 0;
 }
 
+/** The activity reply, checked: rows and agents with the fields the page reads, or a BadReply. */
+function activityReply(r) {
+  const rows = arr(r?.rows);
+  if (!rows) throw new BadReply('activity reply has no rows array');
+  const out = rows.filter(obj).map((x) => ({
+    ...x, what: strOr(x.what), actor: strOr(x.actor, 'Unknown'), reason: strOr(x.reason), issueKey: strOr(x.issueKey),
+    actorId: strOr(x.actorId) || null, approvedBy: strOr(x.approvedBy) || null, by: strOr(x.by) || null, score: finOr(x.score), atMs: finOr(x.atMs),
+  }));
+  const agents = (arr(r.agents) || []).filter((a) => obj(a) && typeof a.accountId === 'string' && a.accountId).map((a) => ({ accountId: a.accountId, name: typeof a.name === 'string' ? a.name : null, paused: a.paused === true }));
+  const page = Math.max(1, Math.trunc(finOr(r.page, 1)));
+  const pages = Math.max(page, Math.trunc(finOr(r.pages, 1)));
+  return { rows: out, agents, page, pages, total: Math.max(out.length, Math.trunc(finOr(r.total, out.length))), summary: strOr(r.summary), truncated: r.truncated === true, agent: typeof r.agent === 'string' ? r.agent : '' };
+}
+
 async function load() {
+  const mine = ++state.loadSeq;
   say($('listMsg'), '');
   $('export').disabled = true;
   let r;
-  try { r = await invoke('activity', query()); } catch { r = { ok: false, error: 'Could not load the activity.' }; }
-  if (!r?.ok) {
-    say($('listMsg'), r?.error || 'Could not load the activity.', 'err');
+  try { r = await call('activity', query()); } catch (e) { r = failed(e, 'Could not load the activity.'); }
+  // Only the latest filter choice may render: a slow earlier answer is dropped.
+  if (mine !== state.loadSeq) return;
+  const keep = document.activeElement?.dataset?.account ? { account: document.activeElement.dataset.account } : null;
+  try {
+    if (r?.ok !== true) {
+      if (notAdmin(r)) $('pauseForm').hidden = true;
+      throw Object.assign(new Error(errOf(r, 'Could not load the activity.')), { shown: true });
+    }
+    const v = activityReply(r);
+    state.page = v.page;
+    $('summary').textContent = v.summary;
+    $('rows').replaceChildren(...v.rows.map(rowFor));
+    $('table').hidden = v.rows.length === 0;
+    $('empty').hidden = v.rows.length !== 0;
+    $('caption').textContent = `Ouch decisions, newest first. ${v.total} in all${v.pages > 1 ? `, page ${v.page} of ${v.pages}` : ''}.${v.truncated ? ' Only the most recent records of this period are read; choose a shorter period to see all.' : ''}`;
+    $('pager').hidden = v.pages <= 1;
+    $('pageText').textContent = `Page ${v.page} of ${v.pages}`;
+    $('prev').disabled = v.page <= 1;
+    $('next').disabled = v.page >= v.pages;
+    $('export').disabled = v.total === 0;
+    fillAgents(v.agents, v.agent);
+  } catch (e) {
+    if (!e.shown) console.error('Ouch activity page: could not use the activity reply', e);
+    say($('listMsg'), e.shown ? e.message : 'Could not read the activity. Try again.', 'err');
     $('summary').textContent = '';
     $('table').hidden = true;
     $('pager').hidden = true;
-    return;
   }
-  state.page = r.page;
-  $('summary').textContent = r.summary;
-  $('rows').replaceChildren(...r.rows.map(rowFor));
-  $('table').hidden = r.rows.length === 0;
-  $('empty').hidden = r.rows.length !== 0;
-  $('caption').textContent = `Ouch decisions, newest first. ${r.total} in all${r.pages > 1 ? `, page ${r.page} of ${r.pages}` : ''}.${r.truncated ? ' Only the most recent records of this period are read; choose a shorter period to see all.' : ''}`;
-  $('pager').hidden = r.pages <= 1;
-  $('pageText').textContent = `Page ${r.page} of ${r.pages}`;
-  $('prev').disabled = r.page <= 1;
-  $('next').disabled = r.page >= r.pages;
-  $('export').disabled = r.total === 0;
-  fillAgents(r.agents, r.agent);
+  // After Pause/Resume the agent rows are rebuilt: keep focus on the same agent's button.
+  if (keep || state.focusAccount) {
+    const id = keep?.account || state.focusAccount;
+    state.focusAccount = null;
+    const btn = [...$('agentRows').querySelectorAll('button')].find((b) => b.dataset.account === id);
+    (btn || $('pauseMsg')).focus();
+  }
 }
 
 function reloadFromFirst() { state.page = 1; load(); }
@@ -107,8 +164,8 @@ $('export').addEventListener('click', async () => {
   const b = $('export');
   b.disabled = true;
   try {
-    const r = await invoke('activity', query({ all: true, page: 1 }));
-    if (!r?.ok) throw new Error(r?.error);
+    const r = await call('activity', query({ all: true, page: 1 }));
+    if (r?.ok !== true || !Array.isArray(r.rows)) throw new Error(errOf(r, 'Could not export the activity.'));
     // Byte order mark, so spreadsheet apps read the file as UTF-8.
     const blob = new Blob(['﻿', toCsv(r.rows)], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -119,7 +176,7 @@ $('export').addEventListener('click', async () => {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     say($('listMsg'), `Exported ${r.rows.length} rows.`, 'ok');
   } catch (e) {
-    say($('listMsg'), e?.message || 'Could not export the activity.', 'err');
+    say($('listMsg'), e?.consent || isConsent(e) ? CONSENT : e?.message || 'Could not export the activity.', 'err');
   } finally {
     b.disabled = false;
   }
@@ -127,22 +184,39 @@ $('export').addEventListener('click', async () => {
 
 // ---------- kill switch ----------
 
+function setPausing(on) {
+  state.pausing = on;
+  for (const b of [...$('agentRows').querySelectorAll('button'), $('pauseForm').querySelector('button')]) b.disabled = on;
+}
+
 async function pause(accountId, paused, name) {
+  if (state.pausing) return { ok: false };
   const msg = $('pauseMsg');
   const who = name || 'the agent';
+  // Focus returns to this agent's button once the rows are rebuilt (or to the message if the row is gone).
+  if (document.activeElement?.dataset?.account) state.focusAccount = accountId;
+  setPausing(true);
   say(msg, paused ? `Pausing ${who}.` : `Resuming ${who}.`);
   let r;
-  try { r = await invoke('setPause', { accountId, paused }); } catch { r = { ok: false, error: 'Could not change the agent.' }; }
-  if (!r?.ok) return say(msg, r?.error || 'Could not change the agent.', 'err');
-  say(msg, r.changed ? `${paused ? 'Paused' : 'Resumed'} ${who}.` : `${who[0].toUpperCase()}${who.slice(1)} was already ${paused ? 'paused' : 'active'}.`, 'ok');
+  try { r = await call('setPause', { accountId, paused }); } catch (e) { r = failed(e, 'Could not change the agent.'); }
+  try {
+    if (r?.ok !== true) {
+      say(msg, errOf(r, 'Could not change the agent.'), 'err');
+      return r;
+    }
+    say(msg, r.changed ? `${paused ? 'Paused' : 'Resumed'} ${who}.` : `${who[0].toUpperCase()}${who.slice(1)} was already ${paused ? 'paused' : 'active'}.`, 'ok');
+  } finally {
+    setPausing(false);
+  }
   await load();
+  return r;
 }
 
 $('pauseForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const id = $('pauseId').value.trim();
   if (!id) return say($('pauseMsg'), 'Enter the account ID of the agent to pause.', 'err');
-  pause(id, true).then(() => { $('pauseId').value = ''; });
+  pause(id, true).then((r) => { if (r?.ok === true) $('pauseId').value = ''; });
 });
 
 // ---------- apps and AI agents ----------
@@ -172,25 +246,43 @@ function appRows(id, list, max) {
     el('td', {}, removeButton(a.accountId)))));
 }
 
+const appList = (v) => arr(v)?.filter((a) => obj(a) && typeof a.accountId === 'string' && a.accountId).map((a) => ({ accountId: a.accountId, updatedBy: typeof a.updatedBy === 'string' ? a.updatedBy : null, updatedAtMs: finOr(a.updatedAtMs) })) ?? null;
+
 async function loadApps() {
   let r;
-  try { r = await invoke('getAppAccounts'); } catch { r = { ok: false, error: 'Could not load the app lists.' }; }
-  if (!r?.ok) {
+  try { r = await call('getAppAccounts'); } catch (e) { r = failed(e, 'Could not load the app lists.'); }
+  const agents = r?.ok === true ? appList(r.agents) : null;
+  const notAgents = r?.ok === true ? appList(r.notAgents) : null;
+  if (!agents || !notAgents) {
+    if (r?.ok === true) console.error('Ouch activity page: could not use the app lists reply', r);
     $('appAgents').hidden = true;
     $('appNotAgents').hidden = true;
     $('appForm').hidden = true;
-    return say($('appMsg'), r?.error || 'Could not load the app lists.', 'err');
+    return say($('appMsg'), r?.ok === true ? 'Could not read the app lists. Try again.' : errOf(r, 'Could not load the app lists.'), 'err');
   }
-  state.apps = r;
-  appRows('appAgents', r.agents || [], r.max);
-  appRows('appNotAgents', r.notAgents || [], r.max);
+  const max = Math.max(1, Math.trunc(finOr(r.max, 50)));
+  state.apps = { agents, notAgents, max };
+  $('appAgents').hidden = false;
+  $('appNotAgents').hidden = false;
+  $('appForm').hidden = false;
+  appRows('appAgents', agents, max);
+  appRows('appNotAgents', notAgents, max);
 }
 
 async function setApp(accountId, kind) {
+  if (state.savingApp) return null;
+  state.savingApp = true;
+  const submit = $('appForm').querySelector('button[type=submit]');
+  submit.disabled = true;
   const msg = $('appMsg');
   let r;
-  try { r = await invoke('setAppAccount', { accountId, kind }); } catch { r = { ok: false, error: 'Could not change the list.' }; }
-  if (!r?.ok) return say(msg, r?.error || 'Could not change the list.', 'err');
+  try { r = await call('setAppAccount', { accountId, kind }); } catch (e) { r = failed(e, 'Could not change the list.'); }
+  state.savingApp = false;
+  submit.disabled = false;
+  if (r?.ok !== true) {
+    say(msg, errOf(r, 'Could not change the list.'), 'err');
+    return r;
+  }
   say(msg, kind ? `${accountId} is now listed as ${kind === 'agent' ? 'an AI agent' : 'not an AI agent'}.` : `Removed ${accountId}. Ouch decides from the assignment again.`, 'ok');
   await loadApps();
   return r;
@@ -211,8 +303,9 @@ $('appForm').addEventListener('submit', async (e) => {
   if (state.apps && list.length >= state.apps.max && !list.some((a) => a.accountId === id)) {
     return say($('appMsg'), `The ${KIND_TEXT[kind]} list is full (${state.apps.max}). Remove one first.`, 'err');
   }
+  if (state.savingApp) return;
   const r = await setApp(id, kind);
-  if (r?.ok) input.value = '';
+  if (r?.ok === true) input.value = '';
 });
 
 // ---------- clearance settings ----------
@@ -242,13 +335,37 @@ function settingsRow(label, s, scope, removable) {
 
 function edit(scope, s) {
   $('sProject').value = scope === '*' ? '' : scope;
-  $('sReach').value = String(s.reach);
-  $('sGuard').value = String(s.guardHops);
+  if (s.reach != null) $('sReach').value = String(s.reach);
+  if (s.guardHops != null) $('sGuard').value = String(s.guardHops);
   for (const box of $('sTypes').querySelectorAll('input')) box.checked = s.denyTypes.includes(box.value);
   $('sService').value = String(s.maxServiceChanges ?? 0);
   $('sHighRisk').value = String(s.maxHighRisk ?? 0);
   $('sHubCap').checked = s.hubCap === true;
   $('sProject').focus();
+}
+
+/** One saved settings object with the fields the page reads, or null. */
+function settingsOf(s) {
+  if (!obj(s)) return null;
+  return {
+    scope: typeof s.scope === 'string' ? s.scope : null,
+    reach: finOr(s.reach, null), guardHops: finOr(s.guardHops, null),
+    denyTypes: (arr(s.denyTypes) || []).filter((t) => typeof t === 'string'),
+    hubCap: s.hubCap === true, maxServiceChanges: finOr(s.maxServiceChanges, 0), maxHighRisk: finOr(s.maxHighRisk, 0), updatedAtMs: finOr(s.updatedAtMs),
+  };
+}
+/** The getSettings reply, checked, or a BadReply. */
+function settingsReply(r) {
+  const builtIn = settingsOf(r?.builtIn);
+  const types = (arr(r?.types) || []).filter((t) => typeof t === 'string');
+  const range = (v) => (arr(v) && v.length === 2 && v.every((x) => Number.isInteger(x)) && v[0] <= v[1] ? v : null);
+  if (!builtIn || !types.length || !range(r.reachRange) || !range(r.guardRange)) throw new BadReply('settings reply is missing the built-in settings, types or ranges');
+  return {
+    builtIn, types, reachRange: r.reachRange, guardRange: r.guardRange,
+    serviceBudgetRange: range(r.serviceBudgetRange), highRiskBudgetRange: range(r.highRiskBudgetRange),
+    default: settingsOf(r.default),
+    projects: (arr(r.projects) || []).map(settingsOf).filter((p) => p && p.scope),
+  };
 }
 
 function renderSettings(r) {
@@ -275,22 +392,36 @@ function buildForm(r) {
 
 async function loadSettings(first = false) {
   let r;
-  try { r = await invoke('getSettings'); } catch { r = { ok: false, error: 'Could not load the settings.' }; }
-  if (!r?.ok) return say($('settingsMsg'), r?.error || 'Could not load the settings.', 'err');
-  if (first) buildForm(r);
-  renderSettings(r);
+  try { r = await call('getSettings'); } catch (e) { r = failed(e, 'Could not load the settings.'); }
+  let v = null;
+  try {
+    if (r?.ok === true) v = settingsReply(r);
+  } catch (e) {
+    console.error('Ouch activity page: could not use the settings reply', e);
+  }
+  if (!v) {
+    // Without the saved settings there is nothing to edit safely (and a non-admin may not edit at all).
+    if (first) {
+      $('settingsForm').hidden = true;
+      $('settingsTable').hidden = true;
+    }
+    return say($('settingsMsg'), r?.ok === true ? 'Could not read the settings. Try again.' : errOf(r, 'Could not load the settings.'), 'err');
+  }
+  if (first) buildForm(v);
+  renderSettings(v);
 }
 
 async function removeScope(scope) {
   let r;
-  try { r = await invoke('removeSettings', { scope }); } catch { r = { ok: false }; }
-  if (!r?.ok) return say($('settingsMsg'), r?.error || 'Could not remove the settings.', 'err');
+  try { r = await call('removeSettings', { scope }); } catch (e) { r = failed(e, 'Could not remove the settings.'); }
+  if (r?.ok !== true) return say($('settingsMsg'), errOf(r, 'Could not remove the settings.'), 'err');
   say($('settingsMsg'), scope === '*' ? 'Removed the default. Projects without their own settings use the built-in settings.' : `Removed the settings of ${scope}. It uses the default again.`, 'ok');
   loadSettings();
 }
 
 $('settingsForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (state.savingSettings) return;
   const project = $('sProject').value.trim();
   const payload = {
     scope: project || '*',
@@ -312,10 +443,15 @@ $('settingsForm').addEventListener('submit', async (e) => {
     input.removeAttribute('aria-invalid');
     payload[field] = n;
   }
+  const submit = $('settingsForm').querySelector('button[type=submit]');
+  state.savingSettings = true;
+  submit.disabled = true;
   let r;
-  try { r = await invoke('saveSettings', payload); } catch { r = { ok: false }; }
-  if (!r?.ok) return say($('settingsMsg'), r?.error || 'Could not save the settings.', 'err');
-  say($('settingsMsg'), `Saved: ${r.text}.`, 'ok');
+  try { r = await call('saveSettings', payload); } catch (err) { r = failed(err, 'Could not save the settings.'); }
+  state.savingSettings = false;
+  submit.disabled = false;
+  if (r?.ok !== true) return say($('settingsMsg'), errOf(r, 'Could not save the settings.'), 'err');
+  say($('settingsMsg'), typeof r.text === 'string' ? `Saved: ${r.text}.` : 'Saved.', 'ok');
   loadSettings();
 });
 

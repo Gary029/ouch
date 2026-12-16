@@ -8,6 +8,73 @@ const $ = (id) => document.getElementById(id);
 const HIGH = new Set(['customer', 'incident', 'decision', 'goal']);
 const TITLE = { stop: 'Stopped', warn: 'Check before you ship', pass: 'Safe to go' };
 const REASONS_SHOWN = 5;
+// Forge's consent error: rethrown by call() so the bridge can show its consent prompt; the panel says so plainly.
+const NEEDS_AUTH = 'NEEDS_AUTHENTICATION_ERR';
+const CONSENT = 'Ouch needs your permission. Allow access when Jira asks, then try again.';
+const isConsent = (e) => e?.name === NEEDS_AUTH || e?.message === NEEDS_AUTH;
+const GENERIC = 'Ouch could not read the result. Try again.';
+async function call(name, payload) {
+  try {
+    return await invoke(name, payload);
+  } catch (e) {
+    if (isConsent(e)) e.consent = true;
+    throw e;
+  }
+}
+class BadReply extends Error {}
+
+const arr = (v) => (Array.isArray(v) ? v : []);
+const str = (v) => (typeof v === 'string' ? v : null);
+const fin = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const idOf = (v) => (typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v)) ? String(v) : null);
+const ids = (v) => arr(v).map(idOf).filter((x) => x != null);
+/**
+ * The assess reply, checked and normalised: anything the panel reads has the shape it expects, and a reply it
+ * cannot use at all (no graph) is a BadReply. Unknown optional parts become null rather than crashing a render.
+ */
+function normalise(raw) {
+  const d = obj(raw);
+  const g = obj(d?.graph);
+  if (!d || !g || !Array.isArray(g.nodes)) throw new BadReply('assess reply has no graph.nodes array');
+  const nodes = g.nodes.filter((n) => obj(n) && idOf(n.id) != null).map((n) => ({
+    ...n, id: idOf(n.id), type: str(n.type), label: n.label == null ? null : String(n.label), hops: fin(n.hops), ...(n.shared === true ? { shared: true } : {}),
+  }));
+  const known = new Set(nodes.map((n) => n.id));
+  const edges = arr(g.edges).filter((e) => obj(e) && known.has(idOf(e.from)) && known.has(idOf(e.to))).map((e) => ({ ...e, from: idOf(e.from), to: idOf(e.to) }));
+  const issueKey = idOf(d.issueKey);
+  if (!issueKey || !known.has(issueKey)) throw new BadReply('assess reply has no epicentre node');
+  const counts = {};
+  for (const [k, c] of Object.entries(obj(d.hitCounts) || {})) if (typeof c === 'number' && Number.isFinite(c) && c > 0) counts[k] = Math.round(c);
+  const score = fin(typeof d.score === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(d.score) ? Number(d.score) : d.score);
+  const b = obj(d.breach);
+  const path = b ? ids(b.path) : [];
+  const lanesIn = obj(d.lanes);
+  const lane = (l) => (obj(l) ? { ...l, agent: obj(l.agent) ? { accountId: str(l.agent.accountId), name: str(l.agent.name) } : null, itemKey: idOf(l.itemKey), shared: ids(l.shared), nodes: ids(l.nodes), heldSince: fin(l.heldSince), since: fin(l.since) } : null);
+  const c = obj(d.collision);
+  const h = obj(d.handoff);
+  const dl = obj(d.delegation);
+  const bd = obj(d.breakdown);
+  return {
+    ...d,
+    issueKey,
+    graph: { nodes, edges },
+    verdict: str(d.verdict) ?? 'unknown',
+    score: score == null ? null : Math.min(100, Math.max(0, score)),
+    reasons: arr(d.reasons).filter((r) => typeof r === 'string' && r.trim()),
+    hitCounts: counts,
+    handTo: str(d.handTo),
+    breach: b ? { ...b, reason: str(b.reason), path: path.length ? path : null } : null,
+    incidents: arr(d.incidents).filter(obj),
+    stale: Array.isArray(d.stale) ? d.stale : null,
+    lanes: lanesIn ? { holding: lane(lanesIn.holding), overlapping: arr(lanesIn.overlapping).map(lane).filter(Boolean) } : null,
+    collision: c ? { ...c, with: obj(c.with) ? { agentAccountId: str(c.with.agentAccountId), itemKey: idOf(c.with.itemKey) } : {}, shared: ids(c.shared), heldSince: fin(c.heldSince), approved: c.approved === true } : null,
+    handoff: h ? { ...h, person: obj(h.person), agent: obj(h.agent) && idOf(h.agent.itemKey) ? { ...h.agent, itemKey: idOf(h.agent.itemKey), name: str(h.agent.name) } : null } : null,
+    delegation: dl ? { chain: arr(dl.chain), text: dl.text == null ? '' : String(dl.text), rejected: dl.rejected == null ? null : String(dl.rejected) } : null,
+    breakdown: bd && [bd.base, bd.incidents, bd.breach].every((x) => fin(x) != null) ? bd : null,
+  };
+}
+
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // Copy: real plurals and grouped numbers, never "item(s)".
@@ -381,6 +448,16 @@ function verdict(d) {
 let approvalState = { approved: false, assignedToAgent: false };
 let asked = null; // reviewer name once asked on this page
 let busy = false;
+// The action control the person last used: after a re-render, focus goes to it or its counterpart, never to body.
+let pendingFocus = null;
+const FOCUS_NEXT = { approve: ['approve', 'undo'], undo: ['undo', 'approve'], ask: ['ask'] };
+function restoreFocus(id) {
+  for (const c of FOCUS_NEXT[id] || [id]) {
+    const el = $(c);
+    if (el && !el.disabled && !el.closest('[hidden]')) return el.focus();
+  }
+  $('actmsg').focus();
+}
 
 function say(text, bad = false) {
   const m = $('actmsg');
@@ -390,6 +467,8 @@ function say(text, bad = false) {
 
 function actions(d) {
   const box = $('actions');
+  const inside = box.contains(document.activeElement) && document.activeElement.id ? document.activeElement.id : null;
+  const want = inside || pendingFocus;
   const risky = d && (d.verdict === 'warn' || d.verdict === 'stop');
   const name = d?.handTo ? String(d.handTo) : '';
   const short = name.length > 32 ? name.slice(0, 31) + '…' : name;
@@ -418,6 +497,10 @@ function actions(d) {
   $('ask')?.addEventListener('click', () => act('ask'));
   $('approve')?.addEventListener('click', () => act('approve'));
   $('undo')?.addEventListener('click', () => act('undo'));
+  if (want && !busy) {
+    restoreFocus(want);
+    pendingFocus = null;
+  }
   renderTry(d);
 }
 
@@ -444,7 +527,7 @@ function renderTry(d) {
   const r = tryState;
   let result = '';
   if (r?.kind === 'refused') result = `<div class="refused"><b>Jira refused the move</b><p>${withKeyLinks(r.message)}</p></div>`;
-  else if (r?.kind === 'moved') result = `<p class="moved">${withKeyLinks(r.message || `An AI agent's move to ${r.to} went through: Ouch did not stop it.`)}</p><button type="button" id="moveback">Move back</button>`;
+  else if (r?.kind === 'moved') result = `<p class="moved">${withKeyLinks(r.message || `An AI agent's move${r.to ? ` to ${r.to}` : ''} went through: Ouch did not stop it.`)}</p><button type="button" id="moveback">Move back</button>`;
   else if (r?.kind === 'back') result = `<p class="moved">Moved back${r.to ? ` to ${esc(r.to)}` : ''}.</p>`;
   else if (r?.kind === 'error') result = `<p class="tryerr">${esc(r.message)}</p>`;
   else if (r?.kind === 'running') result = `<p class="muted">${esc(r.message)}</p>`;
@@ -471,18 +554,20 @@ async function tryMove(action) {
   $('trymove').setAttribute('aria-busy', 'true');
   let rerun = false;
   try {
-    const r = await invoke('tryAgentMove', { action });
-    if (!r?.ok) tryState = { kind: 'error', message: r?.error || 'Could not try the move. Try again.' };
+    const r = await call('tryAgentMove', { action });
+    if (r?.ok !== true) tryState = { kind: 'error', message: str(r?.error) || 'Could not try the move. Try again.' };
     else if (action === 'back') {
-      tryState = { kind: 'back', to: r.to };
+      if (r.movedBack === true) {
+        tryState = { kind: 'back', to: str(r.to) };
+        rerun = true;
+      } else tryState = { kind: 'error', message: 'Could not move it back. Try again.' };
+    } else if (r.refused === true) tryState = { kind: 'refused', message: str(r.message) || 'Jira refused the move.' };
+    else if (r.moved === true) {
+      tryState = { kind: 'moved', message: str(r.message), to: str(r.to) };
       rerun = true;
-    } else if (r.refused) tryState = { kind: 'refused', message: r.message || 'Jira refused the move.' };
-    else {
-      tryState = { kind: 'moved', message: r.message, to: r.to };
-      rerun = true;
-    }
-  } catch {
-    tryState = { kind: 'error', message: 'Could not try the move. Try again.' };
+    } else tryState = { kind: 'error', message: 'Could not try the move. Try again.' };
+  } catch (e) {
+    tryState = { kind: 'error', message: e?.consent || isConsent(e) ? CONSENT : 'Could not try the move. Try again.' };
   } finally {
     busy = false;
     $('trymove').removeAttribute('aria-busy');
@@ -496,29 +581,29 @@ $('trybtn').addEventListener('click', () => tryMove('move'));
 async function act(what) {
   if (busy) return;
   busy = true;
-  const focusId = what;
+  pendingFocus = what;
   actions(last);
   $('actions').setAttribute('aria-busy', 'true');
   say(what === 'ask' ? 'Asking for a review…' : 'Saving…');
   let rerun = false;
   try {
-    const r = what === 'ask' ? await invoke('askReview', { actorKind }) : await invoke('approval', { action: what });
-    if (!r?.ok) say(r?.error || 'That did not work. Try again.', true);
+    const r = what === 'ask' ? await call('askReview', { actorKind }) : await call('approval', { action: what });
+    if (r?.ok !== true) say(str(r?.error) || 'That did not work. Try again.', true);
     else if (what === 'ask') {
-      asked = r.reviewer;
-      say(`Asked ${r.reviewer} to review.`);
+      const who = str(r.reviewer)?.trim();
+      asked = who || true;
+      say(who ? `Asked ${who} to review.` : 'Review requested.');
     } else {
       approvalState = { ...approvalState, approved: what === 'approve' };
       say(what === 'approve' ? 'Approved by you. An AI agent can now move this item.' : 'Approval removed. An AI agent needs a person’s approval again.');
       rerun = true;
     }
-  } catch {
-    say('That did not work. Try again.', true);
+  } catch (e) {
+    say(e?.consent || isConsent(e) ? CONSENT : 'That did not work. Try again.', true);
   } finally {
     busy = false;
     $('actions').removeAttribute('aria-busy');
     actions(last);
-    ($(focusId) || $(what === 'approve' ? 'undo' : what === 'undo' ? 'approve' : 'ask') || $('actmsg'))?.focus?.();
   }
   if (rerun) run({ keepMessage: true });
 }
@@ -527,13 +612,21 @@ async function run({ live = false, keepMessage = false } = {}) {
   const mine = ++seq;
   $('live').textContent = 'Walking the graph…';
   if (!keepMessage && !live) say('');
+  let stage = 'invoke';
   try {
-    const status = invoke('approval', { action: 'status' }).catch(() => null);
-    const d = await invoke('assess', { actorKind });
+    const status = call('approval', { action: 'status' }).catch(() => null);
+    const raw = await call('assess', { actorKind });
     const st = await status;
-    if (st?.ok) approvalState = { approved: !!st.approved, assignedToAgent: !!st.assignedToAgent };
+    // A run that is no longer the latest changes nothing, not even the approval state.
     if (mine !== seq) return;
-    if (!d?.graph?.nodes) throw new Error('Ouch could not read the graph for this work item.');
+    stage = 'render';
+    const d = normalise(raw);
+    if (st?.ok === true) {
+      const next = { approved: st.approved === true, assignedToAgent: st.assignedToAgent === true };
+      // A live re-run after the approval changed elsewhere (for example the item was reassigned): the old message is stale.
+      if (live && next.approved !== approvalState.approved) say('');
+      approvalState = next;
+    }
     last = d;
     window.__ouchLast = d;
     expanded = false;
@@ -555,7 +648,12 @@ async function run({ live = false, keepMessage = false } = {}) {
     v3?.clear();
     actions(null);
     $('verdict').className = 'verdict';
-    $('verdict').innerHTML = `<p class="err">${esc(e?.message || 'Ouch could not read the graph for this work item.')}</p>`;
+    // A failed call shows the backend's message; a reply the panel cannot use shows a generic one (details in the console).
+    let text = GENERIC;
+    if (isConsent(e) || e?.consent) text = CONSENT;
+    else if (stage === 'invoke' && typeof e?.message === 'string' && e.message.trim() && !(e instanceof TypeError)) text = e.message;
+    else console.error('Ouch panel: could not use the assess reply', e);
+    $('verdict').innerHTML = `<p class="err">${esc(text)}</p>`;
     $('live').textContent = '';
     $('foot').textContent = '';
   }

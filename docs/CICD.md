@@ -25,7 +25,7 @@ It has two jobs:
 1. **test**: checks out the repo, sets up Node 22 with the npm cache, and runs `npm test`. If the tests fail, nothing is deployed.
 2. **deploy** (runs after **test** passes):
    1. Checks that the `FORGE_EMAIL` and `FORGE_API_TOKEN` secrets are set. If either one is missing, for example on a fork, the job logs a "Forge deploy skipped" notice, skips the remaining steps and ends green.
-   2. Sets up Node 22 and runs `npm ci` and `npm run build` in `forge/`. The build syncs the engine and bundles the issue panel UI with esbuild.
+   2. Sets up Node 22 and runs `npm ci` and `npm run build` in `forge/`. The build syncs the engine and bundles the issue panel, the demo data page and the agent activity page with esbuild.
    3. Installs the Forge CLI, pinned to `@forge/cli@14.2.0`. Forge CLI 15 and later need Node `>=22.23.4`, and the Node 22 version on the runner may be older. Version 14.2.0 works on Node `>=20.18.1`, so the pin keeps deploys reproducible.
    4. Turns off Forge CLI usage analytics with `forge settings set usage-analytics false`.
    5. Runs `forge deploy --environment <env> --non-interactive` in `forge/`. The CLI logs in with the `FORGE_EMAIL` and `FORGE_API_TOKEN` environment variables.

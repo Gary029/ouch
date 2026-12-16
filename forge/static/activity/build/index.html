@@ -13,7 +13,9 @@ h2{font-size:16px;font-weight:600;margin:32px 0 4px}
 p{margin:0 0 12px;overflow-wrap:anywhere}
 .sub{color:var(--sub);font-size:12px}
 .row{display:flex;gap:12px 16px;align-items:flex-end;flex-wrap:wrap;margin:12px 0}
-.field{display:flex;flex-direction:column;gap:4px}
+.field{display:flex;flex-direction:column;gap:4px;min-width:0;max-width:100%}
+select{max-width:100%;text-overflow:ellipsis}
+caption,td,th{overflow-wrap:anywhere}
 .field>span{font-size:12px;font-weight:600;color:var(--sub)}
 .check{display:flex;gap:6px;align-items:center;cursor:pointer;min-height:32px}
 select,input[type=text],input[type=number]{font:inherit;color:var(--ink);background:var(--input);border:1px solid var(--input-border);border-radius:3px;min-height:32px;padding:4px 8px}
@@ -30,7 +32,7 @@ input[type=number]{width:7em}
 button{font:inherit;font-weight:500;border:0;border-radius:3px;padding:4px 12px;min-height:32px;background:var(--neutral);color:var(--ink);cursor:pointer}
 button:hover{background:var(--neutral-hover)}
 button.primary{background:var(--brand);color:var(--onbrand);font-weight:600}
-button.link{background:none;padding:0;min-height:0;color:var(--link);font-weight:inherit;text-align:left}
+button.link{background:none;padding:0;min-height:0;color:var(--link);font-weight:inherit;text-align:left;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 button.link:hover{text-decoration:underline;background:none}
 button.link+button.link{margin-left:12px}
 button:disabled{background:var(--ds-background-disabled,#091e4208);color:var(--ds-text-disabled,#091e424f);cursor:not-allowed}
@@ -56,22 +58,23 @@ fieldset{border:0;padding:0;margin:0;display:flex;gap:4px 16px;flex-wrap:wrap;al
 legend{font-size:12px;font-weight:600;color:var(--sub);padding:0;margin-bottom:4px;float:left;width:100%}
 [hidden]{display:none!important}
 @media(max-width:640px){
-#table{min-width:0}
-#table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-#table tr{display:block;padding:8px 0;border-bottom:1px solid var(--line)}
-#table td{display:inline;border:0;padding:0 8px 0 0}
+/* Stacked rows: each row reads as a short block; the column names move into the cells where they are needed. */
+.scroll table{min-width:0}
+#table thead,.lists thead,#settingsTable thead,#agentsTable thead{display:none}
+#table,#settingsTable,#agentsTable,.lists table{table-layout:fixed;width:100%}
+#table tr,#agentsTable tr{display:block;padding:8px 0;border-bottom:1px solid var(--line)}
+#table td,#agentsTable td{display:inline;border:0;padding:0 8px 0 0;white-space:normal;overflow-wrap:anywhere}
 #table td.what,#table td.reason{display:block;padding:2px 0 0;max-width:none}
 #table td.num:not(:empty){display:inline-block;padding-top:2px;color:var(--sub);font-size:12px}
 #table td.num:not(:empty)::before{content:"Score "}
 #table td.reason:empty,#table td.num:empty,#table td:empty{display:none}
-.lists thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+#agentsTable td.mono{display:block;padding:2px 0}
+#table td.actor{display:block;padding:2px 0 0}
 .lists tr{display:block;padding:6px 0;border-bottom:1px solid var(--line)}
 .lists td{display:inline;border:0;padding:0 10px 0 0}
 .lists td.mono{display:block;padding:0 0 2px}
-#settingsTable{min-width:0}
-#settingsTable thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 #settingsTable tr{display:block;padding:8px 0;border-bottom:1px solid var(--line)}
-#settingsTable th,#settingsTable td{display:block;border:0;padding:1px 0;text-align:left;white-space:normal}
+#settingsTable th,#settingsTable td{display:block;border:0;padding:1px 0;text-align:left;white-space:normal;overflow-wrap:anywhere}
 #settingsTable th{font-size:14px;color:var(--ink)}
 #settingsTable td[data-label]::before{content:attr(data-label) ": ";color:var(--sub);font-size:12px}
 }
