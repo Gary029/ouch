@@ -4,7 +4,7 @@ Merge these into `forge/manifest.yml`. Nothing here adds egress, a web trigger, 
 (`read:jira-work` / `write:jira-work` already cover the property read and write), so Runs on Atlassian
 eligibility and the `test/admin.test.js` guards are unchanged.
 
-## 1. JQL index for the `ouch` issue property
+## 1. JQL index for the `ouchVerdict` issue property
 
 Under `modules:`
 
@@ -12,7 +12,7 @@ Under `modules:`
   jira:entityProperty:
     - key: ouch-verdict-index
       entityType: issue
-      propertyKey: ouch
+      propertyKey: ouchVerdict
       values:
         - path: verdict
           type: string
@@ -40,11 +40,15 @@ Under `modules:`
 JQL (either form):
 
 ```
-issue.property[ouch].verdict = stop          ouchVerdict = stop
-issue.property[ouch].score > 50              ouchScore > 50
-issue.property[ouch].agentVerdict = stop     ouchAgentVerdict = stop
-issue.property[ouch].decision = approved     ouchDecision = approved
+issue.property[ouchVerdict].verdict = stop          ouchVerdict = stop
+issue.property[ouchVerdict].score > 50              ouchScore > 50
+issue.property[ouchVerdict].agentVerdict = stop     ouchAgentVerdict = stop
+issue.property[ouchVerdict].decision = approved     ouchDecision = approved
 ```
+
+The property is advisory: a mirror for search and the badge. No Ouch check reads it (the workflow guard, the panel
+and Rovo/MCP decide from the graph, the approvals table and the assignment snapshot), so editing it changes what
+the badge shows, never what Ouch allows. (The graph conventions are in the separate `ouch` property.)
 
 Values: `verdict`/`agentVerdict` are `go | check | stop`; `decision` is `approved | paused | null`;
 `updatedAt` is an ISO date-time (`2026-12-17T10:00:00.000Z`). Items written before the module is deployed

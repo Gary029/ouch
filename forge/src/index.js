@@ -4,7 +4,7 @@ import { Queue } from '@forge/events';
 import { publishGlobal } from '@forge/realtime';
 import { sql } from '@forge/sql';
 import { agentClearance, validKey, validAccountId } from './graphSource.js';
-import { resolveActor, clearanceFor, runAssessment, summary, serialiseGraph, sharedNodeIds, checkChangeVia, contextPackVia, explainPathWith, verdictComment, laneMayOpen, agentOutput, packOutput, safely, postOnce, commentKey, walkWorthy, selfEvent } from './assessment.js';
+import { resolveActor, clearanceFor, runAssessment, approvalFor, assignedAgents, reachOf, summary, serialiseGraph, sharedNodeIds, checkChangeVia, contextPackVia, explainPathWith, verdictComment, laneMayOpen, agentOutput, packOutput, safely, postOnce, commentKey, walkWorthy, selfEvent } from './assessment.js';
 import { loadDemo } from './admin.js';
 import { demoKeyReader } from './demoKey.js';
 import { withRetry, VALIDATOR_RETRY } from './retry.js';
@@ -115,11 +115,13 @@ async function recordVerdict(issueKey, actorKind, r, { actorId = null, via = nul
   }
 }
 
-async function saveAgentVerdict({ issueKey, accountId, verdict, score, reason, atMs, nodes = null, handoff = null, inputsHash = null, breach = null }) {
+// reach: the protected items in reach (assessment.protectedReach); via: 'assign' (the assignment walk: the agent's
+// snapshot for the validator's tamper rule) or 'validator'.
+async function saveAgentVerdict({ issueKey, accountId, verdict, score, reason, atMs, nodes = null, handoff = null, inputsHash = null, breach = null, reach = null, via = null }) {
   await migrate();
   await sql
-    .prepare('INSERT INTO agent_verdicts (issue_key, actor_id, verdict, score, reason, at_ms, lane_nodes, handoff, inputs_hash, breach) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bindParams(issueKey, accountId, verdict, score, reason, atMs, nodes ? JSON.stringify(nodes) : null, handoff || null, inputsHash, breach == null ? null : (breach ? 1 : 0))
+    .prepare('INSERT INTO agent_verdicts (issue_key, actor_id, verdict, score, reason, at_ms, lane_nodes, handoff, inputs_hash, breach, reach, via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bindParams(issueKey, accountId, verdict, score, reason, atMs, nodes ? JSON.stringify(nodes) : null, handoff || null, inputsHash, breach == null ? null : (breach ? 1 : 0), Array.isArray(reach) ? JSON.stringify(reach) : null, via)
     .execute();
 }
 const parseJson = (v, fallback) => { try { return v == null ? fallback : JSON.parse(v); } catch { return fallback; } };
@@ -127,13 +129,27 @@ const parseJson = (v, fallback) => { try { return v == null ? fallback : JSON.pa
 async function cachedAgentVerdict({ issueKey, accountId }) {
   await migrate();
   const { rows } = await sql
-    .prepare('SELECT verdict, score, reason, at_ms, lane_nodes, handoff, inputs_hash, breach FROM agent_verdicts WHERE issue_key = ? AND actor_id = ? ORDER BY at_ms DESC, id DESC LIMIT 1')
+    .prepare('SELECT verdict, score, reason, at_ms, lane_nodes, handoff, inputs_hash, breach, reach FROM agent_verdicts WHERE issue_key = ? AND actor_id = ? ORDER BY at_ms DESC, id DESC LIMIT 1')
     .bindParams(issueKey, accountId)
     .execute();
   const r = rows?.[0];
   if (!r) return null;
   const nodes = parseJson(r.lane_nodes, null);
-  return { verdict: r.verdict, score: Number(r.score), reason: r.reason, atMs: Number(r.at_ms), nodes: Array.isArray(nodes) ? nodes : null, handoff: r.handoff || '', inputsHash: r.inputs_hash ?? null, breach: r.breach == null ? null : Number(r.breach) === 1 };
+  const reach = parseJson(r.reach, null);
+  return { verdict: r.verdict, score: Number(r.score), reason: r.reason, atMs: Number(r.at_ms), nodes: Array.isArray(nodes) ? nodes : null, handoff: r.handoff || '', inputsHash: r.inputs_hash ?? null, breach: r.breach == null ? null : Number(r.breach) === 1, reach: Array.isArray(reach) ? reach : null };
+}
+
+/** The agent's assignment snapshot: the newest assignment walk's reach for it on the item, or null (validator.js). */
+async function assignmentSnapshot({ issueKey, accountId }) {
+  await migrate();
+  const { rows } = await sql
+    .prepare("SELECT at_ms, reach FROM agent_verdicts WHERE issue_key = ? AND actor_id = ? AND via = 'assign' ORDER BY at_ms DESC, id DESC LIMIT 1")
+    .bindParams(issueKey, accountId)
+    .execute();
+  const r = rows?.[0];
+  if (!r) return null;
+  const reach = parseJson(r.reach, null);
+  return Array.isArray(reach) ? { atMs: Number(r.at_ms), reach } : null;
 }
 
 // ---------- approvals (Forge SQL): written only by the panel's approval resolver ----------
@@ -185,12 +201,16 @@ async function recordSimulated({ issueKey, transitionTo, actorId, decision, mess
     .bindParams(issueKey, transitionTo || null, actorId ?? null, decision, null, 'simulated', message ?? null, simulatedBy ?? null).execute();
 }
 
-/** The workflow guard's marker for the panel's simulated move (validator GUARD_SEEN, no actor), newest since sinceMs. */
-async function guardSeen({ issueKey, sinceMs }) {
+/**
+ * The workflow guard's marker for the panel's simulated move (validator GUARD_SEEN, no actor), newest since sinceMs,
+ * on the transition into transitionTo (the target status id) when it is given.
+ */
+async function guardSeen({ issueKey, transitionTo = null, sinceMs }) {
   await migrate();
+  const to = transitionTo == null || transitionTo === '' ? null : String(transitionTo).slice(0, 64);
   const { rows } = await sql.prepare(`SELECT decision, message FROM validator_decisions
-      WHERE issue_key = ? AND source = ? AND actor_id IS NULL AND created_at >= FROM_UNIXTIME(?)
-      ORDER BY created_at DESC, id DESC LIMIT 1`).bindParams(issueKey, GUARD_SEEN, Math.floor(sinceMs / 1000)).execute();
+      WHERE issue_key = ? AND source = ? AND actor_id IS NULL AND created_at >= FROM_UNIXTIME(?) AND (? IS NULL OR transition_to = ?)
+      ORDER BY created_at DESC, id DESC LIMIT 1`).bindParams(issueKey, GUARD_SEEN, Math.floor(sinceMs / 1000), to, to).execute();
   return rows?.[0] ? { decision: rows[0].decision, message: rows[0].message ?? null } : null;
 }
 
@@ -366,7 +386,7 @@ resolver.define('assess', async ({ payload, context }) => {
 
 // Panel actions: ask the next expert to review, and a person's ouch-approved for an agent's item. Run as the user.
 resolver.define('askReview', (req) => askReview(req, asUser, { settingsFor: newSettingsFor(), pausedFor: pausedOrNot, reviewerFor }));
-resolver.define('approval', (req) => approval(req, asUser, { approvals: approvalStore }));
+resolver.define('approval', (req) => approval(req, asUser, { approvals: approvalStore, snapshotFor: assignmentSnapshot }));
 // "Try an AI agent move": moves the item as Ouch's own app account so the workflow guard checks it as an agent's.
 resolver.define('tryAgentMove', (req) => tryAgentMove(req, asUser, { asApp: rawAsApp, selfAccountId, recordSimulated, guardSeen }));
 // The kill switch for the item's assigned AI agent, for Jira admins: the same pause events as the activity page.
@@ -468,7 +488,17 @@ export const activityResolverHandler = activityResolver.getDefinitions();
 // ---------- async walk with live shockwave ----------
 
 export async function walker(event) {
-  const { issueKey, actorKind, comment, agentAccountId, assignmentId } = event.body || {};
+  const body = event.body || {};
+  // An item created already assigned to an agent: the person's walk, then the agent's, in one invocation, so their
+  // writes to the verdict property never race (verdictProperty.js also merges on write).
+  if (Array.isArray(body.walks)) {
+    for (const w of body.walks.slice(0, 2)) await walkOne(w || {});
+    return;
+  }
+  await walkOne(body);
+}
+
+async function walkOne({ issueKey, actorKind, comment, agentAccountId, assignmentId, agentAssigned }) {
   if (!issueKey) return;
   const key = validKey(issueKey);
   const actor = resolveActor({ via: 'trigger', actorKind });
@@ -478,7 +508,7 @@ export async function walker(event) {
   const settings = actor.kind === 'human' ? await settingsFor(projectOf(key)) : null;
   const desk = newLanes();
   const lanes = { open: await openLanesOrNull(desk) };
-  const { graph, result, rawResult, extras } = await runAssessment(jira, key, { actor: { ...actor, accountId: agentAccountId ?? null }, clearance, settings, lanes, pausedFor: pausedOrNot });
+  const { graph, result, rawResult, extras, clearance: effective } = await runAssessment(jira, key, { actor: { ...actor, accountId: agentAccountId ?? null }, clearance, settings, lanes, pausedFor: pausedOrNot });
   await recordVerdict(key, actor.kind, result, { actorId: actor.kind === 'agent' ? agentAccountId ?? null : null, via: 'trigger', clearance });
   // Assignment to an agent is the start of its work: it opens (or refreshes) the agent's lane on this item. A
   // collision with a lane held first is recorded and pinged to both items by the lane registry.
@@ -494,20 +524,30 @@ export async function walker(event) {
   // Cached for the workflow validator. Saved after the comment: the comment updates the item, and the
   // validator reuses a verdict only if the item has not been updated since it was recorded. The verdict before
   // any pause is cached: the validator checks the pause itself, so a resume takes effect at once.
+  // via 'assign' with reach: the agent's assignment snapshot (what the item reached when it was assigned), which
+  // the validator compares with the reach at move time (the tamper rule).
   if (actor.kind === 'agent' && agentAccountId) {
     // Keys only and no display names: the validator shows these in its message.
     // Refused by the validator on a stop or on any clearance breach (even a warn): both carry the reason.
     const refused = rawResult.verdict === 'stop' || !!rawResult.breach;
     const reason = refused ? stopReason(graph, rawResult, { clearance }) : null;
     const handoff = refused ? handoffSentence(extras.handoff, { names: false }) : null;
-    await saveAgentVerdict({ issueKey: key, accountId: agentAccountId, verdict: rawResult.verdict, score: rawResult.score, reason, handoff, nodes: extras.laneNodes, inputsHash: verdictInputs(clearance), breach: !!rawResult.breach, atMs: Date.now() })
+    // The snapshot is taken on the validator's graph (reachOf, GRAPH_LIMITS), so the two compare like with like.
+    // Not readable: no snapshot (null), and the validator uses its changelog fallback.
+    const reach = await reachOf(jira, key, { guardHops: effective?.guardHops ?? 2 }).catch((e) => { console.warn('assignment snapshot not taken', e.message); return null; });
+    await saveAgentVerdict({ issueKey: key, accountId: agentAccountId, verdict: rawResult.verdict, score: rawResult.score, reason, handoff, nodes: extras.laneNodes, inputsHash: verdictInputs(clearance), breach: !!rawResult.breach, reach, via: 'assign', atMs: Date.now() })
       .catch((e) => console.warn('agent verdict not cached', e.message));
   }
-  // Mirrored into the item's "ouch" property for JQL and the issue badge, only when it changed. Never throws.
-  const approved = await approvalStore.list(key).then((rows) => rows.some((r) => r.revokedAtMs == null), () => undefined);
-  await writeVerdictProperty(propertyClient, key, { actorKind: actor.kind, result, approved, agentAssigned: event.body?.agentAssigned });
+  // Mirrored into the item's "ouchVerdict" property for JQL and the issue badge, only when it changed. Never throws.
+  // decision 'approved' uses the validator's approval rule (approvalFor: for the agent holding the item, after its
+  // last reassignment and assignment snapshot, not voided by a removal); undefined when it cannot be read.
+  const holderId = actor.kind === 'agent' ? agentAccountId ?? null : assignedAgents(graph, key)[0] ?? null;
+  const approved = await approvalFor(jira, key, { agentIds: [holderId], approvalsFor: (k) => approvalStore.list(k), snapshotFor: assignmentSnapshot, throwOnError: true })
+    .then((a) => !!a, () => undefined);
+  await writeVerdictProperty(propertyClient, key, { actorKind: actor.kind, result, approved, agentAssigned });
   // Tell open panels to re-check. Only a signal: each panel re-reads with its own user's permissions.
   await publishGlobal(`ouch-issue-${key}`, { phase: 'verdict' });
+  await pruneCommentKeys();
 }
 // The verdict property's Jira client: as the app, Response-like, no throw on a refusal (verdictProperty.js).
 const propertyClient = { requestJira: (path, init) => withRetry(() => api.asApp().requestJira(assumeTrustedRoute(path), init), { method: init?.method ?? 'GET', path }) };
@@ -525,6 +565,17 @@ async function claimComment(dedupeKey, issueKey) {
 }
 async function releaseComment(dedupeKey) {
   await sql.prepare('DELETE FROM comment_keys WHERE dedupe_key = ?').bindParams(dedupeKey).execute();
+}
+/** Comment keys older than COMMENT_KEY_TTL_MS are dropped (a redelivery comes within minutes), at most once an hour per instance. */
+const COMMENT_KEY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+let prunedAtMs = 0;
+async function pruneCommentKeys(nowMs = Date.now()) {
+  if (nowMs - prunedAtMs < 60 * 60 * 1000) return;
+  prunedAtMs = nowMs;
+  try {
+    await migrate();
+    await sql.prepare('DELETE FROM comment_keys WHERE at_ms < ?').bindParams(nowMs - COMMENT_KEY_TTL_MS).execute();
+  } catch (e) { console.warn('comment keys not pruned', e.message); }
 }
 
 // ---------- triggers ----------
@@ -555,7 +606,8 @@ export async function onChange(event) {
   const assignmentId = event.changelog?.id != null ? `c${event.changelog.id}` : event.issue.fields?.updated ? `u${event.issue.fields.updated}` : null;
   const agent = { body: { issueKey: key, actorKind: 'agent', comment: true, agentAccountId: assignee?.accountId, assignmentId } };
   // An item created already assigned to an agent fires no assigned event: its creation starts the agent's work.
-  await new Queue({ key: 'ouch-walks' }).push(created && assignedToAgent ? [human, agent] : [assignedToAgent ? agent : human]);
+  // Created already assigned to an agent: one event runs both walks in turn (person first), so they never race.
+  await new Queue({ key: 'ouch-walks' }).push([created && assignedToAgent ? { body: { walks: [human.body, agent.body] } } : assignedToAgent ? agent : human]);
 }
 
 async function releaseOnChange(event, key, assignee) {
@@ -578,7 +630,7 @@ async function releaseOnChange(event, key, assignee) {
 // rule as the validator (honouredApproval); the reviewer the same resolution as the panel (resolveReviewer).
 const checkOpts = (context) => ({
   settingsFor: newSettingsFor(), pausedFor: pausedOrStop, callerId: callerOf(context),
-  approvalsFor: (key) => approvalStore.list(key), reviewerFor,
+  approvalsFor: (key) => approvalStore.list(key), snapshotFor: assignmentSnapshot, reviewerFor,
 });
 const toolLog = (m) => console.warn(m);
 
@@ -613,6 +665,7 @@ export const validate = (payload) => validateTransition(payload, validatorJira, 
   recordDecision,
   pausedFor,
   approvalsFor: (key) => approvalStore.list(key),
+  assignmentSnapshot,
   selfAccountId,
   knownAgent,
   appAccounts: async () => appListsFrom(await readAppAccounts()),

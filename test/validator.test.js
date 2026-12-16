@@ -684,10 +684,13 @@ test('tampering: a removal before the agent was assigned does not count; one on 
   assert.equal(r.result, false);
   assert.equal(r.source, 'tamper');
   assert.match(r.errorMessage, new RegExp(`\\(label ouch-type-decision removed from ${n}\\)`));
-  // A linked item whose history cannot be read is skipped (logged), not a reason to hold.
+  // A linked item whose history cannot be read holds the agent's move (fail closed), naming the item.
   f.changelog.delete(n);
   f.issues.get('PAY-7').fields.issuelinks.push({ id: '999', type: { name: 'Relates' }, outwardIssue: { key: 'PAY-999' } });
-  assert.equal((await run(f, store(), 'PAY-7')).result, true);
+  const unread = await run(f, store(), 'PAY-7');
+  assert.equal(unread.result, false);
+  assert.equal(unread.source, 'error');
+  assert.match(unread.errorMessage, /the history of PAY-999 could not be read/);
 });
 
 test('tampering: an agent assigned at creation (no assignee change in the log) is checked over the whole log; the item’s unreadable history holds the move', async () => {

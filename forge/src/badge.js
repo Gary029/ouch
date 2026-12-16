@@ -7,13 +7,16 @@ import { validKey } from './graphSource.js';
 
 const NONE = { status: { type: 'lozenge', value: { label: 'Not checked', type: 'default' } } };
 
-/** dynamicProperties handler. payload.extension.issue.key (documented for issue glance; issue context alike). */
-export async function status(payload) {
+/**
+ * dynamicProperties handler. The work item is the one the platform's context names (extension.issue.key), never a
+ * key from elsewhere in the payload. Read as the person viewing the item (asUser), so the badge never shows
+ * anything of an item they cannot open.
+ */
+export async function status(payload, context) {
   try {
-    const raw = payload?.extension?.issue?.key ?? payload?.context?.extension?.issue?.key ?? payload?.issueKey;
+    const raw = context?.extension?.issue?.key ?? payload?.extension?.issue?.key ?? payload?.context?.extension?.issue?.key;
     const key = validKey(raw);
-    // As the app: the handler runs for a person viewing this item; it shows only Ouch's own verdict fields.
-    const res = await api.asApp().requestJira(route`/rest/api/3/issue/${key}/properties/${PROPERTY_KEY}`, { headers: { Accept: 'application/json' } });
+    const res = await api.asUser().requestJira(route`/rest/api/3/issue/${key}/properties/${PROPERTY_KEY}`, { headers: { Accept: 'application/json' } });
     if (!res.ok) return NONE;
     const badge = badgeOf((await res.json())?.value);
     return badge ? { status: { type: 'lozenge', value: { label: badge.label, type: badge.lozenge } } } : NONE;

@@ -1,19 +1,27 @@
-// Ouch's verdict on a work item, mirrored into the issue entity property "ouch" so Jira can search it
-// (JQL: issue.property[ouch].verdict = stop, issue.property[ouch].score > 50; indexed by jira:entityProperty)
-// and the issue context badge can show it without running an assessment.
+// Ouch's verdict on a work item, mirrored into the issue entity property "ouchVerdict" (PROPERTY_KEY) so Jira can
+// search it (JQL: issue.property[ouchVerdict].verdict = stop, or the aliases ouchVerdict = stop, ouchScore > 50;
+// indexed by jira:entityProperty) and the issue context badge can show it without running an assessment.
 //
-// The "ouch" property also holds the graph conventions (graphSource.js: version, builtOn, path, people;
-// delegation.js: delegatedFrom). Only the fields below are Ouch's verdict; every other field is kept as it is.
+// ADVISORY ONLY. The property is a mirror for people (search, the badge): no check reads it. The workflow validator,
+// the panel and the Rovo/MCP checks decide from the graph, the approvals table and the assignment snapshot, never
+// from this property, so anyone who can edit an item's properties can change what the badge shows but never what
+// Ouch allows. (The graph conventions live in the separate "ouch" property: graphSource.js, delegation.js.)
+// Fields of other writers in this property are kept as they are.
 //
 //   verdict       go | check | stop   the item's verdict for a person (pass, warn, stop); an agent's if no person's yet
 //   score         0..100              the score behind verdict
 //   agentVerdict  go | check | stop | null   the verdict for the AI agent the item is assigned to (null: none)
 //   agentScore    number | null
 //   breach        boolean             the agent's change is outside its clearance
-//   decision      'approved' | 'paused' | null   a person approved the agent's item in the panel / the agent is paused
+//   decision      'approved' | 'paused' | null   an approval the validator would honour now (validator.js
+//                 approvalInForce: for the agent holding the item, after its last reassignment and assignment
+//                 snapshot, not voided by a removed link or label) / the agent is paused
 //   updatedAt     ISO date-time of the last change to the fields above
 //
 // Written only when one of those fields changed, so a walk that finds the same verdict writes nothing.
+// Merge on write: the value is read again just before the PUT and this walk's fields are applied to what is there
+// then, so a person's walk and an agent's walk on the same item do not overwrite each other's fields (the walker
+// also runs the two walks of an item created already assigned to an agent one after the other).
 // Never throws: a failed read or write is logged and the walk goes on.
 
 export const PROPERTY_KEY = 'ouchVerdict';
@@ -86,8 +94,15 @@ export async function writeVerdictProperty(client, key, walk, { now, log = (...a
   try {
     if (!verdictWord(walk?.result?.verdict)) return { written: false, error: 'no verdict' };
     const prev = await readProperty(client, key);
-    const { changed, value } = nextValue(prev, walk, now);
+    let { changed, value } = nextValue(prev, walk, now);
     if (!changed) return { written: false, value };
+    // Merge on write: another walk may have written since the first read. Apply only this walk's fields to the
+    // latest value (nextValue changes only the fields of this walk's kind).
+    const latest = await readProperty(client, key);
+    if (JSON.stringify(latest) !== JSON.stringify(prev)) {
+      ({ changed, value } = nextValue(latest, walk, now));
+      if (!changed) return { written: false, value };
+    }
     const res = await call(client, `/rest/api/3/issue/${encodeURIComponent(key)}/properties/${PROPERTY_KEY}`, { method: 'PUT', body: JSON.stringify(value) });
     if (!res.ok) throw new Error(`property write failed (${res.status})`);
     return { written: true, value };

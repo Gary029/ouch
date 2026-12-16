@@ -49,7 +49,36 @@ test('a person\'s walk writes verdict and score, with defaults for the agent fie
   const r = await writeVerdictProperty(site, 'PAY-1', { actorKind: 'human', result: { verdict: 'stop', score: 55.4 } }, { now: NOW, log: quiet });
   assert.equal(r.written, true);
   assert.deepEqual(site.props['PAY-1'], { verdict: 'stop', score: 55, agentVerdict: null, agentScore: null, breach: false, decision: null, updatedAt: '2026-12-17T10:00:00.000Z' });
-  assert.deepEqual(site.calls, ['GET /rest/api/3/issue/PAY-1/properties/ouchVerdict', 'PUT /rest/api/3/issue/PAY-1/properties/ouchVerdict']);
+  assert.deepEqual(site.calls, ['GET /rest/api/3/issue/PAY-1/properties/ouchVerdict', 'GET /rest/api/3/issue/PAY-1/properties/ouchVerdict', 'PUT /rest/api/3/issue/PAY-1/properties/ouchVerdict'], 'read, read again just before the write, write');
+});
+
+test('merge on write: a walk that lands between the read and the write keeps its fields', async () => {
+  const site = mockJira();
+  const orig = site.requestJira.bind(site);
+  let gets = 0;
+  // The agent's walk writes between the person's walk's first read and its write.
+  site.requestJira = async (path, init = {}) => {
+    if ((init.method || 'GET') === 'GET' && ++gets === 2) {
+      site.props['PAY-1'] = { agentVerdict: 'stop', agentScore: 70, breach: true, verdict: 'stop', score: 70, decision: null, updatedAt: '2026-12-17T09:59:00.000Z' };
+    }
+    return orig(path, init);
+  };
+  const r = await writeVerdictProperty(site, 'PAY-1', { actorKind: 'human', result: { verdict: 'warn', score: 40 } }, { now: NOW, log: quiet });
+  assert.equal(r.written, true);
+  assert.deepEqual(site.props['PAY-1'], { verdict: 'check', score: 40, agentVerdict: 'stop', agentScore: 70, breach: true, decision: null, updatedAt: '2026-12-17T10:00:00.000Z' }, 'the agent fields survive the person\'s write');
+});
+
+test('the property is advisory: no Ouch check reads it, the badge reads it as the viewer from the context key only', () => {
+  const src = (p) => readFileSync(new URL(`../forge/src/${p}`, import.meta.url), 'utf8');
+  for (const f of ['validator.js', 'assessment.js', 'panelActions.js', 'graphSource.js', 'lanes.js', 'budget.js', 'delegation.js', 'index.js']) {
+    const text = src(f);
+    assert.doesNotMatch(text, /readProperty|PROPERTY_KEY|properties\/ouchVerdict/, `${f} must not read the verdict property`);
+  }
+  assert.match(src('verdictProperty.js'), /ADVISORY ONLY/);
+  const badge = src('badge.js');
+  assert.match(badge, /api\.asUser\(\)\.requestJira/);
+  assert.doesNotMatch(badge, /asApp/);
+  assert.doesNotMatch(badge, /payload\?\.issueKey/);
 });
 
 test('the same verdict again writes nothing (no trigger churn)', async () => {

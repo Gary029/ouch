@@ -175,6 +175,11 @@ export const MIGRATIONS = [
   // Observe-only per scope: 0 records what the workflow guard would have stopped and lets the move through. NULL
   // (rows saved before) enforces.
   ['v030_settings_enforce', 'ALTER TABLE clearance_settings ADD COLUMN enforce TINYINT'],
+  // The protected items (decision, customer, incident, goal) the item reached, as JSON keys (assessment.protectedReach),
+  // and which walk saved the row: 'assign' (the assignment walk: the agent's snapshot for the tamper rule) or
+  // 'validator'. NULL in rows saved before: no snapshot (the validator's changelog fallback).
+  ['v031_agent_verdicts_reach', 'ALTER TABLE agent_verdicts ADD COLUMN reach TEXT'],
+  ['v032_agent_verdicts_via', 'ALTER TABLE agent_verdicts ADD COLUMN via VARCHAR(16)'],
 ];
 
 /** The errors a DDL statement gives when what it adds is already there (MySQL / TiDB 1060 and 1061). */

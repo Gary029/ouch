@@ -9,7 +9,7 @@
 // choose whom Ouch mentions.
 import { validKey } from './graphSource.js';
 import { resolveActor, clearanceFor, runAssessment } from './assessment.js';
-import { OVERRIDE_LABEL, ANY_AGENT, WOULD_BLOCK, honouredApproval, changelogTail, lastAssigneeChangeMs } from './validator.js';
+import { OVERRIDE_LABEL, ANY_AGENT, WOULD_BLOCK, approvalInForce, changelogTail, snapshotInForce } from './validator.js';
 import { guardSteps } from './seed.js';
 import { reviewerOf } from './handoff.js';
 import { projectOf } from './settings.js';
@@ -107,16 +107,18 @@ async function signedInPerson(jira, context) {
 
 /**
  * Resolver "approval": payload { action: 'status' | 'approve' | 'undo' }.
- *   status   { approved, assignedToAgent }: approved means an approval the validator would honour now (not revoked,
- *            for the assigned agent or any agent, newer than the last reassignment)
+ *   status   { approved, assignedToAgent }: approved means an approval the validator would honour now (the shared
+ *            rule, validator.approvalInForce: not revoked, for the assigned agent or any agent, newer than the last
+ *            reassignment and the agent's assignment snapshot, no link or label removed after it)
  *   approve  as a signed-in person (accountType atlassian, the panel's own account): adds the ouch-approved label as
  *            that person (so Jira checks they may edit the item), then records the approval: { issueKey, agentId: the
  *            assigned app account or '*' when no AI agent holds it, approvedBy, atMs }
  *   undo     removes the label and revokes every open approval on the item (people only, too)
- * deps.approvals: { list(issueKey) -> [{ agentId, approvedBy, atMs, revokedAtMs }], add(row), revoke({ issueKey, by, atMs }) }.
+ * deps.approvals: { list(issueKey) -> [{ agentId, approvedBy, atMs, revokedAtMs }], add(row), revoke({ issueKey, by, atMs }) };
+ * deps.snapshotFor({ issueKey, accountId }) -> { atMs, reach } | null: the agent's assignment snapshot (optional).
  * The label alone approves nothing: only the recorded approval does.
  */
-export async function approval({ payload, context } = {}, jira, { approvals, now = Date.now } = {}) {
+export async function approval({ payload, context } = {}, jira, { approvals, snapshotFor = null, now = Date.now } = {}) {
   const key = panelKey(context);
   if (!key) return { ok: false, error: 'Ouch can only change approval from the work item panel.' };
   const action = payload?.action;
@@ -124,16 +126,19 @@ export async function approval({ payload, context } = {}, jira, { approvals, now
   if (!approvals) return { ok: false, error: 'Approvals are not available right now. Try again.' };
   const path = `/rest/api/3/issue/${encodeURIComponent(key)}`;
   try {
-    const issue = await jira(`${path}?fields=labels,assignee`);
+    const issue = await jira(`${path}?fields=labels,assignee,issuelinks,parent,subtasks`);
     const f = issue?.fields || {};
     const agentId = f.assignee?.accountType === 'app' ? f.assignee.accountId : null;
     if (action === 'status') {
       const list = await approvals.list(key);
-      let approved = false;
-      if (honouredApproval(list, { agentIds: [agentId], lastChangeMs: -Infinity })) {
-        approved = !!honouredApproval(list, { agentIds: [agentId], lastChangeMs: lastAssigneeChangeMs(await changelogTail(jira, key)) });
-      }
-      return { ok: true, approved, assignedToAgent: !!agentId };
+      let tail;
+      const readChangelog = () => (tail ??= changelogTail(jira, key));
+      const snapshot = async () => {
+        const row = agentId && snapshotFor ? await snapshotFor({ issueKey: key, accountId: agentId }) : null;
+        return row ? snapshotInForce(row, await readChangelog().catch(() => null), agentId) : null;
+      };
+      const a = await approvalInForce(jira, key, { list, agentIds: [agentId], snapshot, readChangelog, fields: f });
+      return { ok: true, approved: !!a.approval, assignedToAgent: !!agentId };
     }
     const who = await signedInPerson(jira, context);
     if (who.error) return { ok: false, error: who.error };
@@ -199,7 +204,10 @@ export function transitionError(body) {
  *              steps: [3 strings] }   it moved and the guard did not run on that transition (no validator marker,
  *            validator.GUARD_SEEN, for this item and status in the last GUARD_WINDOW_MS): the workflow lacks the
  *            Ouch guard. Ouch moves the item straight back (movedBack, backTo) and gives the steps to add the guard.
- *            Only when deps.guardSeen is given; without it a move that went through reads as the plain case.
+ *            Only when the marker read answered that there is none: guard absence is certain. Only when deps.guardSeen
+ *            is given; without it a move that went through reads as the plain case.
+ *         -> { ok: true, refused: false, moved: true, to, guardUnknown: true, movedBack: false, message }   it moved and
+ *            the marker could not be read: Ouch says it cannot tell and moves nothing back.
  *   back  only if Ouch's app account made the item's last status change: moves it back to the status it came from
  *         (else to the first To Do category status). -> { ok: true, movedBack: true, to } | { ok: false, error }
  * Errors: { ok: false, error } (not a person, no permission, no In Progress transition, Jira failure). Only from the
@@ -252,6 +260,14 @@ export async function tryAgentMove({ payload, context } = {}, jira, { asApp, sel
         let seen;
         if (guardSeen) {
           try { seen = await guardSeen({ issueKey: key, transitionTo: toId, sinceMs: startedMs - GUARD_WINDOW_MS }); } catch (e) { console.warn('guard marker not read', key, e?.message); seen = undefined; }
+        }
+        if (guardSeen && seen === undefined) {
+          // The marker could not be read: Ouch cannot tell whether the guard ran, so it says so and moves nothing back.
+          await record('allowed', 'Ouch could not tell whether its guard ran on this transition.');
+          return {
+            ok: true, refused: false, moved: true, to: toName, guardUnknown: true, movedBack: false,
+            message: `The AI agent's move to ${toName} went through, and Ouch could not tell whether its guard ran on this transition, so it left ${key} in ${toName}. Try again in a minute, or move it back by hand.`,
+          };
         }
         if (guardSeen && seen === null) {
           await record('allowed', 'The Ouch guard is not on this transition.');

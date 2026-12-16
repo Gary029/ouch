@@ -602,9 +602,9 @@ test('settings: observe only is stored per scope, kept when a page leaves it out
   assert.equal((await getSettings(req(), deps)).projects[0].enforce, false);
 });
 
-test('observe only is stored: v030 adds clearance_settings.enforce last, and index.js reads, maps and upserts it', async () => {
+test('observe only is stored: v030 adds clearance_settings.enforce, and index.js reads, maps and upserts it', async () => {
   const { MIGRATIONS } = await import('../forge/src/migrations.js');
-  assert.deepEqual(MIGRATIONS.at(-1), ['v030_settings_enforce', 'ALTER TABLE clearance_settings ADD COLUMN enforce TINYINT']);
+  assert.deepEqual(MIGRATIONS.find(([name]) => name === 'v030_settings_enforce'), ['v030_settings_enforce', 'ALTER TABLE clearance_settings ADD COLUMN enforce TINYINT']);
   const index = readFileSync(new URL('../forge/src/index.js', import.meta.url), 'utf8');
   assert.match(index, /SELECT reach, guard_hops, deny_types, hub_cap, max_service_changes, max_high_risk, enforce FROM clearance_settings WHERE scope = \?/);
   assert.match(index, /r\.enforce == null \? \{\} : \{ enforce: Number\(r\.enforce\) !== 0 \}/);
