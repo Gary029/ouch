@@ -49,16 +49,25 @@ export async function seedDemo(jira, { projectKey = 'PAY', reset = false, lead }
   const project = await ownProject(jira, projectKey, lead);
   const done = await getProp(jira, project.key, DONE_PROP);
   let stale = done?.keys ? Object.values(done.keys) : null;
+  let found = [];
   if (!stale) {
     // No marker: fall back to the label search, still scoped to this project.
     const existing = await jira(`/rest/api/3/search/jql`, {
       method: 'POST',
-      body: { jql: `project = "${project.key}" AND labels = ouch-demo`, fields: ['labels'], maxResults: 100 },
+      body: { jql: `project = "${project.key}" AND labels = ouch-demo`, fields: ['labels', 'summary', 'issuelinks'], maxResults: 100 },
     });
-    stale = (existing.issues || []).map((i) => i.key);
+    found = existing.issues || [];
+    stale = found.map((i) => i.key);
   }
   if (!reset && done?.keys) return { project: project.key, created: 0, existing: stale.length, keys: done.keys };
-  if (!reset && stale.length) return { project: project.key, created: 0, existing: stale.length, incomplete: true };
+  if (!reset && stale.length) {
+    // A demo written by the old seed has every item and link but no marker: adopt it, so its keys
+    // (PAY-12 as the demo item) stay as they are. Anything less is incomplete.
+    const keys = completeDemo(found);
+    if (!keys) return { project: project.key, created: 0, existing: stale.length, incomplete: true };
+    await setProp(jira, project.key, DONE_PROP, { keys });
+    return { project: project.key, created: 0, existing: stale.length, keys, adopted: true };
+  }
 
   // Remove the marker first, so a run that fails part way reads as incomplete.
   if (done) await jira(`/rest/api/3/project/${encodeURIComponent(project.key)}/properties/${DONE_PROP}`, { method: 'DELETE' });
@@ -117,6 +126,22 @@ export async function seedDemo(jira, { projectKey = 'PAY', reset = false, lead }
   const keys = Object.fromEntries(keyOf);
   await setProp(jira, project.key, DONE_PROP, { keys });
   return { project: project.key, created: keyOf.size, links, keys };
+}
+
+// Keys of a complete demo found by search (one issue per artifact, by summary, and every link present), else null.
+function completeDemo(found) {
+  const artifacts = demo.nodes.filter((n) => !ACTORS.has(n.type));
+  if (found.length !== artifacts.length) return null;
+  const keys = {};
+  for (const n of artifacts) {
+    const match = found.filter((i) => i.fields?.summary === n.label);
+    if (match.length !== 1) return null;
+    keys[n.id] = match[0].key;
+  }
+  const isArtifact = (id) => !ACTORS.has(demo.nodes.find((n) => n.id === id).type);
+  const expected = demo.edges.filter((e) => isArtifact(e.from) && isArtifact(e.to)).length;
+  const ends = found.reduce((s, i) => s + (i.fields?.issuelinks?.length || 0), 0);
+  return ends === 2 * expected ? keys : null;
 }
 
 function addPerson(p, actor) {

@@ -68,6 +68,7 @@ test('a run that stopped part way reads as incomplete until Recreate', async () 
   const site = fakeJira({ project: 'none' });
   await loadDemo({ payload: {}, context: ctx() }, site.jira);
   delete site.projectProps['ouch-demo-complete'];
+  site.issues.get('PAY-14').fields.issuelinks.pop(); // one link end missing
   const r = await loadDemo({ payload: {}, context: ctx() }, site.jira);
   assert.deepEqual(r, { ok: false, error: 'Demo data is incomplete. Tick Recreate and load again.' });
   const fixed = await loadDemo({ payload: { reset: true }, context: ctx() }, site.jira);
@@ -168,4 +169,17 @@ test('seed keeps at most 5 Jira calls in flight', async () => {
   const r = await loadDemo({ payload: {}, context: ctx() }, slow);
   assert.equal(r.created, 14);
   assert.ok(peak > 1 && peak <= 5, `peak ${peak}`);
+});
+
+test('a complete demo without the marker (old seed) is adopted with its keys, no writes but the marker', async () => {
+  const site = fakeJira({ project: 'none' });
+  const first = await loadDemo({ payload: {}, context: ctx() }, site.jira);
+  delete site.projectProps['ouch-demo-complete'];
+  const before = site.writes().length;
+  const r = await loadDemo({ payload: {}, context: ctx() }, site.jira);
+  assert.equal(r.ok, true);
+  assert.equal(r.epicenter, first.epicenter);
+  assert.equal(site.issues.size, 14);
+  assert.deepEqual(site.writes().slice(before), ['PUT /rest/api/3/project/PAY/properties/ouch-demo-complete']);
+  assert.ok(site.projectProps['ouch-demo-complete'].keys);
 });

@@ -34,7 +34,7 @@ export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy' } = {}) 
     }
     if (method === 'POST' && p === '/rest/api/3/search/jql') {
       const label = /labels = ([\w-]+)/.exec(body.jql)?.[1];
-      return { issues: [...issues.values()].filter((i) => i.fields.labels.includes(label)).map((i) => ({ key: i.key })) };
+      return { issues: [...issues.values()].filter((i) => i.fields.labels.includes(label)).map((i) => ({ key: i.key, fields: i.fields })) };
     }
     if (method === 'POST' && p === '/rest/api/3/issue/bulk') {
       return {
