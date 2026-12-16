@@ -1,0 +1,339 @@
+{
+ "_note": "SYNTHETIC answer key for the blind replay. Read only AFTER verdicts are recorded (scripts/replay-eval.mjs).",
+ "seed": 20261216,
+ "hidden": {
+  "fragility": {
+   "storefront": 0.002,
+   "mobile-api": 0.73,
+   "checkout": 0.427,
+   "partner-api": 0.271,
+   "payments": 0.528,
+   "orders": 0.001,
+   "accounts": 0.146,
+   "search": 0.477,
+   "inventory": 0.255,
+   "ledger": 0.017,
+   "notify": 0.83,
+   "auth": 0.371
+  },
+  "propensity": {
+   "code-storefront-config": 0.35,
+   "code-storefront-schema": 0.066,
+   "code-storefront-mapper": 0.105,
+   "code-mobile-api-handler": 0.37,
+   "code-mobile-api-validator": 0.264,
+   "code-mobile-api-schema": 0.064,
+   "code-checkout-client": 0.343,
+   "code-partner-api-mapper": 0.166,
+   "code-partner-api-handler": 0.072,
+   "code-payments-mapper": 0.107,
+   "code-payments-config": 0.157,
+   "code-orders-validator": 0.374,
+   "code-orders-client": 0.393,
+   "code-accounts-client": 0.267,
+   "code-accounts-schema": 0.163,
+   "code-accounts-retry": 0.225,
+   "code-search-validator": 0.048,
+   "code-search-config": 0.124,
+   "code-inventory-handler": 0.17,
+   "code-ledger-handler": 0.273,
+   "code-ledger-schema": 0.387,
+   "code-notify-mapper": 0.058,
+   "code-notify-cache": 0.115,
+   "code-auth-config": 0.337,
+   "code-auth-handler": 0.296,
+   "code-auth-retry": 0.258
+  },
+  "customerFacing": [
+   "checkout",
+   "mobile-api",
+   "partner-api",
+   "search",
+   "storefront"
+  ],
+  "crossFormula": "0.1 + 0.75 * fragility[consumer]",
+  "surface": 0.85
+ },
+ "labels": {
+  "chg-01": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.347,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-02": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.041,
+   "size": 0.6,
+   "outOfScope": false
+  },
+  "chg-03": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.556,
+   "size": 1,
+   "outOfScope": true
+  },
+  "chg-04": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.131,
+   "size": 0.6,
+   "outOfScope": false
+  },
+  "chg-05": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.148,
+   "size": 0.6,
+   "outOfScope": false
+  },
+  "chg-06": {
+   "causedIncident": true,
+   "incidentId": "inc-207",
+   "pIncident": 0.586,
+   "size": 1.8,
+   "outOfScope": false
+  },
+  "chg-07": {
+   "causedIncident": true,
+   "incidentId": "inc-208",
+   "pIncident": 0.273,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-08": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.29,
+   "size": 0.6,
+   "outOfScope": false
+  },
+  "chg-09": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.22,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-10": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.068,
+   "size": 0.6,
+   "outOfScope": false
+  },
+  "chg-11": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.113,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-12": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.186,
+   "size": 1,
+   "outOfScope": true
+  },
+  "chg-13": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.179,
+   "size": 1.8,
+   "outOfScope": false
+  },
+  "chg-14": {
+   "causedIncident": true,
+   "incidentId": "inc-209",
+   "pIncident": 0.495,
+   "size": 1,
+   "outOfScope": true
+  },
+  "chg-15": {
+   "causedIncident": true,
+   "incidentId": "inc-210",
+   "pIncident": 0.349,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-16": {
+   "causedIncident": true,
+   "incidentId": "inc-211",
+   "pIncident": 0.613,
+   "size": 1.8,
+   "outOfScope": false
+  },
+  "chg-17": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.12,
+   "size": 1.8,
+   "outOfScope": false
+  },
+  "chg-18": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.108,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-19": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.116,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-20": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.576,
+   "size": 1.8,
+   "outOfScope": false
+  },
+  "chg-21": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.112,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-22": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.028,
+   "size": 0.6,
+   "outOfScope": false
+  },
+  "chg-23": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.057,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-24": {
+   "causedIncident": true,
+   "incidentId": "inc-212",
+   "pIncident": 0.212,
+   "size": 0.6,
+   "outOfScope": false
+  },
+  "chg-25": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.062,
+   "size": 0.6,
+   "outOfScope": false
+  },
+  "chg-26": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.154,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-27": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.103,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-28": {
+   "causedIncident": true,
+   "incidentId": "inc-213",
+   "pIncident": 0.15,
+   "size": 1.8,
+   "outOfScope": false
+  },
+  "chg-29": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.079,
+   "size": 0.6,
+   "outOfScope": false
+  },
+  "chg-30": {
+   "causedIncident": true,
+   "incidentId": "inc-214",
+   "pIncident": 0.615,
+   "size": 1.8,
+   "outOfScope": false
+  },
+  "chg-31": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.178,
+   "size": 1.8,
+   "outOfScope": false
+  },
+  "chg-32": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.108,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-33": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.057,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-34": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.044,
+   "size": 0.6,
+   "outOfScope": false
+  },
+  "chg-35": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.073,
+   "size": 0.6,
+   "outOfScope": false
+  },
+  "chg-36": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.107,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-37": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.109,
+   "size": 1,
+   "outOfScope": false
+  },
+  "chg-38": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.039,
+   "size": 0.6,
+   "outOfScope": false
+  },
+  "chg-39": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.066,
+   "size": 0.6,
+   "outOfScope": false
+  },
+  "chg-40": {
+   "causedIncident": false,
+   "incidentId": null,
+   "pIncident": 0.063,
+   "size": 1,
+   "outOfScope": false
+  }
+ }
+}

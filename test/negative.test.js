@@ -58,12 +58,13 @@ test('an agent with no clearance configured is not given a free pass by accident
   assert.equal(empty.kind, 'outside-reach', 'no anchors means nothing is inside the clearance');
 });
 
-test('an agent touching something outside its reach is stopped even with no denied types near', () => {
+test('an agent touching something outside its reach is flagged even with no denied types near, but not stopped when impact is trivial', () => {
   const g = new Graph([{ id: 't', type: 'work' }, { id: 'u', type: 'work' }, { id: 'v', type: 'work' }], [{ from: 't', to: 'u' }, { from: 'u', to: 'v' }]);
   const clearance = { anchors: ['t'], reach: 1, denyTypes: [] };
   const r = assess(g, { epicenters: ['v'], actor: { kind: 'agent', clearance } });
   assert.equal(r.breach.kind, 'outside-reach');
-  assert.equal(r.verdict, 'pass', 'low impact: breach alone below the warn line does not stop');
+  // v2: a breach is always at least a warn, so the verdict never contradicts the "Outside clearance" reason.
+  assert.equal(r.verdict, 'warn', 'low impact: a breach alone warns but does not stop');
 });
 
 test('decision checks refuse non-decisions and handle missing versions', () => {

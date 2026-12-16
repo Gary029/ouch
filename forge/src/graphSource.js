@@ -111,3 +111,9 @@ function rebuildAdjacency(g) {
 export const defaultClearance = (issueKey) => ({
   anchors: [issueKey], reach: 1, denyTypes: ['decision', 'customer', 'incident', 'goal'], guardHops: 2,
 });
+
+/** Labelled site: code and services carry impact. Unlabelled site (no code or service nodes): work items do too. */
+export function conduitsFor(graph) {
+  const labelled = [...graph.nodes.values()].some((n) => n.type === 'code' || n.type === 'service');
+  return labelled ? ['code', 'service'] : ['code', 'service', 'work'];
+}

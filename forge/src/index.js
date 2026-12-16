@@ -4,7 +4,7 @@ import { Queue } from '@forge/events';
 import { publishGlobal } from '@forge/realtime';
 import { sql, migrationRunner } from '@forge/sql';
 import { assess, walk, pathTo, staleOnDecision, soleOwnership, nextExpert, WEIGHTS } from './engine/index.js';
-import { buildGraph, defaultClearance } from './graphSource.js';
+import { buildGraph, defaultClearance, conduitsFor } from './graphSource.js';
 import { seedDemo } from './seed.js';
 import { createHash, timingSafeEqual } from 'crypto';
 
@@ -68,7 +68,10 @@ export async function runAssessment(issueKey, actorKind = 'human', client = asUs
   const { graph, incidents } = await buildGraph(client, issueKey);
   if (!graph.nodes.has(issueKey)) throw new Error(`Ouch cannot open ${issueKey}: it does not exist or you cannot see it`);
   const actor = { kind: actorKind, clearance: actorKind === 'agent' ? defaultClearance(issueKey) : null };
-  const result = assess(graph, { epicenters: [issueKey], actor, maxHops: 4 }, { incidents });
+  // Impact travels through issues labelled ouch-type-code/service. On a site without those labels every
+  // issue is a work item, so fall back to treating work items as conduits.
+  const conduits = conduitsFor(graph);
+  const result = assess(graph, { epicenters: [issueKey], actor, maxHops: 4, conduits }, { incidents });
   const epi = graph.node(issueKey);
   const extras = {};
   if (epi?.type === 'decision') extras.stale = staleOnDecision(graph, issueKey);
