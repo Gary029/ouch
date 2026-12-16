@@ -337,6 +337,42 @@ with sync_playwright() as pw:
     check('try move: console clean', not errs, '; '.join(errs)[:300])
     p.context.close()
 
+    # stale refusal: approving after "Jira refused the move" clears the refusal block
+    p, errs = move_page('agentmoverefused')
+    p.click('#trybtn'); p.wait_for_selector('#tryresult .refused', timeout=3000)
+    p.click('#approve'); p.wait_for_function("() => document.getElementById('actmsg').textContent.startsWith('Approved')", timeout=3000); p.wait_for_timeout(600)
+    check('approve after a refusal: the refusal block is gone', p.locator('#tryresult .refused').count() == 0 and p.inner_text('#tryresult').strip() == '', p.inner_text('#tryresult'))
+    check('approve after a refusal: "Try an AI agent move" can be tried again', vis(p, '#trybtn') and not p.is_disabled('#trybtn'))
+    p.click('#trybtn'); p.wait_for_selector('#tryresult .refused', timeout=3000)
+    p.click('#undo'); p.wait_for_function("() => document.getElementById('actmsg').textContent.startsWith('Approval removed')", timeout=3000); p.wait_for_timeout(600)
+    check('undo after a refusal: the refusal block is gone', p.locator('#tryresult .refused').count() == 0, p.inner_text('#tryresult'))
+    p.click('#trybtn'); p.wait_for_selector('#tryresult .refused', timeout=3000)
+    p.click('#human'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('warn')", timeout=5000)
+    p.click('#agent'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('stop')", timeout=5000); p.wait_for_timeout(300)
+    check('verdict changed and back: no stale refusal', p.locator('#tryresult .refused').count() == 0, p.inner_text('#tryresult'))
+    p.click('#trybtn'); p.wait_for_selector('#tryresult .refused', timeout=3000)
+    p.evaluate("() => window.__ouchRealtime({ phase: 'verdict' })"); p.wait_for_timeout(700)
+    check('live re-run with the same verdict and approval keeps the refusal', p.locator('#tryresult .refused').count() == 1)
+    p.context.close()
+
+    # reviewer source line
+    for case, want in (('demo', 'Suggested from linked work in Jira'), ('twg', 'Suggested from recent work in Teamwork Graph')):
+        for agent in (False, True):
+            p, errs = move_page(case, agent=agent)
+            src = p.locator('#actions .src').all_inner_texts()
+            check(f'reviewer source line ({case}, {"agent" if agent else "person"} view)', src == [want] and p.inner_text('#ask') == 'Ask Dewi Lestari to review', str(src))
+            p.context.close()
+    p, errs = move_page('zero', agent=False)
+    check('no reviewer source line without a review button', p.locator('#actions .src').count() == 0)
+    p.context.close()
+    for w in (320, 340):
+        for dark in (False, True):
+            p, errs = move_page('twg', w=w, dark=dark)
+            bad = p.evaluate(OVERFLOW_JS)
+            check(f'reviewer source line fits @ {w} {"dark" if dark else "light"}', not bad, ' | '.join(bad)[:300])
+            if w == 340: p.screenshot(path=f'{OUT}/reviewer_source_340{"_dark" if dark else ""}.png', full_page=True)
+            p.context.close()
+
     p, errs = move_page('agentmoveallowed')
     n0 = assess_n(p)
     p.click('#trybtn'); p.wait_for_selector('#moveback', timeout=3000); p.wait_for_timeout(500)

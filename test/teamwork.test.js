@@ -6,7 +6,8 @@ import { fakeJira } from './fakeJira.js';
 import { seedDemo } from '../forge/src/seed.js';
 import { runAssessment, summary, resolveActor } from '../forge/src/assessment.js';
 import { reviewerOf } from '../forge/src/handoff.js';
-import { teamworkPick, applyPick, candidates, issueIdOf, userAri, TWG_TIMEOUT_MS, TWG_MAX_PEOPLE, RECENT_WORK_QUERY, USER_TEAMS_QUERY } from '../forge/src/teamwork.js';
+import { teamworkPick, applyPick, candidates, issueIdOf, userAri, TWG_TIMEOUT_MS, TWG_MAX_PEOPLE, RECENT_WORK_QUERY, USER_TEAMS_QUERY, resolveReviewer, pickCache, reachHash, clearPickMemory, PICK_TTL_MS, REVIEWER_PICKS_MIGRATION } from '../forge/src/teamwork.js';
+import { askReview, PANEL_MODULE } from '../forge/src/panelActions.js';
 
 const DEWI = { accountId: '712020:dewi', displayName: 'Dewi', accountType: 'atlassian' };
 const RAKA = { accountId: '712020:raka', displayName: 'Raka', accountType: 'atlassian' };
@@ -134,4 +135,122 @@ test('at most TWG_MAX_PEOPLE people are asked about, the Jira pick first, agents
   assert.equal(people.length, TWG_MAX_PEOPLE);
   if (jiraPick?.accountId) assert.equal(people[0].id, jiraPick.id);
   assert.ok(people.every((p) => p.accountId !== '557058:bot'));
+});
+
+// ---------- one reviewer per item (resolveReviewer): no flips between runs, views, or the button and the comment ----------
+
+/** An in-memory stand-in for the Forge SQL reviewer_picks table. */
+function memStore({ failGet = false } = {}) {
+  const rows = new Map();
+  return {
+    rows,
+    async get(k, h) { if (failGet) throw new Error('sql down'); return rows.get(`${k}|${h}`) ?? null; },
+    async put(k, h, v) { rows.set(`${k}|${h}`, structuredClone(v)); },
+  };
+}
+const answering = (id) => mockTwg({ recent: { [RAKA.accountId]: [id('PAY-4'), id('PAY-3')], [DEWI.accountId]: [id('PAY-12')] }, teams: { [RAKA.accountId]: ['Payments team'] } });
+const resolve = (out, twg, cache, timeoutMs = 50) => resolveReviewer({ twg, cache, graph: out.graph, result: out.result, extras: out.extras, issueKey: 'PAY-12', timeoutMs });
+
+test('reviewer picks: the cache table is a migration of its own, keyed by item and reached set', () => {
+  assert.equal(REVIEWER_PICKS_MIGRATION[0], 'v027_reviewer_picks');
+  assert.match(REVIEWER_PICKS_MIGRATION[1], /PRIMARY KEY \(issue_key, reach_hash\)/);
+  assert.equal(PICK_TTL_MS, 60 * 60 * 1000);
+});
+
+test('the reviewer is the same in the person view and the agent view (it never depends on the actor)', async () => {
+  clearPickMemory();
+  const human = await checked('human');
+  const agent = await checked('agent');
+  assert.notEqual(human.out.result.verdict, agent.out.result.verdict);
+  assert.equal(reachHash('PAY-12', human.out.result), reachHash('PAY-12', agent.out.result));
+  // Without a cache and with the same answers: the same person.
+  const a = await resolve(human.out, answering(human.id).twg, null);
+  const b = await resolve(agent.out, answering(agent.id).twg, null);
+  assert.equal(a.person.label, 'Raka');
+  assert.equal(b.person.label, 'Raka');
+  // Teamwork Graph answers the first view and times out on the second: the cached pick holds.
+  clearPickMemory();
+  const cache = pickCache(memStore());
+  assert.equal((await resolve(human.out, answering(human.id).twg, cache)).person.label, 'Raka');
+  const later = await resolve(agent.out, mockTwg({ hang: true }).twg, cache);
+  assert.equal(later.person.label, 'Raka');
+  assert.equal(later.source, 'teamwork-graph');
+});
+
+test('repeated runs: a Teamwork Graph timeout after a cached success keeps the same reviewer, and no Teamwork Graph call is made', async () => {
+  clearPickMemory();
+  const { out, id } = await checked('agent');
+  const cache = pickCache(memStore());
+  const names = [];
+  const first = answering(id);
+  names.push((await resolve(out, first.twg, cache)).person.label);
+  for (let i = 0; i < 5; i++) {
+    const hang = mockTwg({ hang: true });
+    const r = await resolve(out, i % 2 ? hang.twg : mockTwg({ errors: [{ message: 'boom' }] }).twg, cache);
+    names.push(r.person.label);
+    assert.equal(hang.calls.length, 0);
+  }
+  assert.deepEqual(names, Array(6).fill('Raka'));
+});
+
+test('a timeout before any answer is not cached: the next answer is used, then kept', async () => {
+  clearPickMemory();
+  const { out, id } = await checked('agent');
+  const store = memStore();
+  const cache = pickCache(store);
+  const jiraFirst = await resolve(out, mockTwg({ hang: true }).twg, cache);
+  assert.equal(jiraFirst.source, 'jira');
+  assert.equal(store.rows.size, 0);
+  assert.equal((await resolve(out, answering(id).twg, cache)).person.label, 'Raka');
+  assert.equal(store.rows.size, 1);
+  assert.equal((await resolve(out, mockTwg({ hang: true }).twg, cache)).person.label, 'Raka');
+});
+
+test('the SQL row is shared by instances (memory cleared), expires after the TTL, and a failing store never breaks the pick', async () => {
+  clearPickMemory();
+  const { out, id } = await checked('agent');
+  const store = memStore();
+  let t = 1_000_000;
+  const now = () => t;
+  await resolve(out, answering(id).twg, pickCache(store, { now }));
+  clearPickMemory();
+  assert.equal((await resolve(out, mockTwg({ hang: true }).twg, pickCache(store, { now }))).person.label, 'Raka');
+  clearPickMemory();
+  t += PICK_TTL_MS + 1;
+  assert.equal((await resolve(out, mockTwg({ hang: true }).twg, pickCache(store, { now }))).source, 'jira');
+  clearPickMemory();
+  const broken = await resolve(out, answering(id).twg, pickCache(memStore({ failGet: true })));
+  assert.equal(broken.person.label, 'Raka');
+});
+
+test('a different reached set is a different cache entry', async () => {
+  clearPickMemory();
+  const { out } = await checked('agent');
+  const other = { ...out.result, hits: out.result.hits.slice(1) };
+  assert.notEqual(reachHash('PAY-12', out.result), reachHash('PAY-12', other));
+  assert.notEqual(reachHash('PAY-12', out.result), reachHash('PAY-13', out.result));
+});
+
+test('askReview mentions exactly the person the button named, even when Teamwork Graph times out on the click', async () => {
+  clearPickMemory();
+  const { f, out, id } = await checked('human');
+  const cache = pickCache(memStore());
+  // The panel's assess: Teamwork Graph answers, the button names Raka.
+  const button = applyPick({ verdict: out.result.verdict, handTo: 'x' }, await resolve(out, answering(id).twg, cache));
+  assert.equal(button.handTo, 'Raka');
+  // The click: Teamwork Graph does not answer this time.
+  const comments = [];
+  const jira = async (path, opts = {}) => {
+    if ((opts.method || 'GET') === 'POST' && /\/comment$/.test(path)) { comments.push(opts.body.body); return { id: '1' }; }
+    return f.jira(path, opts);
+  };
+  const reviewerFor = (args) => resolveReviewer({ twg: mockTwg({ hang: true }).twg, cache, timeoutMs: 50, ...args });
+  const r = await askReview({ payload: { actorKind: 'human' }, context: { moduleKey: PANEL_MODULE, extension: { issue: { key: 'PAY-12' } } } }, jira, { reviewerFor });
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.reviewer, button.handTo);
+  assert.equal(r.source, 'teamwork-graph');
+  assert.deepEqual(comments[0].content[0].content[0], { type: 'mention', attrs: { id: RAKA.accountId, text: '@Raka' } });
+  // And from the agent view of the same item: the same person.
+  const r2 = await askReview({ payload: { actorKind: 'agent' }, context: { moduleKey: PANEL_MODULE, extension: { issue: { key: 'PAY-12' } } } }, jira, { reviewerFor });
+  assert.equal(r2.reviewer, 'Raka');
 });

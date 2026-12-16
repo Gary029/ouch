@@ -12,8 +12,8 @@ import { validateTransition, stopReason, verdictInputs } from './validator.js';
 import { settingsReader, projectOf } from './settings.js';
 import { MIGRATIONS, runMigrations, once } from './migrations.js';
 import { laneDesk } from './lanes.js';
-import { handoffSentence, reviewerOf } from './handoff.js';
-import { teamworkPick, applyPick } from './teamwork.js';
+import { handoffSentence } from './handoff.js';
+import { applyPick, resolveReviewer, pickCache, REVIEWER_PICKS_MIGRATION } from './teamwork.js';
 import { listActivity, setPause, getSettings, saveSettings, removeSettings, pausedFrom, PAUSED_MESSAGE, getAppAccounts, setAppAccount, appListsFrom } from './activity.js';
 
 // Re-exported for modules that reuse Ouch's checks (for example a workflow validator).
@@ -75,7 +75,7 @@ async function request(client, path, { method = 'GET', body } = {}, retry = {}) 
 // Migrations run lazily, once per function instance, before the first write or read: concurrent callers share one
 // in-flight run, and a failed run is retried by the next call. runMigrations records which named migrations have
 // run (in @forge/sql's __migrations table) and treats "already exists" DDL errors as applied (migrations.js).
-const migrate = once(() => runMigrations(sql, MIGRATIONS, { log: (m) => console.warn(m) }));
+const migrate = once(() => runMigrations(sql, [...MIGRATIONS, REVIEWER_PICKS_MIGRATION], { log: (m) => console.warn(m) }));
 // actorId: the account the check was for (the MCP/Rovo caller, the assigned agent on the trigger); via: the entry point.
 // clearance: the agent's clearance; its delegation chain (if any) is recorded with the check.
 const chainOf = (clearance) => {
@@ -262,6 +262,28 @@ function callerOf(context) {
   try { return id ? validAccountId(id) : null; } catch { return null; }
 }
 
+// ---------- reviewer picks (teamwork.js resolveReviewer) ----------
+
+// Answered Teamwork Graph picks per work item and reached set, so the panel's reviewer does not flip between runs
+// and askReview mentions the same person the button names. Rows older than PICK_TTL_MS are ignored on read.
+const reviewerPickStore = {
+  async get(issueKey, hash) {
+    await migrate();
+    const { rows } = await sql.prepare('SELECT source, person, at_ms FROM reviewer_picks WHERE issue_key = ? AND reach_hash = ?').bindParams(issueKey, hash).execute();
+    const r = rows?.[0];
+    if (!r) return null;
+    let person = null;
+    try { person = r.person ? JSON.parse(r.person) : null; } catch { person = null; }
+    return { source: r.source, person, atMs: Number(r.at_ms) };
+  },
+  async put(issueKey, hash, { source, person, atMs }) {
+    await migrate();
+    await sql.prepare('INSERT INTO reviewer_picks (issue_key, reach_hash, source, person, at_ms) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE source = VALUES(source), person = VALUES(person), at_ms = VALUES(at_ms)')
+      .bindParams(issueKey, hash, source, person ? JSON.stringify(person) : null, atMs).execute();
+  },
+};
+const reviewerFor = (args) => resolveReviewer({ twg: twgAsUser, cache: pickCache(reviewerPickStore, { log: (m) => console.warn(m) }), ...args });
+
 // ---------- Jira panel ----------
 
 const resolver = new Resolver();
@@ -283,13 +305,14 @@ resolver.define('assess', async ({ payload, context }) => {
     singlePoints: out.extras.singlePoints, breakdown: out.result.breakdown,
   };
   if (out.result.verdict === 'pass') return base;
-  // Who to hand it to: Teamwork Graph when it answers within 2 s, else the pick Ouch made from Jira (teamwork.js).
-  const pick = await teamworkPick({ twg: twgAsUser, graph: out.graph, result: out.result, issueKey: key, jiraPick: reviewerOf(out) });
+  // Who to hand it to: one resolution for every view and for askReview (teamwork.js resolveReviewer): a cached
+  // answered pick, else Teamwork Graph within 2 s, else the pick Ouch made from Jira.
+  const pick = await reviewerFor({ graph: out.graph, result: out.result, extras: out.extras, issueKey: key });
   return applyPick(base, pick);
 });
 
 // Panel actions: ask the next expert to review, and a person's ouch-approved for an agent's item. Run as the user.
-resolver.define('askReview', (req) => askReview(req, asUser, { settingsFor: newSettingsFor(), pausedFor: pausedOrNot }));
+resolver.define('askReview', (req) => askReview(req, asUser, { settingsFor: newSettingsFor(), pausedFor: pausedOrNot, reviewerFor }));
 resolver.define('approval', (req) => approval(req, asUser, { approvals: approvalStore }));
 // "Try an AI agent move": moves the item as Ouch's own app account so the workflow guard checks it as an agent's.
 resolver.define('tryAgentMove', (req) => tryAgentMove(req, asUser, { asApp: rawAsApp, selfAccountId, recordSimulated }));

@@ -20,7 +20,7 @@ checks. Set `OUCH_UI_URL` to use another port, or pass a folder as the first arg
 
 To look at a case by hand, open `http://127.0.0.1:5191/index.html` with:
 
-- `?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent|agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition` (default `demo`)
+- `?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent|agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition|twg` (default `demo`)
 - `&nogl=1` for the 2D fallback
 - `&theme=dark` for Atlassian dark-theme tokens
 

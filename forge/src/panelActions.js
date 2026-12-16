@@ -61,7 +61,7 @@ export function reviewComment(reviewer, result) {
 }
 
 /** Resolver "askReview": payload { actorKind? } picks which view's reasons go into the comment. */
-export async function askReview({ payload, context } = {}, jira, { settingsFor, pausedFor } = {}) {
+export async function askReview({ payload, context } = {}, jira, { settingsFor, pausedFor, reviewerFor } = {}) {
   const key = panelKey(context);
   if (!key) return { ok: false, error: 'Ouch can only ask for a review from the work item panel.' };
   const { wrapped, seen } = watchConsent(jira);
@@ -73,10 +73,13 @@ export async function askReview({ payload, context } = {}, jira, { settingsFor, 
     const out = await runAssessment(jira, key, { actor, clearance, settings, pausedFor });
     if (seen.error) throw seen.error;
     if (out.result.verdict === 'pass') return { ok: false, error: 'This change is safe to go, so there is nothing to review.' };
-    const reviewer = reviewerOf(out);
+    // The same resolution as the panel's button (teamwork.js resolveReviewer: cache, Teamwork Graph, Jira), so the
+    // comment mentions exactly the person the button names.
+    const pick = reviewerFor ? await reviewerFor({ graph: out.graph, result: out.result, extras: out.extras, issueKey: key }) : null;
+    const reviewer = pick?.person ? { id: pick.person.id, label: pick.person.label, accountId: pick.person.accountId ?? null } : reviewerOf(out);
     if (!reviewer) return { ok: false, error: 'Ouch found no one nearby to ask. Pick a reviewer in Jira.' };
     await jira(`/rest/api/3/issue/${encodeURIComponent(key)}/comment`, { method: 'POST', body: { body: reviewComment(reviewer, out.result) } });
-    return { ok: true, reviewer: reviewer.label, mentioned: !!reviewer.accountId };
+    return { ok: true, reviewer: reviewer.label, mentioned: !!reviewer.accountId, source: pick?.source ?? 'jira' };
   } catch (e) {
     if (seen.error) throw seen.error;
     if (e?.name === NEEDS_AUTH) throw e;

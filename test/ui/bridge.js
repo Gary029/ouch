@@ -1,5 +1,5 @@
 // Fake @forge/bridge for the panel UI harness: runs the real engine on the demo workspace, or a stress case.
-// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent|agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition
+// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent|agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition|twg
 import { Graph, assess } from '../../engine/index.js';
 import demo from '../../data/demo-workspace.json';
 
@@ -18,6 +18,8 @@ function real(kind) {
     graph: { nodes: [...g.nodes.values()].map((n) => ({ id: n.id, type: n.type, label: n.label, hops: dist[n.id] ?? null })), edges: g.edges.map((e) => ({ from: e.from, to: e.to, type: e.type })) },
     verdict: r.verdict, score: r.score, reasons: r.reasons, handTo: r.verdict === 'pass' ? null : 'Dewi Lestari', hitCounts: r.counts,
     breach: r.breach ? { reason: r.breach.reason, path: r.breach.path } : null, incidents: r.incidents, stale: [], breakdown: r.breakdown,
+    // The backend's reviewer resolution (teamwork.js): ?case=twg says Teamwork Graph picked them, else Jira.
+    ...(r.verdict === 'pass' ? {} : { teamwork: { source: CASE === 'twg' ? 'teamwork-graph' : 'jira', note: '', person: { label: 'Dewi Lestari', accountId: null, recentItems: [], teams: [] } } }),
   };
 }
 

@@ -465,6 +465,9 @@ function say(text, bad = false) {
   m.classList.toggle('bad', bad);
 }
 
+// Where the suggested reviewer comes from (teamwork.js resolveReviewer on the backend).
+const SOURCE_TEXT = { 'teamwork-graph': 'Suggested from recent work in Teamwork Graph', jira: 'Suggested from linked work in Jira' };
+
 function actions(d) {
   const box = $('actions');
   const inside = box.contains(document.activeElement) && document.activeElement.id ? document.activeElement.id : null;
@@ -479,6 +482,8 @@ function actions(d) {
       ? `<button type="button" id="ask" disabled>Review requested</button>`
       : `<button type="button" id="ask">Ask ${esc(short)} to review</button>`);
   }
+  const src = risky && name ? SOURCE_TEXT[d.teamwork?.source] : null;
+  if (src) parts.push(`<p class="src">${src}</p>`);
   if (canApprove && !approvalState.approved) {
     parts.push(`<button type="button" id="approve" class="primary">${approvalState.assignedToAgent ? 'Approve as a person' : 'Approve agent changes on this item'}</button>`);
   }
@@ -595,6 +600,8 @@ async function act(what) {
       say(who ? `Asked ${who} to review.` : 'Review requested.');
     } else {
       approvalState = { ...approvalState, approved: what === 'approve' };
+      // A refusal (or a move) from before the approval no longer describes what an agent can do.
+      tryState = null;
       say(what === 'approve' ? 'Approved by you. An AI agent can now move this item.' : 'Approval removed. An AI agent needs a person’s approval again.');
       rerun = true;
     }
@@ -621,12 +628,14 @@ async function run({ live = false, keepMessage = false } = {}) {
     if (mine !== seq) return;
     stage = 'render';
     const d = normalise(raw);
+    const before = { verdict: last?.verdict ?? null, approved: approvalState.approved };
     if (st?.ok === true) {
       const next = { approved: st.approved === true, assignedToAgent: st.assignedToAgent === true };
       // A live re-run after the approval changed elsewhere (for example the item was reassigned): the old message is stale.
       if (live && next.approved !== approvalState.approved) say('');
       approvalState = next;
     }
+    if (before.verdict !== null && (before.verdict !== d.verdict || before.approved !== approvalState.approved)) tryState = null;
     last = d;
     window.__ouchLast = d;
     expanded = false;
