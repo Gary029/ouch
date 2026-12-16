@@ -2,7 +2,7 @@
 // Writes only into a project Ouch created: the project carries the property ouch-demo = { createdBy: 'ouch' }.
 // Idempotent: a completion marker (project property ouch-demo-complete) is written last, with the created keys;
 // pass reset to delete those issues and recreate them.
-// installGuard adds Ouch's workflow validator to the demo project's workflow (only one used by that project alone).
+// installGuard adds Ouch's workflow validator to the demo project's workflow (only ones used by that project alone).
 // Links keep their direction: demo depends_on edges become a dependency link type the site has ("Blocks" on
 // every Jira Cloud site unless an admin removed it), caused edges "Problem/Incident" where it exists, everything
 // else "Relates". graphSource.js linkEdge reads them back (see LINK_TABLE there).
@@ -290,12 +290,65 @@ const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undef
 const errorText = (body) => [...(Array.isArray(body?.errorMessages) ? body.errorMessages : []), ...Object.values(body?.errors && !Array.isArray(body.errors) ? body.errors : {}),
   ...(Array.isArray(body?.errors) ? body.errors.map((e) => e?.message) : [])].filter(Boolean).map(String).join(' ').slice(0, 300);
 
+/** A new Ouch rule, in the shape Jira stores a hand-added one: config is an empty string, no disabled/tag. */
+export const guardRule = (key, id) => ({ ruleKey: GUARD_RULE, parameters: { key, config: '', id } });
+
+/**
+ * The pure part of installGuard: given the POST /rest/api/3/workflows response body, the workflows update payload
+ * that adds the guard to every transition into an In Progress or Done status that lacks it (matched by
+ * parameters.key). -> { targets, added, payload } (payload null when nothing changes). Used by
+ * scripts/guard-dryrun.js too.
+ */
+export function guardChange(readBody, { key, uuid = randomUUID } = {}) {
+  const workflows = [...new Map((readBody?.workflows || []).filter((w) => w?.id).map((w) => [w.id, w])).values()];
+  const categoryOf = new Map((readBody?.statuses || []).map((st) => [st.statusReference, st.statusCategory]));
+  const changed = [];
+  let targets = 0;
+  for (const w of workflows) {
+    let added = 0;
+    const transitions = (w.transitions || []).map((t) => {
+      if (t?.type === 'INITIAL' || !GUARDED.has(categoryOf.get(t?.toStatusReference))) return t;
+      targets++;
+      const validators = Array.isArray(t.validators) ? t.validators : [];
+      if (validators.some((v) => v?.ruleKey === GUARD_RULE && String(v.parameters?.key ?? '') === key)) return t;
+      added++;
+      return { ...t, validators: [...validators, guardRule(key, uuid())] };
+    });
+    if (added) changed.push({ w, transitions, added });
+  }
+  const added = changed.reduce((n, c) => n + c.added, 0);
+  if (!changed.length) return { targets, added, payload: null };
+  const used = new Set(changed.flatMap(({ w }) => (w.statuses || []).map((st) => st.statusReference)));
+  const payload = {
+    statuses: (readBody?.statuses || []).filter((st) => used.has(st.statusReference)).map((st) => pick(st, ['id', 'name', 'statusCategory', 'statusReference', 'description'])),
+    workflows: changed.map(({ w, transitions }) => ({ ...pick(w, ['id', 'version', 'description', 'statuses', 'startPointLayout', 'loopedTransitionContainerLayout']), transitions })),
+  };
+  return { targets, added, payload };
+}
+
+/** The project ids using a workflow (GET /rest/api/3/workflow/{id}/projectUsages, every page), or null if unreadable. */
+async function projectUsages(call, workflowId) {
+  const ids = [];
+  let token = null;
+  for (let page = 0; page < 50; page++) {
+    const q = token ? `?nextPageToken=${encodeURIComponent(token)}` : '';
+    const res = await call(`/rest/api/3/workflow/${encodeURIComponent(workflowId)}/projectUsages${q}`);
+    if (res.status >= 300) return null;
+    const projects = res.body?.projects;
+    for (const v of Array.isArray(projects?.values) ? projects.values : []) ids.push(String(v?.id));
+    token = projects?.nextPageToken ?? null;
+    if (!token) return ids;
+  }
+  return null;
+}
+
 /**
  * Adds Ouch's workflow validator ("Ouch: stop unsafe agent changes") to every transition into an In Progress or Done
- * status of the demo project's workflow, as the signed-in admin. Idempotent: transitions that already carry the
+ * status of the demo project's workflows, as the signed-in admin. Idempotent: transitions that already carry the
  * rule with this app's key are left as they are.
  * Never touches a workflow of a project Ouch did not create (project property ouch-demo), nor one any other project
- * uses (workflows.usages), nor a read-only one. Reads with POST /rest/api/3/workflows, dry-runs the change with
+ * uses (GET /rest/api/3/workflow/{id}/projectUsages), nor a read-only one. Reads with POST /rest/api/3/workflows
+ * (projectAndIssueTypes by projectId, every work type, deduped by workflow id), dry-runs the change with
  * /rest/api/3/workflows/update/validation, then writes it with /rest/api/3/workflows/update, retried once (after
  * `wait`) when Jira answers "Other workflow updates are in progress".
  * opts: projectKey, appId, envId (getAppContext()), raw(path, opts) -> { status, body } (optional: a client that
@@ -317,40 +370,25 @@ export async function installGuard(jira, { projectKey = 'PAY', appId, envId, raw
     const owner = await getProp(jira, projectKey, OWNER_PROP);
     if (owner?.createdBy !== 'ouch') return fail(`Ouch did not create ${projectKey}, so it does not change its workflow.`);
     const project = await jira(`/rest/api/3/project/${encodeURIComponent(projectKey)}`);
+    const projectId = project?.id != null ? String(project.id) : '';
     const types = (project?.issueTypes || []).filter((t) => t?.id != null);
-    if (!types.length) return fail(`Ouch could not read the work types of ${projectKey}.`);
-    const read = await call('/rest/api/3/workflows?expand=workflows.usages', {
-      method: 'POST', body: { projectAndIssueTypes: types.map((t) => ({ projectKey, issueTypeId: String(t.id) })) },
+    if (!projectId || !types.length) return fail(`Ouch could not read the work types of ${projectKey}.`);
+    const read = await call('/rest/api/3/workflows', {
+      method: 'POST', body: { projectAndIssueTypes: types.map((t) => ({ projectId, issueTypeId: String(t.id) })) },
     });
     if (read.status >= 300) return fail(`Ouch could not read the ${projectKey} workflow (${read.status}).`);
     const workflows = [...new Map((read.body?.workflows || []).filter((w) => w?.id).map((w) => [w.id, w])).values()];
     if (!workflows.length) return fail(`Ouch found no workflow for ${projectKey}.`);
-    const categoryOf = new Map((read.body?.statuses || []).map((st) => [st.statusReference, st.statusCategory]));
-    const changed = [];
-    let targets = 0;
     for (const w of workflows) {
-      const usages = Array.isArray(w.usages) ? w.usages : null;
-      if (!usages?.length || usages.some((u) => String(u?.projectId) !== String(project.id))) return fail(`The ${projectKey} workflow is used by other projects too, so Ouch did not change it.`);
-      if (w.scope?.type === 'PROJECT' && String(w.scope.project?.id) !== String(project.id)) return fail(`The ${projectKey} workflow belongs to another project, so Ouch did not change it.`);
+      if (w.scope?.type === 'PROJECT' && String(w.scope.project?.id) !== projectId) return fail(`The ${projectKey} workflow belongs to another project, so Ouch did not change it.`);
       if (w.isEditable === false) return fail(`The ${projectKey} workflow cannot be edited.`);
-      let added = 0;
-      const transitions = (w.transitions || []).map((t) => {
-        if (t?.type === 'INITIAL' || !GUARDED.has(categoryOf.get(t?.toStatusReference))) return t;
-        targets++;
-        const validators = Array.isArray(t.validators) ? t.validators : [];
-        if (validators.some((v) => v?.ruleKey === GUARD_RULE && String(v.parameters?.key ?? '') === key)) return t;
-        added++;
-        return { ...t, validators: [...validators, { ruleKey: GUARD_RULE, parameters: { key, config: '{}', id: uuid(), disabled: 'false', tag: '' } }] };
-      });
-      if (added) changed.push({ w, transitions, added });
+      const used = await projectUsages(call, w.id);
+      if (used === null) return fail(`Ouch could not check which projects use the ${projectKey} workflow.`);
+      if (!used.length || used.some((id) => id !== projectId)) return fail(`The ${projectKey} workflow is used by other projects too, so Ouch did not change it.`);
     }
+    const { targets, added, payload } = guardChange({ ...read.body, workflows }, { key, uuid });
     if (!targets) return fail(`The ${projectKey} workflow has no transition into an In Progress or Done status.`);
-    if (!changed.length) return { installed: true, added: 0, already: true };
-    const used = new Set(changed.flatMap(({ w }) => (w.statuses || []).map((st) => st.statusReference)));
-    const payload = {
-      statuses: (read.body?.statuses || []).filter((st) => used.has(st.statusReference)).map((st) => pick(st, ['id', 'name', 'statusCategory', 'statusReference', 'description'])),
-      workflows: changed.map(({ w, transitions }) => ({ ...pick(w, ['id', 'version', 'description', 'statuses', 'startPointLayout', 'loopedTransitionContainerLayout']), transitions })),
-    };
+    if (!payload) return { installed: true, added: 0, already: true };
     const dry = await call('/rest/api/3/workflows/update/validation', { method: 'POST', body: { payload, validationOptions: { levels: ['ERROR'] } } });
     if (dry.status >= 300) return fail(`Jira did not check the workflow change (${dry.status}).`);
     const problems = Array.isArray(dry.body?.errors) ? dry.body.errors : [];
@@ -364,7 +402,7 @@ export async function installGuard(jira, { projectKey = 'PAY', appId, envId, raw
       const why = errorText(res.body);
       return fail(IN_PROGRESS_MSG.test(why) ? 'Jira says other workflow updates are in progress. Add the guard by hand, or load the demo again later.' : `Jira did not save the workflow change (${res.status}).`);
     }
-    return { installed: true, added: changed.reduce((n, c) => n + c.added, 0) };
+    return { installed: true, added };
   } catch (e) {
     if (e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e;
     return fail(`Ouch could not add the guard (${String(e?.message ?? 'error').slice(0, 120)}).`);

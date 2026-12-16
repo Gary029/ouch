@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeJira } from './fakeJira.js';
 import { loadDemo, ADMIN_MODULE } from '../forge/src/admin.js';
-import { installGuard, guardSteps, guardKey, GUARD_RULE, GUARD_NAME } from '../forge/src/seed.js';
+import { installGuard, guardChange, guardSteps, guardKey, GUARD_RULE, GUARD_NAME } from '../forge/src/seed.js';
 
 const manifest = readFileSync(new URL('../forge/manifest.yml', import.meta.url), 'utf8');
 
@@ -198,28 +198,30 @@ const isGuard = (v) => v.ruleKey === GUARD_RULE && v.parameters?.key === KEY;
 
 /**
  * fakeJira plus the workflows API, as a raw client ({ status, body }) the way index.js would pass it.
- * usages: the workflow's usages; busy: how many update calls answer "Other workflow updates are in progress";
+ * Response shapes as read live on a Jira Cloud site: POST /rest/api/3/workflows (by projectId) has no usages;
+ * GET /rest/api/3/workflow/{id}/projectUsages answers { workflowId, projects: { nextPageToken, values: [{ id }] } }.
+ * usages: pages of project ids using the workflow (null: the usages read fails); busy: how many update calls answer "Other workflow updates are in progress";
  * dryErrors: what the dry run reports; preset: validators already on the In Progress transition.
  */
-function workflowSite({ usages = [{ projectId: '10000', issueTypeIds: ['1', '2'] }], busy = 0, dryErrors = [], preset = [], project = 'none' } = {}) {
+function workflowSite({ usages = [['10000']], busy = 0, dryErrors = [], preset = [], project = 'none' } = {}) {
   const site = fakeJira({ project });
   const STATUSES = [
-    { id: '10000', name: 'To Do', statusCategory: 'TODO', statusReference: 's-todo', description: '', scope: { type: 'GLOBAL' } },
-    { id: '10001', name: 'In Progress', statusCategory: 'IN_PROGRESS', statusReference: 's-ip', description: '', scope: { type: 'GLOBAL' } },
-    { id: '10002', name: 'Done', statusCategory: 'DONE', statusReference: 's-done', description: '', scope: { type: 'GLOBAL' } },
-    { id: '10009', name: 'Elsewhere', statusCategory: 'IN_PROGRESS', statusReference: 's-other', description: '', scope: { type: 'GLOBAL' } },
+    { statusReference: '1', statusCategory: 'TODO', name: 'To Do' },
+    { statusReference: '3', statusCategory: 'IN_PROGRESS', name: 'In Progress' },
+    { statusReference: '10001', statusCategory: 'DONE', name: 'Done' },
+    { statusReference: '10009', statusCategory: 'IN_PROGRESS', name: 'Elsewhere' },
   ];
   const AUDIT = { ruleKey: 'system:check-field-value', parameters: { fieldId: 'summary' } };
   const wf = {
     id: 'wf-pay', name: 'Software Simplified Workflow for Project PAY', description: '', isEditable: true, scope: { type: 'GLOBAL' },
-    version: { id: 'ver-1', versionNumber: 3 }, usages,
-    statuses: ['s-todo', 's-ip', 's-done'].map((r, i) => ({ statusReference: r, layout: { x: i * 100, y: 0 }, properties: {} })),
+    version: { id: 'ver-1', versionNumber: 3 },
+    statuses: ['1', '3', '10001'].map((r, i) => ({ statusReference: r, layout: { x: i * 100, y: 0 }, properties: {} })),
     startPointLayout: { x: -100, y: 0 },
     transitions: [
-      { id: '1', type: 'INITIAL', name: 'Create', toStatusReference: 's-todo', links: [], actions: [], validators: [], conditions: null, triggers: [], properties: {} },
-      { id: '11', type: 'GLOBAL', name: 'To Do', toStatusReference: 's-todo', links: [], actions: [], validators: [], triggers: [], properties: {} },
-      { id: '21', type: 'GLOBAL', name: 'In Progress', toStatusReference: 's-ip', links: [], actions: [], validators: [AUDIT, ...preset], triggers: [], properties: {} },
-      { id: '31', type: 'DIRECTED', name: 'Done', toStatusReference: 's-done', links: [{ fromStatusReference: 's-ip', fromPort: 0, toPort: 1 }], actions: [], validators: [], triggers: [], properties: {} },
+      { id: '1', type: 'INITIAL', name: 'Create', toStatusReference: '1', links: [], actions: [], validators: [], conditions: null, triggers: [], properties: {} },
+      { id: '11', type: 'GLOBAL', name: 'To Do', toStatusReference: '1', links: [], actions: [], validators: [], triggers: [], properties: {} },
+      { id: '21', type: 'GLOBAL', name: 'In Progress', toStatusReference: '3', links: [], actions: [], validators: [AUDIT, ...preset], triggers: [], properties: {} },
+      { id: '31', type: 'DIRECTED', name: 'Done', toStatusReference: '10001', links: [{ fromStatusReference: '3', fromPort: 0, toPort: 1 }], actions: [], validators: [], triggers: [], properties: {} },
     ],
   };
   const calls = [];
@@ -227,9 +229,17 @@ function workflowSite({ usages = [{ projectId: '10000', issueTypeIds: ['1', '2']
   let busyLeft = busy;
   const raw = async (path, { method = 'GET', body } = {}) => {
     calls.push(`${method} ${path}`);
-    if (method === 'POST' && path === '/rest/api/3/workflows?expand=workflows.usages') {
-      assert.deepEqual(body, { projectAndIssueTypes: [{ projectKey: 'PAY', issueTypeId: '1' }, { projectKey: 'PAY', issueTypeId: '2' }] });
-      return { status: 200, body: { statuses: structuredClone(STATUSES), workflows: [structuredClone(wf)] } };
+    if (method === 'POST' && path === '/rest/api/3/workflows') {
+      assert.deepEqual(body, { projectAndIssueTypes: [{ projectId: '10000', issueTypeId: '1' }, { projectId: '10000', issueTypeId: '2' }] });
+      // One workflow per work type: the same workflow comes back twice and is deduped by id.
+      return { status: 200, body: { statuses: structuredClone(STATUSES), workflows: [structuredClone(wf), structuredClone(wf)] } };
+    }
+    const u = /^\/rest\/api\/3\/workflow\/wf-pay\/projectUsages(?:\?nextPageToken=(\d+))?$/.exec(path);
+    if (method === 'GET' && u) {
+      if (!usages) return { status: 403, body: {} };
+      const i = Number(u[1] ?? 0);
+      const next = i + 1 < usages.length ? String(i + 1) : null;
+      return { status: 200, body: { workflowId: wf.id, projects: { nextPageToken: next, values: usages[i].map((id) => ({ id })) } } };
     }
     if (method === 'POST' && path === '/rest/api/3/workflows/update/validation') { sent.push(['dry', structuredClone(body)]); return { status: 200, body: { errors: dryErrors, warnings: [] } }; }
     if (method === 'POST' && path === '/rest/api/3/workflows/update') {
@@ -253,16 +263,19 @@ test('Load demo data adds the Ouch guard to the PAY workflow’s transitions int
   assert.deepEqual(r.guard, { installed: true, added: 2 });
   assert.deepEqual(guardsOn(w.wf), { Create: 0, 'To Do': 0, 'In Progress': 1, Done: 1 });
   const rule = w.wf.transitions.find((t) => t.name === 'Done').validators[0];
-  assert.deepEqual(Object.keys(rule.parameters), ['key', 'config', 'id', 'disabled', 'tag']);
+  // The shape Jira stores a hand-added Ouch rule in: config '', no disabled/tag.
+  assert.deepEqual(Object.keys(rule), ['ruleKey', 'parameters']);
+  assert.deepEqual(Object.keys(rule.parameters), ['key', 'config', 'id']);
   assert.equal(rule.parameters.key, `ari:cloud:ecosystem::extension/${APP_ID}/${ENV_ID}/static/ouch-agent-guard`);
-  assert.deepEqual([rule.parameters.config, rule.parameters.disabled, rule.parameters.tag], ['{}', 'false', '']);
+  assert.equal(rule.parameters.config, '');
   assert.match(rule.parameters.id, /^[0-9a-f-]{36}$/);
   assert.deepEqual(w.wf.transitions.find((t) => t.name === 'In Progress').validators[0], w.AUDIT, 'existing rules are kept, first');
   // The dry run went first, with the same payload; the payload carries the version and only the statuses it uses.
   assert.deepEqual(w.sent.map(([k]) => k), ['dry', 'update']);
   assert.deepEqual(w.sent[0][1].payload, w.sent[1][1]);
   assert.deepEqual(w.sent[1][1].workflows[0].version, { id: 'ver-1', versionNumber: 3 });
-  assert.deepEqual(w.sent[1][1].statuses.map((s) => s.statusReference), ['s-todo', 's-ip', 's-done']);
+  assert.deepEqual(w.sent[1][1].statuses.map((s) => s.statusReference), ['1', '3', '10001']);
+  assert.equal(w.sent[1][1].workflows.length, 1, 'the workflow shared by both work types is sent once');
   assert.ok(!('usages' in w.sent[1][1].workflows[0]) && !('scope' in w.sent[1][1].workflows[0]), 'read-only fields are not sent back');
   // Idempotent: loading again changes nothing.
   w.sent.length = 0;
@@ -273,15 +286,16 @@ test('Load demo data adds the Ouch guard to the PAY workflow’s transitions int
 });
 
 test('the guard is added only where it is missing', async () => {
-  const w = workflowSite({ preset: [{ ruleKey: GUARD_RULE, parameters: { key: KEY, config: '{}', id: 'x', disabled: 'false', tag: '' } }] });
+  // A hand-added rule, exactly as Jira returns it.
+  const w = workflowSite({ preset: [{ ruleKey: GUARD_RULE, parameters: { key: KEY, config: '', id: '5b0c1a7e-0000-4000-8000-000000000001' }, id: '5b0c1a7e-0000-4000-8000-000000000002' }] });
   const r = await loadDemo({ payload: {}, context: ctx() }, w.site.jira, w.deps);
   assert.deepEqual(r.guard, { installed: true, added: 1 });
   assert.deepEqual(guardsOn(w.wf), { Create: 0, 'To Do': 0, 'In Progress': 1, Done: 1 });
 });
 
 test('a PAY workflow other projects use is never changed; the seed still succeeds and the steps come back', async () => {
-  for (const usages of [[{ projectId: '10000' }, { projectId: '10077' }], [], undefined]) {
-    const w = workflowSite({ usages: usages ?? null });
+  for (const usages of [[['10000', '10077']], [['10000'], ['10077']], [[]]]) {
+    const w = workflowSite({ usages });
     const r = await loadDemo({ payload: {}, context: ctx() }, w.site.jira, w.deps);
     assert.equal(r.ok, true);
     assert.equal(r.created, 14);
@@ -291,6 +305,37 @@ test('a PAY workflow other projects use is never changed; the seed still succeed
     assert.ok(r.guard.steps[1].includes(GUARD_NAME));
     assert.deepEqual(w.sent, [], 'no dry run, no update');
   }
+});
+
+test('workflow usages: every page is read; only PAY on every page installs; an unreadable or non-editable workflow is refused', async () => {
+  const paged = workflowSite({ usages: [['10000'], ['10000']] });
+  const r = await loadDemo({ payload: {}, context: ctx() }, paged.site.jira, paged.deps);
+  assert.deepEqual(r.guard, { installed: true, added: 2 });
+  assert.ok(paged.calls.includes('GET /rest/api/3/workflow/wf-pay/projectUsages?nextPageToken=1'), 'the second page is read');
+  const unknown = workflowSite({ usages: null });
+  const r2 = await loadDemo({ payload: {}, context: ctx() }, unknown.site.jira, unknown.deps);
+  assert.equal(r2.ok, true);
+  assert.deepEqual([r2.guard.installed, r2.guard.reason], [false, 'Ouch could not check which projects use the PAY workflow.']);
+  assert.deepEqual(unknown.sent, []);
+  const locked = workflowSite();
+  locked.wf.isEditable = false;
+  const r3 = await loadDemo({ payload: {}, context: ctx() }, locked.site.jira, locked.deps);
+  assert.match(r3.guard.reason, /cannot be edited/);
+  assert.deepEqual(locked.sent, []);
+});
+
+test('guardChange (the dry-run script’s builder) is pure and matches existing rules by parameters.key', () => {
+  const w = workflowSite();
+  const body = { statuses: [{ statusReference: '3', statusCategory: 'IN_PROGRESS', name: 'In Progress' }], workflows: [structuredClone(w.wf)] };
+  let n = 0;
+  const out = guardChange(body, { key: KEY, uuid: () => `id-${++n}` });
+  assert.deepEqual([out.targets, out.added], [1, 1]);
+  assert.deepEqual(out.payload.workflows[0].transitions.find((t) => t.name === 'In Progress').validators.at(-1), { ruleKey: GUARD_RULE, parameters: { key: KEY, config: '', id: 'id-1' } });
+  assert.equal(body.workflows[0].transitions[2].validators.length, 1, 'the input is not changed');
+  const other = guardChange(body, { key: guardKey(APP_ID, '11111111-2222-4333-8444-555555555555'), uuid: () => 'x' });
+  assert.equal(other.added, 1, 'a rule for another environment does not count');
+  const done = guardChange({ ...body, workflows: [{ ...body.workflows[0], transitions: out.payload.workflows[0].transitions }] }, { key: KEY });
+  assert.deepEqual([done.added, done.payload], [0, null]);
 });
 
 test('the guard is never added to a project Ouch did not create', async () => {
@@ -327,7 +372,7 @@ test('the guard: a throwing client (no raw client) still works, and any failure 
   // Through the throwing jira client: the workflows API answered by wrapping it.
   const w = workflowSite();
   const jira = async (path, opts = {}) => {
-    if (path.startsWith('/rest/api/3/workflows')) {
+    if (path.startsWith('/rest/api/3/workflow')) {
       const res = await w.raw(path, opts);
       if (res.status >= 300) throw new Error(`Jira request failed (${res.status})`);
       return res.body;
