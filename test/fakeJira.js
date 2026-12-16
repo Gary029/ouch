@@ -12,7 +12,7 @@ export const CLOUD_LINK_TYPES = [
   { id: '10003', name: 'Relates', inward: 'relates to', outward: 'relates to' },
 ];
 export const INCIDENT_LINK_TYPE = { id: '10004', name: 'Problem/Incident', inward: 'is caused by', outward: 'causes' };
-export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy', currentUser = 'me', linkTypes = CLOUD_LINK_TYPES, linkSource = 'outwardIssue' } = {}) {
+export function fakeJira({ accountTypeOf = {}, userLookup = 'ok', project: kind = 'legacy', currentUser = 'me', linkTypes = CLOUD_LINK_TYPES, linkSource = 'outwardIssue' } = {}) {
   const fail = (status) => { throw new Error(`Jira request failed (${status})`); };
   const project = {
     key: 'PAY', id: '10000', name: kind === 'foreign' ? 'Payments' : 'Payments (Ouch demo)',
@@ -78,6 +78,17 @@ export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy', current
       const label = /labels = ([\w-]+)/.exec(body.jql)?.[1];
       return { issues: [...issues.values()].filter((i) => i.fields.labels.includes(label)).map((i) => ({ key: i.key, fields: i.fields })) };
     }
+    // GET /rest/api/3/user?accountId= (read:jira-user): accountTypeOf first, then an account seen on an item, then the
+    // account id's prefix as on Atlassian Cloud (557058: app accounts, 712020: and 5x hex people, qm: customers).
+    // userLookup: 'ok' (default) | 'error' (the call fails, e.g. the scope was not granted) | 'missing' (404 for all).
+    if (method === 'GET' && p === '/rest/api/3/user') {
+      if (userLookup === 'error') fail(403);
+      const id = new URLSearchParams(path.split('?')[1] || '').get('accountId') || '';
+      if (userLookup === 'missing') fail(404);
+      const seen = [...issues.values()].flatMap((i) => [i.fields.assignee, i.fields.reporter, i.fields.creator]).find((u) => u?.accountId === id);
+      const type = accountTypeOf[id] ?? seen?.accountType ?? (/^557058:/.test(id) ? 'app' : /^(712020:|5[0-9a-f]{23}$)/.test(id) ? 'atlassian' : /^qm:/.test(id) ? 'customer' : null);
+      return type ? { accountId: id, accountType: type } : fail(404);
+    }
     // Workflow statuses (the validator reads the category of the target status): 11 To Do, 21 In Progress, 31 Done.
     if (method === 'GET' && (m = /^\/rest\/api\/3\/status\/(\d+)$/.exec(p))) {
       const key = { 11: 'new', 21: 'indeterminate', 31: 'done' }[m[1]];
@@ -126,5 +137,5 @@ export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy', current
     }
     throw new Error(`fake jira: unhandled ${method} ${path}`);
   };
-  return { jira, issues, calls, jqls, created, projectProps, setCurrentUser(id) { currentUser = id; }, get currentUser() { return currentUser; }, writes: () => calls.filter((c) => !c.startsWith('GET ') && !c.startsWith('POST /rest/api/3/search/jql')), setAssignee(key, assignee) { issues.get(key).fields.assignee = assignee; }, setStatus(key, name) { issues.get(key).fields.status = { name }; }, setProperty(key, value) { const i = issues.get(key); i.properties.ouch = { ...(i.properties.ouch || {}), ...value }; } };
+  return { jira, issues, calls, jqls, created, projectProps, setCurrentUser(id) { currentUser = id; }, setUserLookup(v) { userLookup = v; }, get currentUser() { return currentUser; }, writes: () => calls.filter((c) => !c.startsWith('GET ') && !c.startsWith('POST /rest/api/3/search/jql')), setAssignee(key, assignee) { issues.get(key).fields.assignee = assignee; }, setStatus(key, name) { issues.get(key).fields.status = { name }; }, setProperty(key, value) { const i = issues.get(key); i.properties.ouch = { ...(i.properties.ouch || {}), ...value }; } };
 }

@@ -150,7 +150,7 @@ export function toRows({ checks = [], decisions = [], pauses = [], lanes = [] } 
 }
 
 const LANE_OUTCOME = { opened: 'lane opened', collision: 'collision', released: 'lane released' };
-const RELEASE_WHY = { done: 'the work item is done', reassigned: 'the work item was assigned to someone else', expired: 'it expired', collision: 'another AI agent’s lane was there first, so the move was refused', duplicate: 'a duplicate of the same agent’s lane' };
+const RELEASE_WHY = { done: 'the work item is done', reassigned: 'the work item was assigned to someone else', expired: 'it expired', deadline: 'the check ran out of time, so the move was held', collision: 'another AI agent’s lane was there first, so the move was refused', duplicate: 'a duplicate of the same agent’s lane' };
 function jsonList(v) {
   if (Array.isArray(v)) return v;
   try { const x = JSON.parse(v ?? '[]'); return Array.isArray(x) ? x : []; } catch { return []; }
@@ -429,10 +429,24 @@ export function setAppAccount(req, deps) {
       await deps.deleteAppAccount(accountId);
       return { ok: true, accountId, kind: null };
     }
-    const rows = await deps.readAppAccounts();
-    if (rows.filter((r) => r.kind === kind && r.account_id !== accountId).length >= MAX_APP_ACCOUNTS) throw bad(`At most ${MAX_APP_ACCOUNTS} apps per list`);
+    const full = `At most ${MAX_APP_ACCOUNTS} apps per list`;
+    const before = await deps.readAppAccounts();
+    const was = before.find((r) => r.account_id === accountId) ?? null;
+    if (was?.kind !== kind && before.filter((r) => r.kind === kind && r.account_id !== accountId).length >= MAX_APP_ACCOUNTS) throw bad(full);
     const atMs = (deps.now ?? Date.now)();
     await deps.saveAppAccount({ accountId, kind, by, atMs });
+    // Save, re-read, decide (two admins at the last free slot): in (saved time, account id) order the first
+    // MAX_APP_ACCOUNTS entries of a list stay; an account this call added beyond them is taken off again.
+    if (was?.kind !== kind) {
+      const order = (r) => [Number(r.updated_at_ms) || 0, String(r.account_id)];
+      const after = [...new Map((await deps.readAppAccounts()).filter((r) => r.kind === kind).map((r) => [r.account_id, r])).values()]
+        .sort((x, y) => order(x)[0] - order(y)[0] || order(x)[1].localeCompare(order(y)[1]));
+      if (after.findIndex((r) => r.account_id === accountId) >= MAX_APP_ACCOUNTS) {
+        await deps.deleteAppAccount(accountId);
+        if (was) await deps.saveAppAccount({ accountId, kind: was.kind, by: was.updated_by ?? by, atMs: Number(was.updated_at_ms) || atMs });
+        throw bad(full);
+      }
+    }
     return { ok: true, accountId, kind, by, atMs };
   }, deps.log);
 }

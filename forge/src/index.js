@@ -133,11 +133,12 @@ const approvalStore = {
   },
 };
 
-/** An account Ouch has already seen as an AI agent: a lane holder (not on a person's token) or an agent verdict. */
+/** An account Ouch has already seen as an AI agent: a lane holder (not on a person's token), an agent verdict or a pause event. */
 async function knownAgent(accountId) {
   await migrate();
   const { rows } = await sql.prepare(`SELECT 1 AS hit FROM lanes WHERE agent_id = ? AND (via IS NULL OR via NOT IN ('mcp', 'rovo'))
-                                      UNION ALL SELECT 1 AS hit FROM agent_verdicts WHERE actor_id = ? LIMIT 1`).bindParams(accountId, accountId).execute();
+                                      UNION ALL SELECT 1 AS hit FROM agent_verdicts WHERE actor_id = ?
+                                      UNION ALL SELECT 1 AS hit FROM agent_pause_events WHERE account_id = ? LIMIT 1`).bindParams(accountId, accountId, accountId).execute();
   return (rows || []).length > 0;
 }
 

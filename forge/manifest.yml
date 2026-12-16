@@ -285,6 +285,9 @@ resources:
 permissions:
   scopes:
     - read:jira-work
+    # The workflow validator asks Jira whether the account moving an item is a person or an app
+    # (GET /rest/api/3/user?accountId=, as the app): people are never blocked, AI agents are checked.
+    - read:jira-user
     - write:jira-work
     - manage:jira-project
     - manage:jira-configuration

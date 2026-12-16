@@ -160,7 +160,7 @@ test('a fresh cached stop blocks without walking, with the recorded reason', asy
   assert.equal(r.result, false);
   assert.equal(r.source, 'cache');
   assert.match(r.errorMessage, /^Ouch stopped this: PAY-12 → PAY-11 \(a decision/);
-  assert.deepEqual(f.calls.slice(before), ['GET /rest/api/3/issue/PAY-12', 'POST /rest/api/3/search/jql', 'GET /rest/api/3/issue/PAY-12'], 'the item, the clearance search and the delegation read: no walk');
+  assert.deepEqual(f.calls.slice(before).sort(), ['GET /rest/api/3/user', 'GET /rest/api/3/issue/PAY-12', 'POST /rest/api/3/search/jql', 'GET /rest/api/3/issue/PAY-12'].sort(), 'the mover lookup, the item, the clearance search and the delegation read: no walk');
 });
 
 test('a cached verdict is not reused when it is old, belongs to another agent, the item changed, or its inputs differ', async () => {
@@ -231,37 +231,53 @@ test('an agent that reassigns its item to a person and then moves it is still ch
   assert.equal(p.source, 'paused');
 });
 
-test('an app account found only through a JQL search or the known-agent list is checked as an agent', async () => {
+test('the mover’s account type comes from GET /user; if that fails, from a JQL search or the known-agent list', async () => {
   const f = await site();
   f.setAssignee('PAY-12', PERSON);
-  f.setAssignee('PAY-6', OTHER_APP); // OTHER_APP holds another item: the search finds its account type
+  f.setAssignee('PAY-6', OTHER_APP); // OTHER_APP holds another item: a known agent (open work)
   const r = await run(f, store(), 'PAY-12', {}, OTHER_APP);
   assert.equal(r.result, false);
   assert.equal(r.decision, 'blocked');
+  assert.ok(f.calls.includes('GET /rest/api/3/user'));
+  // The direct lookup fails (scope not granted): the fallback chain finds the type.
+  f.setUserLookup('error');
+  f.jqls.length = 0;
+  assert.equal((await run(f, store(), 'PAY-12', {}, OTHER_APP)).result, false);
   assert.ok(f.jqls.includes(`assignee = "${OTHER_APP.accountId}" OR reporter = "${OTHER_APP.accountId}" ORDER BY updated DESC`));
   const GHOST = { accountId: '557058:99999999-0000-0000-0000-000000000009' };
   const known = await run(f, store(), 'PAY-12', { knownAgent: async (id) => id === GHOST.accountId }, GHOST);
   assert.equal(known.result, false, 'a known agent account with nothing assigned');
 });
 
-test('an unknown mover falls back to the assignee: an agent’s item is checked, anything else passes', async () => {
+test('a mover whose type cannot be looked up falls back to the assignee; one no source shows as an app is allowed', async () => {
   const f = await site();
-  const GHOST = { accountId: '557058:99999999-0000-0000-0000-000000000009' };
+  const GHOST = { accountId: 'abc:99999999-0000-0000-0000-000000000009' }; // unknown to every source
   f.setAssignee('PAY-12', BOT);
+  // The lookup works and finds nothing: not an app per any source, so allowed (people are never blocked).
+  const s = store();
+  const none = await run(f, s, 'PAY-12', {}, GHOST);
+  assert.equal(none.result, true);
+  assert.equal(s.decisions[0].mover, 'mover:unknown-allowed');
+  // The lookup itself fails: the assignee rule decides.
+  f.setUserLookup('error');
   const logs = [];
-  const agentItem = await run(f, store(), 'PAY-12', { log: (m) => logs.push(m) }, GHOST);
+  const s2 = store();
+  const agentItem = await run(f, s2, 'PAY-12', { log: (m) => logs.push(m) }, GHOST);
   assert.equal(agentItem.result, false, 'checked as the assigned agent');
-  assert.ok(logs.some((l) => /an account of unknown type .* judged as the assigned AI agent/.test(l)));
+  assert.equal(s2.decisions[0].mover, 'mover:unknown-fallback');
+  assert.ok(logs.some((l) => /an account whose type could not be looked up; judged as the assigned AI agent/.test(l)));
   assert.equal((await run(f, store(), 'PAY-12', {}, null)).result, false, 'no user in the payload: the assignee decides');
   f.setAssignee('PAY-12', PERSON);
   const personItem = await run(f, store(), 'PAY-12', {}, GHOST);
   assert.equal(personItem.result, true);
   assert.equal(personItem.source, 'human');
-  // A customer account is not a person: the assignee rule applies.
+  // A customer account is not an app: allowed, as people are.
+  f.setUserLookup('ok');
   const CUSTOMER = { accountId: 'qm:1234:5678', displayName: 'Customer', accountType: 'customer' };
   f.setAssignee('PAY-12', BOT);
-  f.issues.get('PAY-12').fields.reporter = CUSTOMER;
-  assert.equal((await run(f, store(), 'PAY-12', {}, CUSTOMER)).result, false, 'a customer moving an agent’s item is not a person');
+  const s3 = store();
+  assert.equal((await run(f, s3, 'PAY-12', {}, CUSTOMER)).result, true, 'a customer is not an AI agent');
+  assert.equal(s3.decisions[0].mover, 'mover:non-app-allowed');
 });
 
 // ---------- approvals (fix #4) ----------
@@ -476,7 +492,8 @@ test('Jira Automation moving an agent’s item with a stop verdict is judged on 
 test('an unknown app with no assignments falls back to the assignee rule', async () => {
   const f = await site();
   const APP = { accountId: '557058:12121212-0000-0000-0000-000000000012', displayName: 'Integration', accountType: 'app' };
-  f.reassign('PAY-12', PERSON, APP); // seen in the changelog: an app, with nothing assigned
+  f.setAssignee('PAY-12', PERSON);
+  f.issues.get('PAY-12').fields.reporter = APP; // an app on the item, with nothing assigned and no assignee history
   const s = store();
   assert.equal((await run(f, s, 'PAY-12', {}, APP)).result, true, 'a person’s item');
   f.setAssignee('PAY-12', BOT);

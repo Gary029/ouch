@@ -134,8 +134,16 @@ export async function approval({ payload, context } = {}, jira, { approvals, now
     if (who.error) return { ok: false, error: who.error };
     const op = action === 'approve' ? 'add' : 'remove';
     await jira(path, { method: 'PUT', body: { update: { labels: [{ [op]: OVERRIDE_LABEL }] } } });
-    if (action === 'approve') await approvals.add({ issueKey: key, agentId: agentId ?? ANY_AGENT, approvedBy: who.me.accountId, atMs: now() });
-    else await approvals.revoke({ issueKey: key, by: who.me.accountId, atMs: now() });
+    if (action === 'approve') {
+      try {
+        await approvals.add({ issueKey: key, agentId: agentId ?? ANY_AGENT, approvedBy: who.me.accountId, atMs: now() });
+      } catch (e) {
+        // The label must not stay without the approval it mirrors: take it off again (best effort).
+        console.error('approval not recorded', key, e?.message);
+        const removed = await jira(path, { method: 'PUT', body: { update: { labels: [{ remove: OVERRIDE_LABEL }] } } }).then(() => true, () => false);
+        return { ok: false, error: removed ? 'Could not save the approval, so the ouch-approved label was removed again. Try again.' : 'Could not save the approval. Try again, or remove the ouch-approved label: on its own it approves nothing.' };
+      }
+    } else await approvals.revoke({ issueKey: key, by: who.me.accountId, atMs: now() });
     return { ok: true, approved: action === 'approve' };
   } catch (e) {
     if (e?.name === NEEDS_AUTH) throw e;

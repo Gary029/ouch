@@ -14,11 +14,16 @@
 //   - Ouch's own app account (selfAccountId) is the panel's "Try as an AI agent" move (panelActions.tryAgentMove):
 //     checked as an AI agent whose task is this item (the panel's agent what-if), read-only (no lane, no budget
 //     row), and not recorded here: the panel resolver records it with the person who clicked.
-//   - Unknown (no user, or an account type Ouch cannot find out, or a customer account): the assignee decides, as
-//     a second trigger: an item assigned to an app account is checked as that agent's, anything else passes.
-// The transitioner's account type is found without the read:jira-user scope: the item's assignee, reporter and
-// creator, the item's changelog authors, accounts Ouch already knows as agents (knownAgent: lanes and recorded
-// agent verdicts), then a JQL search for an item that account is assigned or reported (all carry accountType).
+//   - Not an app (a customer account, or no source shows it as an app): allowed, as people are. Only when the type
+//     lookup failed, or the payload names no user, does the assignee decide: an item assigned to an app account is
+//     checked as that agent's, anything else passes.
+//   - An app that held the item before or made its last assignee change, or that an admin paused, is an AI agent.
+//   - The deadline holds the move as soon as the item read shows an AI agent holds it (before the mover is known).
+// The transitioner's account type comes from GET /rest/api/3/user?accountId= (read:jira-user, as the app), asked in
+// parallel with the item read. If that call fails, the fallback chain: the item's assignee, reporter and creator,
+// its changelog authors, accounts Ouch knows as agents (knownAgent: lanes, agent verdicts, pause events), then a
+// JQL search for an item the account is assigned or reported. A mover no source shows as an app is allowed
+// (mover:unknown-allowed); only when the lookup itself failed does the assignee rule decide (mover:unknown-fallback).
 //
 // Rules for an agent's move
 //   - Kill switch: the agent moving the item and the app account assigned to it (if any) are checked; a paused one
@@ -247,6 +252,32 @@ async function decide(payload, jira, deps, ctl, record) {
   };
   const allow = (source, extra = {}) => ({ result: true, decision: source === 'override' ? 'overridden' : 'allowed', source, ...extra });
   const block = (source, errorMessage) => ({ result: false, errorMessage, decision: 'blocked', source });
+  // Writes stop once the deadline has answered: a held move leaves no lane, budget row or cached verdict behind.
+  // A write already in flight when the deadline comes is undone (a lane it opened is dropped, a row removed).
+  const live = () => { if (ctl.aborted) throw abortError(); };
+  const w = {
+    lanes: lanes && {
+      start: async (args) => {
+        live();
+        const st = await lanes.start(args);
+        if (ctl.aborted) { if (st?.created) await lanes.drop(st.lane, 'deadline').catch(() => {}); throw abortError(); }
+        return st;
+      },
+      release: async (args) => { live(); return lanes.release(args); },
+      dedupe: async (args) => { live(); return lanes.dedupe ? lanes.dedupe(args) : null; },
+    },
+    budget: budget && {
+      usage: (day) => budget.usage(day),
+      record: async (row) => {
+        live();
+        const id = await budget.record(row);
+        if (ctl.aborted) { if (id != null && budget.remove) await budget.remove(id).catch(() => {}); throw abortError(); }
+        return id;
+      },
+      remove: budget.remove ? (id) => budget.remove(id) : undefined,
+    },
+    saveVerdict: async (v) => { live(); return saveVerdict(v); },
+  };
 
   let key;
   try { key = validKey(payload.issue?.key); } catch {
@@ -255,6 +286,19 @@ async function decide(payload, jira, deps, ctl, record) {
     return done(allow('no-key'), { issueKey: null, accountId: null });
   }
   ctl.rec = { issueKey: key, accountId: null };
+
+  // Who is moving the item: its account type is asked of Jira directly (GET /rest/api/3/user, read:jira-user),
+  // in parallel with the item read, so a slow site still knows a person's move before the deadline.
+  let userId = null;
+  try { userId = payload.user?.accountId ? validAccountId(payload.user.accountId) : null; } catch { userId = null; }
+  const direct = userId
+    ? jira(`/rest/api/3/user?accountId=${encodeURIComponent(userId)}`).then((u) => ({ type: u?.accountType ?? null, error: false }), (e) => {
+      if (e?.aborted) return { type: null, error: true };
+      if (statusOf(e) === 404) return { type: null, error: false };
+      log(`validator: account type of the mover not read (${e.message}); using what Jira data shows`);
+      return { type: null, error: true };
+    })
+    : Promise.resolve({ type: null, error: true });
 
   let issue;
   try {
@@ -269,8 +313,10 @@ async function decide(payload, jira, deps, ctl, record) {
   const fields = issue.fields || {};
   const assignee = fields.assignee;
   const assigneeApp = assignee?.accountType === 'app' && assignee.accountId ? assignee.accountId : null;
+  // An item an AI agent holds: if the deadline comes before Ouch knows who is moving it, the move is held.
+  if (assigneeApp) { ctl.agent = true; ctl.rec = { issueKey: key, accountId: assigneeApp }; }
 
-  // The changelog is read at most once (account types of its authors, the last assignee change).
+  // The changelog is read at most once (account types of its authors, the assignee history).
   let changelog;
   const readChangelog = () => (changelog ??= changelogTail(jira, key));
 
@@ -287,12 +333,12 @@ async function decide(payload, jira, deps, ctl, record) {
     return category;
   };
 
-  // Who is moving the item.
-  let userId = null;
-  try { userId = payload.user?.accountId ? validAccountId(payload.user.accountId) : null; } catch { userId = null; }
   let selfId = null;
   if (userId && selfAccountId) { try { selfId = await selfAccountId(); } catch (e) { log(`validator: Ouch's own account not read (${e.message})`); } }
   const simulated = !!(userId && selfId && userId === selfId);
+  ctl.simulated = simulated;
+  // Fallback chain when the direct lookup fails or finds nothing: the item's people, its changelog authors, accounts
+  // Ouch knows as agents, then a JQL search for an item the account is assigned or reported.
   const typeOf = async (id) => {
     const onIssue = [fields.assignee, fields.reporter, fields.creator].find((u) => u?.accountId === id)?.accountType;
     if (onIssue) return onIssue;
@@ -308,7 +354,8 @@ async function decide(payload, jira, deps, ctl, record) {
       return [f.assignee, f.reporter].find((u) => u?.accountId === id)?.accountType ?? null;
     } catch (e) { if (e?.aborted) throw e; return null; }
   };
-  const userType = simulated ? 'app' : userId ? await typeOf(userId) : null;
+  const looked = await direct;
+  const userType = simulated ? 'app' : looked.type ?? (userId ? await typeOf(userId) : null);
 
   // Admin lists (activity page): apps that are AI agents, and apps that are not (Jira Automation, integrations).
   let listed = { agents: new Set(), notAgents: new Set() };
@@ -324,43 +371,65 @@ async function decide(payload, jira, deps, ctl, record) {
       return (res.issues || []).length > 0;
     } catch (e) { if (e?.aborted) throw e; return false; }
   };
+  /** The app held this item before, or made its last assignee change (reassign or unassign, then move). */
+  const heldBefore = async (id) => {
+    try {
+      const { entries } = await readChangelog();
+      const changes = entries.filter((h) => (h.items || []).some((it) => it.field === 'assignee'));
+      if (changes.at(-1)?.author?.accountId === id) return true;
+      return changes.some((h) => h.items.some((it) => it.field === 'assignee' && (it.from === id || it.to === id)));
+    } catch (e) { if (e?.aborted) throw e; log(`validator: changelog of ${key} not read (${e.message})`); return false; }
+  };
+  /** A pause recorded for the app: an admin treated it as an AI agent. A failed read says nothing here. */
+  const isPaused = async (id) => { try { return !!(await pausedFor(id))?.paused; } catch { return false; } };
 
   // A move that is not an AI agent's. People are never blocked. Finishing an item releases its lanes.
   const notAgentMove = async (source, why, mover) => {
+    ctl.agent = false;
+    ctl.rec = { issueKey: key, accountId: null, mover: `mover:${mover}` };
     log(`validator: ${key} moved by ${why}, allowed`);
     if (lanes) {
       try {
-        if ((await lanes.open()).some((l) => l.issueKey === key) && (await targetCategory()) === 'done') await lanes.release({ issueKey: key, why: 'done' });
+        if ((await lanes.open()).some((l) => l.issueKey === key) && (await targetCategory()) === 'done') await w.lanes.release({ issueKey: key, why: 'done' });
       } catch (e) { if (e?.aborted) throw e; log(`validator: lanes on ${key} not released (${e.message})`); }
     }
     return done(allow(source), { issueKey: key, accountId: null, mover: `mover:${mover}` });
   };
   if (userType === 'atlassian' && !simulated) return notAgentMove('person', 'a person', 'person');
 
-  // Who the move is judged as (MOVER_RULES):
-  //   self           Ouch's own app account: the panel's simulated agent move
-  //   admin-agent    an app an admin listed as an AI agent (even with nothing assigned: then it fails closed)
-  //   assignee       the app account the item is assigned to
-  //   known-agent    an app with open assigned work, an open lane or a recorded agent verdict
-  //   *-fallback     any other mover: an app not known as an agent (Jira Automation, an integration), an app an
-  //                  admin listed as not an AI agent, or a mover whose type is unknown. The assignee rule decides:
-  //                  an item an AI agent holds is judged as that agent's move, anything else passes.
+  // Who the move is judged as:
+  //   self              Ouch's own app account: the panel's simulated agent move
+  //   admin-agent       an app an admin listed as an AI agent (even with nothing assigned: then it fails closed)
+  //   assignee          the app account the item is assigned to
+  //   known-agent       an app with open assigned work, an open lane, a recorded agent verdict or a pause event
+  //   former-assignee   an app that held this item before or made its last assignee change (reassign/unassign, move)
+  //   paused-agent      an app an admin paused
+  //   *-fallback        an app not known as an agent (Jira Automation, an integration), an app an admin listed as
+  //                     not an AI agent, or a mover whose type could not be looked up: the assignee rule decides
+  //                     (an item an AI agent holds is judged as that agent's move, anything else passes)
+  //   non-app-allowed   a mover Jira says is not an app (a customer account): allowed, as people are
+  //   unknown-allowed   no source says the mover is an app and the lookup did not fail: allowed
   let agent = null;
   let mover;
   if (simulated) { agent = selfId; mover = 'self'; }
   else if (userId && listed.notAgents.has(userId)) mover = 'admin-not-agent-fallback';
   else if (userId && listed.agents.has(userId)) { agent = userId; mover = 'admin-agent'; }
-  else if (userType === 'app' && userId === assigneeApp) { agent = userId; mover = 'assignee'; }
-  else if (userType === 'app' && await isKnownAgent(userId)) { agent = userId; mover = 'known-agent'; }
-  else mover = userType === 'app' ? 'automation-fallback' : 'unknown-fallback';
+  else if (userType === 'app') {
+    if (userId === assigneeApp) { agent = userId; mover = 'assignee'; }
+    else if (await isKnownAgent(userId)) { agent = userId; mover = 'known-agent'; }
+    else if (await heldBefore(userId)) { agent = userId; mover = 'former-assignee'; }
+    else if (await isPaused(userId)) { agent = userId; mover = 'paused-agent'; }
+    else mover = 'automation-fallback';
+  } else if (userType) return notAgentMove('person', `an account that is not an app (${String(userType).slice(0, 16)})`, 'non-app-allowed');
+  else if (userId && !looked.error) return notAgentMove('person', 'an account no source shows as an app', 'unknown-allowed');
+  else mover = 'unknown-fallback';
   if (!agent) {
-    if (!holder) return notAgentMove(mover === 'unknown-fallback' ? 'human' : 'app', mover === 'unknown-fallback' ? 'an account not known to be an AI agent, on an item no AI agent holds' : 'an app that is not an AI agent, on an item no AI agent holds', mover);
+    if (!holder) return notAgentMove(mover === 'unknown-fallback' ? 'human' : 'app', mover === 'unknown-fallback' ? 'an account of unknown type, on an item no AI agent holds' : 'an app that is not an AI agent, on an item no AI agent holds', mover);
     agent = holder;
-    log(`validator: ${key} moved by ${userId ? (mover === 'unknown-fallback' ? `an account of unknown type (${userType ?? 'not found'})` : 'an app that is not known as an AI agent') : 'an account not given'}; judged as the assigned AI agent's move`);
+    log(`validator: ${key} moved by ${userId ? (mover === 'unknown-fallback' ? 'an account whose type could not be looked up' : 'an app that is not known as an AI agent') : 'an account not given'}; judged as the assigned AI agent's move`);
   }
 
   ctl.agent = true;
-  ctl.simulated = simulated;
   const rec = { issueKey: key, accountId: agent, mover: `mover:${mover}` };
   ctl.rec = rec;
   const settings = async () => (settingsFor ? settingsFor(projectOf(key)) : builtInFor(projectOf(key)));
@@ -385,14 +454,14 @@ async function decide(payload, jira, deps, ctl, record) {
       if (nodes) {
         try {
           const rows = await budget.usage(utcDay(now()));
-          if (!rows.some((r) => r.issueKey === key && r.agentId === agent)) await budget.record(usageRow({ issueKey: key, agentId: agent, nodes, atMs: now() }));
+          if (!rows.some((r) => r.issueKey === key && r.agentId === agent)) await w.budget.record(usageRow({ issueKey: key, agentId: agent, nodes, atMs: now() }));
         } catch (e) { log(`validator: budget use of ${key} not recorded (${e.message})`); }
       } else log(`validator: no radius recorded for ${key}, so this move is not counted in the daily budget`);
     }
     if (lanes) {
       try {
-        if (cat === 'indeterminate' && !laneOpened) await lanes.start({ issueKey: key, agentId: agent, nodes: nodes ?? [{ id: key, type: 'work' }], via: 'validator', shared });
-        else if (cat === 'done') await lanes.release({ issueKey: key, why: 'done' });
+        if (cat === 'indeterminate' && !laneOpened) await w.lanes.start({ issueKey: key, agentId: agent, nodes: nodes ?? [{ id: key, type: 'work' }], via: 'validator', shared });
+        else if (cat === 'done') await w.lanes.release({ issueKey: key, why: 'done' });
       } catch (e) { log(`validator: lane of ${key} not updated (${e.message})`); }
     }
     return out;
@@ -445,7 +514,7 @@ async function decide(payload, jira, deps, ctl, record) {
       const refused = result.verdict === 'stop' || breach;
       const reason = refused ? stopReason(graph, result, { clearance }) : null;
       const handoff = refused ? handoffSentence(extras.handoff, { names: false }) : '';
-      try { await saveVerdict({ ...rec, verdict: result.verdict, score: result.score, reason, nodes: extras.laneNodes, handoff, inputsHash, breach, atMs: now() }); } catch (e) { log(`verdict not cached: ${e.message}`); }
+      try { await w.saveVerdict({ ...rec, verdict: result.verdict, score: result.score, reason, nodes: extras.laneNodes, handoff, inputsHash, breach, atMs: now() }); } catch (e) { log(`verdict not cached: ${e.message}`); }
       return { verdict: result.verdict, score: result.score, reason, handoff, breach, nodes: extras.laneNodes, source: 'computed' };
     })(), timeoutMs, () => { inner = true; });
   } catch (e) {
@@ -471,9 +540,9 @@ async function decide(payload, jira, deps, ctl, record) {
     try {
       if (cat === 'indeterminate' && !simulated) {
         // Insert, re-read, decide: this agent's lane is in the registry before the order is decided.
-        const st = await lanes.start({ issueKey: key, agentId: agent, nodes: v.nodes || [], via: 'validator' });
+        const st = await w.lanes.start({ issueKey: key, agentId: agent, nodes: v.nodes || [], via: 'validator' });
         laneOpened = true;
-        if (st?.created) { opened = st.lane; if (lanes.dedupe) await lanes.dedupe({ issueKey: key, agentId: agent }); }
+        if (st?.created) { opened = st.lane; await w.lanes.dedupe({ issueKey: key, agentId: agent }); }
         open = lanes.refresh ? await lanes.refresh() : await lanes.open();
       } else open = await lanes.open();
     } catch (e) {
@@ -486,7 +555,7 @@ async function decide(payload, jira, deps, ctl, record) {
     if (collision && !collision.approved) {
       if (opened) await dropOpened();
       // Recorded on the agent's own lane (activity row, realtime ping to both items) the first time it is seen.
-      else if (own && !laneOpened && !simulated) await lanes.start({ issueKey: key, agentId: agent, nodes: v.nodes || [], via: 'validator' }).catch((e) => log(`validator: collision not recorded (${e.message})`));
+      else if (own && !laneOpened && !simulated) await w.lanes.start({ issueKey: key, agentId: agent, nodes: v.nodes || [], via: 'validator' }).catch((e) => log(`validator: collision not recorded (${e.message})`));
       return done(block('collision', cut(`${collisionMessage(collision)}${note}`, MAX_MESSAGE)), rv);
     }
   }
@@ -495,7 +564,7 @@ async function decide(payload, jira, deps, ctl, record) {
   if (budget && cat !== 'new' && !simulated) {
     let r;
     try {
-      r = await reserveBudget(budget, { issueKey: key, agentId: agent, nodes: v.nodes || [], settings: await settings(), nowMs: now() });
+      r = await reserveBudget(w.budget, { issueKey: key, agentId: agent, nodes: v.nodes || [], settings: await settings(), nowMs: now() });
     } catch (e) {
       log(`validator: budget not read or reserved (${e.message})`);
       await dropOpened();
@@ -506,6 +575,11 @@ async function decide(payload, jira, deps, ctl, record) {
       return done(block('budget', cut(r.over.message, MAX_MESSAGE)), rv);
     }
     counted = true;
+  }
+  if (ctl.aborted) {
+    // The deadline answered "held" while this ran: undo what this move wrote.
+    await dropOpened();
+    throw abortError();
   }
   const out = await afterAllow(allow(v.source, { verdict: v.verdict }), v.nodes, { laneOpened, counted });
   return done(out, rv);
