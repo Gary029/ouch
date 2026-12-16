@@ -195,7 +195,7 @@ export function checkClearance(graph, epicenters, clearance) {
   for (const id of [].concat(epicenters)) {
     if (!allowed.has(id)) {
       const reason = anchors.length
-        ? `${label(graph, id)} is outside the agent's assignment: not within ${reach} hop(s) of ${anchorList(anchors)}`
+        ? `${label(graph, id)} is outside the agent's assignment: not within ${hopCount(reach)} of ${anchorList(anchors)}`
         : 'no assignment found, so every change is outside clearance';
       return { kind: 'outside-reach', node: id, path: [id], reason };
     }
@@ -207,10 +207,12 @@ export function checkClearance(graph, epicenters, clearance) {
   if (!offenders.length) return null;
   const [id] = offenders[0];
   const path = pathTo(near, id);
-  return { kind: 'denied-type', node: id, path, reason: `reaches ${graph.node(id).type} "${label(graph, id)}" in ${path.length - 1} hop(s)` };
+  return { kind: 'denied-type', node: id, path, reason: `reaches ${graph.node(id).type} "${label(graph, id)}" in ${hopCount(path.length - 1)}` };
 }
 
 const label = (graph, id) => graph.node(id)?.label || id;
+/** "1 hop", "3 hops". */
+const hopCount = (n) => `${n} ${Number(n) === 1 ? 'hop' : 'hops'}`;
 const anchorList = (anchors) => (anchors.length > 3 ? `${anchors.slice(0, 3).join(', ')} and ${anchors.length - 3} more` : anchors.join(', '));
 
 /** 0..100 with diminishing returns: twice the raw points is never twice the score. */
@@ -277,7 +279,7 @@ export function assess(graph, change, context = {}) {
   const reasons = [];
   if (breach) reasons.push(`Outside clearance: ${breach.reason}`);
   incidents.forEach((m) => reasons.push(`Same path as ${m.label} (${Math.round(m.coverage * 100)}% of its path${m.anchor < 1 ? ', same service, another file' : ''})`));
-  hits.filter((h) => HIGH.has(h.type)).slice(0, 3).forEach((h) => reasons.push(`Reaches ${h.label} in ${h.hops} hop(s)`));
+  hits.filter((h) => HIGH.has(h.type)).slice(0, 3).forEach((h) => reasons.push(`Reaches ${h.label} in ${hopCount(h.hops)}`));
 
   // The panel shows "graph + incident path + clearance": share the squashed score out in proportion.
   const share = (x) => (raw > 0 ? round((score * x) / raw) : 0);

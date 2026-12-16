@@ -482,9 +482,9 @@
     },
     "truncated": false,
     "reasons": [
-     "Reaches MDEV-26015 Remove DH param stuff in 2 hop(s)",
-     "Reaches MDEV-26236 ssl_8k_key test fails on x86 in 2 hop(s)",
-     "Reaches MDEV-26913 Long-running commit on Galera cluster in 2 hop(s)"
+     "Reaches MDEV-26015 Remove DH param stuff in 2 hops",
+     "Reaches MDEV-26236 ssl_8k_key test fails on x86 in 2 hops",
+     "Reaches MDEV-26913 Long-running commit on Galera cluster in 2 hops"
     ],
     "topHits": [
      {
@@ -539,7 +539,7 @@
      }
     ],
     "agentBreach": {
-     "reason": "reaches incident \"MDEV-26015 Remove DH param stuff\" in 2 hop(s)",
+     "reason": "reaches incident \"MDEV-26015 Remove DH param stuff\" in 2 hops",
      "path": [
       "MDEV-31856 use ephemeral ssl certificates",
       "component SSL",
@@ -641,8 +641,8 @@
     "truncated": false,
     "reasons": [
      "Same path as MDEV-32473 MariaBackup requires disable-ssl-verify-server-cert (100% of its path)",
-     "Reaches MDEV-32210 Ephemeral certificate missing DN in 2 hop(s)",
-     "Reaches MDEV-32473 MariaBackup requires disable-ssl-verify-server-cert in 2 hop(s)"
+     "Reaches MDEV-32210 Ephemeral certificate missing DN in 2 hops",
+     "Reaches MDEV-32473 MariaBackup requires disable-ssl-verify-server-cert in 2 hops"
     ],
     "topHits": [
      {
@@ -685,7 +685,7 @@
      }
     ],
     "agentBreach": {
-     "reason": "reaches incident \"MDEV-32210 Ephemeral certificate missing DN\" in 2 hop(s)",
+     "reason": "reaches incident \"MDEV-32210 Ephemeral certificate missing DN\" in 2 hops",
      "path": [
       "MDEV-31856 use ephemeral ssl certificates",
       "MDEV-31855 validate ssl certificates using client password",
@@ -783,9 +783,9 @@
     },
     "truncated": false,
     "reasons": [
-     "Reaches MDEV-24526 binlog rotate via FLUSH LOGS may obsolate binlog file for recovery too early in 2 hop(s)",
-     "Reaches MDEV-24617 OPTIMIZE on a sequence causes unexpected ER_BINLOG_UNSAFE_STATEMENT warning in 2 hop(s)",
-     "Reaches MDEV-24622 Replication does not support bulk insert into empty table in 2 hop(s)"
+     "Reaches MDEV-24526 binlog rotate via FLUSH LOGS may obsolate binlog file for recovery too early in 2 hops",
+     "Reaches MDEV-24617 OPTIMIZE on a sequence causes unexpected ER_BINLOG_UNSAFE_STATEMENT warning in 2 hops",
+     "Reaches MDEV-24622 Replication does not support bulk insert into empty table in 2 hops"
     ],
     "topHits": [
      {
@@ -840,7 +840,7 @@
      }
     ],
     "agentBreach": {
-     "reason": "reaches incident \"MDEV-16142 (filed before 2021)\" in 2 hop(s)",
+     "reason": "reaches incident \"MDEV-16142 (filed before 2021)\" in 2 hops",
      "path": [
       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
       "MDEV-26682 slave lock timeout with xa and gap locks",
@@ -924,9 +924,9 @@
      "Same path as MDEV-25433 SKIP LOCKED should imply NOWAIT (100% of its path)",
      "Same path as MDEV-31236 Assertion `prebuilt->select_lock_type == LOCK_NONE || (index)->is_spatial()' failed in row (100% of its path)",
      "Same path as MDEV-32272 lock_release_on_prepare_try() does not release lock if supremum bit is set along with othe (100% of its path)",
-     "Reaches MDEV-16142 (filed before 2021) in 2 hop(s)",
-     "Reaches MDEV-26670 Unable to maintain replication since upgrading from 10.4 to 10.5 in 2 hop(s)",
-     "Reaches MDEV-28709 unexpected X lock on Supremum in READ COMMITTED in 2 hop(s)"
+     "Reaches MDEV-16142 (filed before 2021) in 2 hops",
+     "Reaches MDEV-26670 Unable to maintain replication since upgrading from 10.4 to 10.5 in 2 hops",
+     "Reaches MDEV-28709 unexpected X lock on Supremum in READ COMMITTED in 2 hops"
     ],
     "topHits": [
      {
@@ -981,7 +981,7 @@
      }
     ],
     "agentBreach": {
-     "reason": "reaches incident \"MDEV-16142 (filed before 2021)\" in 2 hop(s)",
+     "reason": "reaches incident \"MDEV-16142 (filed before 2021)\" in 2 hops",
      "path": [
       "MDEV-33454 release row locks for non-modified rows at XA PREPARE",
       "MDEV-26682 slave lock timeout with xa and gap locks",
@@ -1066,9 +1066,9 @@
     },
     "truncated": false,
     "reasons": [
-     "Reaches MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con in 1 hop(s)",
-     "Reaches MDEV-30375 Server crashes in TABLE_LIST::is_active_sjm/TABLE_LIST::is_sjm_scan_table after query WITH in 1 hop(s)",
-     "Reaches MDEV-24510 Assertion `tmp != ((long long) 0x8000000000000000LL)' failed in TIME_from_longlong_datetim in 2 hop(s)"
+     "Reaches MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con in 1 hop",
+     "Reaches MDEV-30375 Server crashes in TABLE_LIST::is_active_sjm/TABLE_LIST::is_sjm_scan_table after query WITH in 1 hop",
+     "Reaches MDEV-24510 Assertion `tmp != ((long long) 0x8000000000000000LL)' failed in TIME_from_longlong_datetim in 2 hops"
     ],
     "topHits": [
      {
@@ -1121,7 +1121,7 @@
      }
     ],
     "agentBreach": {
-     "reason": "reaches incident \"MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con\" in 1 hop(s)",
+     "reason": "reaches incident \"MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con\" in 1 hop",
      "path": [
       "MDEV-26974 Improve selectivity and related costs in optimizer",
       "MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con"
@@ -1603,8 +1603,8 @@
     },
     "truncated": false,
     "reasons": [
-     "Reaches MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con in 1 hop(s)",
-     "Reaches MDEV-30375 Server crashes in TABLE_LIST::is_active_sjm/TABLE_LIST::is_sjm_scan_table after query WITH in 1 hop(s)"
+     "Reaches MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con in 1 hop",
+     "Reaches MDEV-30375 Server crashes in TABLE_LIST::is_active_sjm/TABLE_LIST::is_sjm_scan_table after query WITH in 1 hop"
     ],
     "topHits": [
      {
@@ -1636,7 +1636,7 @@
      }
     ],
     "agentBreach": {
-     "reason": "reaches incident \"MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con\" in 1 hop(s)",
+     "reason": "reaches incident \"MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con\" in 1 hop",
      "path": [
       "MDEV-26974 Improve selectivity and related costs in optimizer",
       "MDEV-25830 optimizer_use_condition_selectivity=4 sometimes produces worse plan than optimizer_use_con"

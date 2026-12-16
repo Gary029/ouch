@@ -76,20 +76,29 @@ function rowFor(r) {
     el('td', { className: 'reason', textContent: tidy(r.reason) }));
 }
 
+// A person's login seen through Rovo or MCP (activity.js rovoMcpPeople): not an AI agent. Its pause only makes
+// Ouch's Rovo/MCP checks for that login return stop; the person's own Jira moves are never blocked.
+const PERSON_PAUSE = 'Pause Rovo/MCP checks for this person';
+const PERSON_RESUME = 'Resume Rovo/MCP checks for this person';
+const PERSON_TIP = 'Ouch\u2019s Rovo and MCP checks for this person\u2019s login answer stop until resumed, so an AI client using the login is told to make no changes. The person\u2019s own Jira moves are never blocked.';
+const agentLabel = (a) => (a.person ? a.label || (a.name ? `${a.name} (through Rovo or MCP)` : 'A person through Rovo or MCP') : a.name || 'AI agent');
+
 function fillAgents(agents, chosen) {
   const sel = $('agent');
   sel.replaceChildren(el('option', { value: '', textContent: 'All agents and people' }));
-  for (const a of agents) sel.append(el('option', { value: a.accountId, textContent: a.name ? `${a.name}${a.paused ? ' (paused)' : ''}` : `AI agent ${a.accountId.slice(-6)}${a.paused ? ' (paused)' : ''}` }));
+  for (const a of agents) sel.append(el('option', { value: a.accountId, textContent: `${a.person || a.name ? agentLabel(a) : `AI agent ${a.accountId.slice(-6)}`}${a.paused ? ' (paused)' : ''}` }));
   if (chosen && !agents.some((a) => a.accountId === chosen)) sel.append(el('option', { value: chosen, textContent: `Account ${String(chosen).slice(-6)}` }));
   sel.value = chosen || '';
 
   const body = $('agentRows');
   body.replaceChildren(...agents.map((a) => el('tr', {},
-    el('td', {}, a.name || 'AI agent'),
+    el('td', {}, agentLabel(a)),
     el('td', { className: 'mono', textContent: a.accountId }),
     el('td', {}, el('span', { className: a.paused ? 'paused' : '', textContent: a.paused ? 'Paused' : 'Active' })),
     el('td', {}, (() => {
-      const b = el('button', { type: 'button', textContent: a.paused ? 'Resume' : 'Pause', disabled: state.pausing, onclick: () => pause(a.accountId, !a.paused, a.name) });
+      const text = a.person ? (a.paused ? PERSON_RESUME : PERSON_PAUSE) : a.paused ? 'Resume' : 'Pause';
+      const b = el('button', { type: 'button', textContent: text, disabled: state.pausing, onclick: () => pause(a.accountId, !a.paused, a.person ? a.name || 'this person' : a.name, a.person) });
+      if (a.person) b.title = PERSON_TIP;
       b.dataset.account = a.accountId;
       return b;
     })()))));
@@ -104,7 +113,10 @@ function activityReply(r) {
     ...x, what: strOr(x.what), actor: strOr(x.actor, 'Unknown'), reason: strOr(x.reason), issueKey: strOr(x.issueKey),
     actorId: strOr(x.actorId) || null, approvedBy: strOr(x.approvedBy) || null, by: strOr(x.by) || null, score: finOr(x.score), atMs: finOr(x.atMs),
   }));
-  const agents = (arr(r.agents) || []).filter((a) => obj(a) && typeof a.accountId === 'string' && a.accountId).map((a) => ({ accountId: a.accountId, name: typeof a.name === 'string' ? a.name : null, paused: a.paused === true }));
+  const agents = (arr(r.agents) || []).filter((a) => obj(a) && typeof a.accountId === 'string' && a.accountId).map((a) => ({
+    accountId: a.accountId, name: typeof a.name === 'string' ? a.name : null, paused: a.paused === true,
+    person: a.person === true, label: typeof a.label === 'string' && a.label ? a.label : null,
+  }));
   const page = Math.max(1, Math.trunc(finOr(r.page, 1)));
   const pages = Math.max(page, Math.trunc(finOr(r.pages, 1)));
   return { rows: out, agents, page, pages, total: Math.max(out.length, Math.trunc(finOr(r.total, out.length))), summary: strOr(r.summary), truncated: r.truncated === true, agent: typeof r.agent === 'string' ? r.agent : '' };
@@ -189,10 +201,10 @@ function setPausing(on) {
   for (const b of [...$('agentRows').querySelectorAll('button'), $('pauseForm').querySelector('button')]) b.disabled = on;
 }
 
-async function pause(accountId, paused, name) {
+async function pause(accountId, paused, name, person = false) {
   if (state.pausing) return { ok: false };
   const msg = $('pauseMsg');
-  const who = name || 'the agent';
+  const who = person ? `Rovo/MCP checks for ${name || 'this person'}` : name || 'the agent';
   // Focus returns to this agent's button once the rows are rebuilt (or to the message if the row is gone).
   if (document.activeElement?.dataset?.account) state.focusAccount = accountId;
   setPausing(true);
@@ -204,7 +216,7 @@ async function pause(accountId, paused, name) {
       say(msg, errOf(r, 'Could not change the agent.'), 'err');
       return r;
     }
-    say(msg, r.changed ? `${paused ? 'Paused' : 'Resumed'} ${who}.` : `${who[0].toUpperCase()}${who.slice(1)} was already ${paused ? 'paused' : 'active'}.`, 'ok');
+    say(msg, r.changed ? `${paused ? 'Paused' : 'Resumed'} ${who}.` : `${who[0].toUpperCase()}${who.slice(1)} ${person ? 'were' : 'was'} already ${paused ? 'paused' : 'active'}.`, 'ok');
   } finally {
     setPausing(false);
   }

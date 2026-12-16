@@ -5,13 +5,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeJira } from './fakeJira.js';
 import { seedDemo } from '../forge/src/seed.js';
-import { validateTransition, OVERRIDE_LABEL } from '../forge/src/validator.js';
+import { validateTransition, OVERRIDE_LABEL, knownAgentFrom } from '../forge/src/validator.js';
 import { checkChangeVia, contextPackVia, summary, runAssessment, resolveActor, clearanceFor, PAUSE_UNREADABLE } from '../forge/src/assessment.js';
 import { memApprovals } from './memStores.js';
 import {
   ACTIVITY_MODULE, PAUSED_MESSAGE, listActivity, setPause, getSettings, saveSettings, removeSettings, parseQuery,
   toRows, filterRows, summarize, describeRow, pauseState, pausedFrom, paginate, csvCell, toCsv, oneLine, ROW_CAP, PAGE_SIZE,
-  getAppAccounts, setAppAccount, appListsFrom, MAX_APP_ACCOUNTS,
+  rovoMcpPeople, personThroughLabel, getAppAccounts, setAppAccount, appListsFrom, MAX_APP_ACCOUNTS,
 } from '../forge/src/activity.js';
 
 const BOT = { accountId: '557058:0d1e2f3a-aaaa-bbbb-cccc-1234567890ab', displayName: 'Coding agent', accountType: 'app' };
@@ -23,10 +23,16 @@ const DAY = 24 * 60 * 60 * 1000;
 const manifest = readFileSync(new URL('../forge/manifest.yml', import.meta.url), 'utf8');
 
 /** Jira as the signed-in admin: the permission check, and work items with assignees (for display names). */
-function adminJira({ admin = true, assignees = {} } = {}) {
+function adminJira({ admin = true, assignees = {}, users = null } = {}) {
   const calls = [];
   const jira = async (path) => {
     calls.push(path);
+    const u = /^\/rest\/api\/3\/user\?accountId=([^&]+)$/.exec(path);
+    if (u && users) {
+      const id = decodeURIComponent(u[1]);
+      if (!users[id]) throw new Error('Jira request failed (404)');
+      return { accountId: id, ...users[id] };
+    }
     if (path.startsWith('/rest/api/3/mypermissions')) {
       if (admin === 'error') throw new Error('Jira request failed (500)');
       return { permissions: { ADMINISTER: { havePermission: admin === true } } };
@@ -159,10 +165,91 @@ test('the page lists the last 7 days newest first, with the summary line, names 
   assert.equal(blocked.reason, 'Ouch stopped this: PAY-12 → PAY-11 Decision: retries max 3 (a decision outside the agent\'s clearance).', 'override hint dropped');
   assert.equal(check.reason, 'Outside clearance: reaches decision "PAY-11" in 1 hop(s)', 'the breach is the one-line reason');
   assert.equal(check.score, 55);
-  assert.equal(r.rows[6].actor, 'Person', 'a person who checked through Rovo, no name looked up beyond the work items');
+  assert.equal(r.rows[6].actor, 'A person through Rovo', 'a person who checked through Rovo, no name found');
+  assert.equal(r.rows[6].person, true);
+  assert.equal(r.rows[5].actor, 'Docs agent', 'an app account checked through MCP stays an AI agent (Jira says it is an app)');
   assert.deepEqual(r.agents.map((a) => [a.name, a.paused]).sort(), [['Coding agent', false], ['Docs agent', true]]);
   assert.deepEqual(r.paused.map((p) => [p.accountId, p.by, p.name]), [[BOT2.accountId, ADMIN, 'Docs agent']]);
   assert.ok(j.calls.filter((c) => c.includes('?fields=assignee')).length <= 20, 'name lookups are capped');
+});
+
+// ---------- people acting through Rovo or MCP ----------
+
+const GARY = { accountId: '712020:6a7e0000-0000-4000-8000-00000000ga77', displayName: 'Gary M', accountType: 'atlassian' };
+const NONAME = '712020:00000000-0000-4000-8000-0000000000aa';
+
+test('a person checked through Rovo or MCP is listed as that person "through Rovo/MCP", not as an AI agent', async () => {
+  const t = tables({
+    checks: [
+      // Rovo and MCP checks are assessed as an AI agent, but recorded with the signed-in person's account.
+      { id: 1, issue_key: 'PAY-5', actor_kind: 'agent', actor_id: GARY.accountId, via: 'mcp', score: 55, verdict: 'stop', reasons: '[]', ts: sec(T0 - 60_000) },
+      { id: 2, issue_key: 'PAY-5', actor_kind: 'agent', actor_id: GARY.accountId, via: 'rovo', score: 20, verdict: 'pass', reasons: '[]', ts: sec(T0 - 120_000) },
+      { id: 3, issue_key: 'PAY-6', actor_kind: 'agent', actor_id: NONAME, via: 'mcp', score: 20, verdict: 'pass', reasons: '[]', ts: sec(T0 - 180_000) },
+      { id: 4, issue_key: 'PAY-12', actor_kind: 'agent', actor_id: BOT.accountId, via: 'trigger', score: 55, verdict: 'stop', reasons: '[]', ts: sec(T0 - 240_000) },
+    ],
+    pauses: [{ id: 1, account_id: GARY.accountId, action: 'pause', by_account: ADMIN, at_ms: T0 - 30_000 }],
+  });
+  // Gary is not an assignee anywhere the page looks; Jira's user lookup (as the admin) says he is a person.
+  const j = adminJira({ assignees: { 'PAY-12': BOT }, users: { [GARY.accountId]: { displayName: GARY.displayName, accountType: 'atlassian' } } });
+  const r = await listActivity(req(), t.deps(j.jira));
+  assert.equal(r.ok, true);
+  const byId = Object.fromEntries(r.agents.map((a) => [a.accountId, a]));
+  assert.deepEqual(byId[GARY.accountId], { accountId: GARY.accountId, name: 'Gary M', label: 'Gary M (through Rovo and MCP)', person: true, through: ['rovo', 'mcp'], paused: true });
+  assert.deepEqual(byId[NONAME], { accountId: NONAME, name: null, label: 'A person through MCP', person: true, through: ['mcp'], paused: false }, 'no name, seen only through MCP');
+  assert.deepEqual(byId[BOT.accountId], { accountId: BOT.accountId, name: 'Coding agent', paused: false }, 'a genuine app-account agent is unchanged');
+  assert.deepEqual(r.paused.map((p) => [p.accountId, p.label, p.person]), [[GARY.accountId, 'Gary M (through Rovo and MCP)', true]]);
+  const actors = r.rows.map((x) => [x.what, x.actor]);
+  assert.deepEqual(actors, [
+    ['Paused by a person', 'Gary M (through Rovo and MCP)'],
+    ['Checked through MCP: stop', 'Gary M (through MCP)'],
+    ['Checked through Rovo: pass', 'Gary M (through Rovo)'],
+    ['Checked through MCP: pass', 'A person through MCP'],
+    ['Checked on assignment: stop', 'Coding agent'],
+  ]);
+  assert.ok(j.calls.includes(`/rest/api/3/user?accountId=${encodeURIComponent(GARY.accountId)}`));
+  assert.ok(!j.calls.some((c) => c.includes(`/user?accountId=${encodeURIComponent(BOT.accountId)}`)), 'an agent with its own assignment rows is not looked up');
+});
+
+test('rovoMcpPeople: Jira\'s account type decides; without it, an account seen only through Rovo/MCP is a person', () => {
+  const rows = toRows({
+    checks: [
+      { id: 1, issue_key: 'PAY-1', actor_kind: 'agent', actor_id: GARY.accountId, via: 'mcp', verdict: 'pass', reasons: '[]', ts: 1 },
+      { id: 2, issue_key: 'PAY-2', actor_kind: 'agent', actor_id: BOT.accountId, via: 'mcp', verdict: 'pass', reasons: '[]', ts: 2 },
+      { id: 3, issue_key: 'PAY-3', actor_kind: 'human', actor_id: PERSON.accountId, via: 'rovo', verdict: 'warn', reasons: '[]', ts: 3 },
+    ],
+    decisions: [{ id: 1, issue_key: 'PAY-2', actor_id: BOT.accountId, decision: 'blocked', ts: 4 }],
+    lanes: [{ id: 1, issue_key: 'PAY-1', agent_id: GARY.accountId, kind: 'released', via: 'done', at_ms: 5 }],
+  });
+  const people = rovoMcpPeople(rows);
+  assert.deepEqual([...people.keys()].sort(), [GARY.accountId, PERSON.accountId].sort(), 'BOT has a validator decision of its own; a released lane is no evidence');
+  assert.deepEqual(rovoMcpPeople(rows, new Map([[GARY.accountId, 'app']])).has(GARY.accountId), false, 'Jira says app: an AI agent');
+  assert.deepEqual(rovoMcpPeople(rows, new Map([[BOT.accountId, 'atlassian']])).get(BOT.accountId), { through: ['mcp'] }, 'Jira says person');
+  assert.equal(personThroughLabel('Gary M', ['rovo']), 'Gary M (through Rovo)');
+  assert.equal(personThroughLabel(null, ['mcp']), 'A person through MCP');
+  assert.equal(personThroughLabel('Gary M', []), 'Gary M (through Rovo or MCP)');
+});
+
+test('pausing a person through MCP stops Ouch\'s Rovo/MCP checks for that login, never the person\'s own moves', async () => {
+  const t = tables({ checks: [{ id: 1, issue_key: 'PAY-12', actor_kind: 'agent', actor_id: GARY.accountId, via: 'mcp', score: 20, verdict: 'pass', reasons: '[]', ts: sec(T0 - 60_000) }] });
+  const deps = t.deps(adminJira({ users: { [GARY.accountId]: { displayName: 'Gary M', accountType: 'atlassian' } } }).jira);
+  assert.equal((await setPause(req({ accountId: GARY.accountId, paused: true }), deps)).changed, true);
+  const pausedFor = async (id) => pausedFrom(t.pauses.filter((p) => p.account_id === id).sort((a, b) => b.at_ms - a.at_ms)[0] ?? null);
+  // The check through MCP (an AI client on Gary's login) answers stop.
+  const f = await siteWithChangelog();
+  f.setAssignee('PAY-12', { accountId: f.currentUser, displayName: 'Me', accountType: 'atlassian' });
+  const s = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12', taskKey: 'PAY-12' }, 'mcp', { pausedFor, callerId: GARY.accountId }));
+  assert.equal(s.verdict, 'stop');
+  assert.equal(s.paused, PAUSED_MESSAGE);
+  // Gary moves his own work item in Jira: allowed, whether or not his account type can be looked up.
+  const f2 = await siteWithChangelog();
+  f2.setAssignee('PAY-12', GARY);
+  const knownAgent = async (id) => knownAgentFrom(id === GARY.accountId ? { pauseEvent: 1, rovoMcpCaller: 1 } : {});
+  const move = await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } }, user: { accountId: GARY.accountId } }, f2.jira, { now: () => T0, pausedFor, knownAgent });
+  assert.equal(move.result, true);
+  assert.equal(move.source, 'person');
+  // The page now shows him paused, as a person.
+  const page = await listActivity(req(), deps);
+  assert.deepEqual(page.agents.map((a) => [a.label, a.paused]), [['Gary M (through MCP)', true]]);
 });
 
 test('filters: blocked and overridden only, per agent, and a longer period', async () => {

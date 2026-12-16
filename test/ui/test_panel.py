@@ -624,6 +624,20 @@ with sync_playwright() as pw:
     deleg = [r for r in rows if r['chain']]
     check('activity: delegation chain on its own line', len(deleg) == 1 and deleg[0]['what'] == 'Checked through Rovo: pass' and deleg[0]['chain'] == 'Delegated: PAY-13 Coding agent acting for PAY-2 Triage agent', str(deleg))
     check('activity: no "(s)" in reasons', not any('(s)' in r['reason'] for r in rows), str([r['reason'] for r in rows]))
+    # A person whose login was used through MCP: named as that person, not as an AI agent; the pause button says what it does.
+    ag = p.evaluate("() => [...document.querySelectorAll('#agentRows tr')].map(tr => ({ name: tr.cells[0].textContent, btn: tr.querySelector('button').textContent, tip: tr.querySelector('button').title }))")
+    gary = [a for a in ag if a['name'].startswith('Gary M')]
+    check('activity: a person through MCP is listed as "Gary M (through MCP)"', len(gary) == 1 and gary[0]['name'] == 'Gary M (through MCP)', str(ag))
+    check('activity: the person\'s button reads "Pause Rovo/MCP checks for this person", with a tooltip', gary and gary[0]['btn'] == 'Pause Rovo/MCP checks for this person' and 'never blocked' in gary[0]['tip'], str(gary))
+    check('activity: genuine app agents keep the plain Pause button', any(a['name'] == 'Coding agent' and a['btn'] == 'Pause' and not a['tip'] for a in ag), str(ag))
+    actors = p.evaluate("() => [...document.querySelectorAll('#rows tr')].map(tr => tr.querySelector('td.actor').textContent)")
+    check('activity: the person\'s check row names them "(through MCP)"', 'Gary M (through MCP)' in actors and 'Gary M' not in actors, str(actors))
+    opt = p.evaluate("() => [...document.querySelectorAll('#agent option')].map(o => o.textContent)")
+    check('activity: the filter lists the person as "(through MCP)"', 'Gary M (through MCP)' in opt, str(opt))
+    p.locator('#agentRows tr:has-text("Gary M") button').click()
+    p.wait_for_function("() => document.getElementById('pauseMsg').textContent.startsWith('Paused')", timeout=3000); p.wait_for_timeout(300)
+    btn = p.locator('#agentRows tr:has-text("Gary M") button').inner_text()
+    check('activity: pausing the person pauses their Rovo/MCP checks', p.inner_text('#pauseMsg') == 'Paused Rovo/MCP checks for Gary M.' and btn == 'Resume Rovo/MCP checks for this person', (p.inner_text('#pauseMsg'), btn))
     f = p.evaluate("() => ({ svc: [sService.value, sService.min, sService.max], hr: [sHighRisk.value, sHighRisk.min, sHighRisk.max], hub: sHubCap.checked, row: [...document.querySelectorAll('#settingsRows tr')[0].querySelectorAll('td')].map(t => t.textContent) })")
     check('settings form: budgets from built-in values, ranges from the resolver, hub cap off', f['svc'] == ['5', '0', '100'] and f['hr'] == ['20', '0', '500'] and f['hub'] is False, str(f))
     check('settings table: daily budget and big components columns', '5 per service, 20 high-risk per agent' in f['row'] and 'Off' in f['row'], str(f['row']))

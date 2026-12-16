@@ -21,7 +21,8 @@
 //   - The deadline holds the move as soon as the item read shows an AI agent holds it (before the mover is known).
 // The transitioner's account type comes from GET /rest/api/3/user?accountId= (read:jira-user, as the app), asked in
 // parallel with the item read. If that call fails, the fallback chain: the item's assignee, reporter and creator,
-// its changelog authors, accounts Ouch knows as agents (knownAgent: lanes, agent verdicts, pause events), then a
+// its changelog authors, accounts Ouch knows as agents (knownAgent: lanes, agent verdicts, pause events; not the
+// pause of a person seen through Rovo or MCP, knownAgentFrom), then a
 // JQL search for an item the account is assigned or reported. A mover no source shows as an app is allowed
 // (mover:unknown-allowed); only when the lookup itself failed does the assignee rule decide (mover:unknown-fallback).
 //
@@ -186,6 +187,21 @@ function withTimeout(promise, ms, onTimeout = () => {}) {
 
 const abortError = () => Object.assign(new Error('the validator gave up on this check'), { aborted: true });
 const DEADLINE = Symbol('deadline');
+
+/**
+ * Whether what Ouch stored shows an account as an AI agent (index.js knownAgent reads the evidence from Forge SQL):
+ *   agentLane      a lane it holds that was not opened on a person's token (not through MCP or Rovo)
+ *   agentVerdict   a cached agent verdict for it (the assignment walk or this validator)
+ *   pauseEvent     an admin paused or resumed it on the activity page
+ *   rovoMcpCaller  a Rovo or MCP check (or lane) recorded for it: those run as the signed-in person, so the account
+ *                  is a person's
+ * A pause event alone does not make a Rovo/MCP caller an agent: pausing "Dewi (through Rovo)" only stops Ouch's
+ * Rovo/MCP checks for that login and never blocks Dewi's own Jira moves.
+ */
+export function knownAgentFrom({ agentLane = false, agentVerdict = false, pauseEvent = false, rovoMcpCaller = false } = {}) {
+  const on = (v) => v === true || Number(v) === 1;
+  return on(agentLane) || on(agentVerdict) || (on(pauseEvent) && !on(rovoMcpCaller));
+}
 
 /**
  * Decides one transition. Payload from Jira: { issue: { key, id }, transition: { from, to }, user: { accountId },

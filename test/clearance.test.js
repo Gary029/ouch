@@ -110,7 +110,7 @@ test('demo: an agent whose task is another work item (PAY-13) is stopped outside
   const s = await check(f, { issueKey: 'PAY-12', taskKey: 'PAY-13' }, 'mcp');
   assert.equal(s.verdict, 'stop');
   assert.equal(s.score, 55);
-  assert.match(s.breach.reason, /^PAY-12 .* is outside the agent's assignment: not within 1 hop\(s\) of PAY-13$/);
+  assert.match(s.breach.reason, /^PAY-12 .* is outside the agent's assignment: not within 1 hop of PAY-13$/);
   assert.match(s.reasons[0], /^Outside clearance: .*outside the agent's assignment/);
   assert.deepEqual(s.clearance.anchors, ['PAY-13']);
 });
@@ -231,7 +231,7 @@ test('engine: assigned work outside the loaded graph is still an assignment, jus
   const g = new Graph([{ id: 'a', type: 'work' }]);
   const far = checkClearance(g, ['a'], { anchors: ['OPS-1', 'OPS-2', 'OPS-3', 'OPS-4'], reach: 1, denyTypes: [] });
   assert.equal(far.kind, 'outside-reach');
-  assert.match(far.reason, /outside the agent's assignment: not within 1 hop\(s\) of OPS-1, OPS-2, OPS-3 and 1 more/);
+  assert.match(far.reason, /outside the agent's assignment: not within 1 hop of OPS-1, OPS-2, OPS-3 and 1 more/);
   const none = checkClearance(g, ['a'], { anchors: [], reach: 1, denyTypes: [] });
   assert.equal(none.reason, 'no assignment found, so every change is outside clearance');
 });

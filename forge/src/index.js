@@ -8,7 +8,7 @@ import { resolveActor, clearanceFor, runAssessment, summary, serialiseGraph, sha
 import { loadDemo } from './admin.js';
 import { withRetry, VALIDATOR_RETRY } from './retry.js';
 import { askReview, approval, tryAgentMove } from './panelActions.js';
-import { validateTransition, stopReason, verdictInputs } from './validator.js';
+import { validateTransition, stopReason, verdictInputs, knownAgentFrom } from './validator.js';
 import { settingsReader, projectOf } from './settings.js';
 import { MIGRATIONS, runMigrations, once } from './migrations.js';
 import { laneDesk } from './lanes.js';
@@ -133,13 +133,21 @@ const approvalStore = {
   },
 };
 
-/** An account Ouch has already seen as an AI agent: a lane holder (not on a person's token), an agent verdict or a pause event. */
+/**
+ * An account Ouch has already seen as an AI agent: a lane holder (not on a person's token), an agent verdict or a
+ * pause event, except that a pause of an account seen through Rovo or MCP (a person's login) is not (knownAgentFrom).
+ */
 async function knownAgent(accountId) {
   await migrate();
-  const { rows } = await sql.prepare(`SELECT 1 AS hit FROM lanes WHERE agent_id = ? AND (via IS NULL OR via NOT IN ('mcp', 'rovo'))
-                                      UNION ALL SELECT 1 AS hit FROM agent_verdicts WHERE actor_id = ?
-                                      UNION ALL SELECT 1 AS hit FROM agent_pause_events WHERE account_id = ? LIMIT 1`).bindParams(accountId, accountId, accountId).execute();
-  return (rows || []).length > 0;
+  const { rows } = await sql.prepare(`SELECT
+      EXISTS(SELECT 1 FROM lanes WHERE agent_id = ? AND (via IS NULL OR via NOT IN ('mcp', 'rovo'))) AS agent_lane,
+      EXISTS(SELECT 1 FROM agent_verdicts WHERE actor_id = ?) AS agent_verdict,
+      EXISTS(SELECT 1 FROM agent_pause_events WHERE account_id = ?) AS pause_event,
+      (EXISTS(SELECT 1 FROM verdicts WHERE actor_id = ? AND via IN ('mcp', 'rovo'))
+        OR EXISTS(SELECT 1 FROM lanes WHERE agent_id = ? AND via IN ('mcp', 'rovo'))) AS rovo_mcp_caller`)
+    .bindParams(accountId, accountId, accountId, accountId, accountId).execute();
+  const r = rows?.[0] || {};
+  return knownAgentFrom({ agentLane: r.agent_lane, agentVerdict: r.agent_verdict, pauseEvent: r.pause_event, rovoMcpCaller: r.rovo_mcp_caller });
 }
 
 /** The panel's simulated agent move, on the activity page with the person who clicked. */

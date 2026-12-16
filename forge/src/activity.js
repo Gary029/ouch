@@ -1,5 +1,5 @@
 // The Jira admin page "Ouch agent activity": what Ouch decided about AI agents (and the people who checked
-// changes through Rovo), the per-agent kill switch, and the per-project clearance settings.
+// changes through Rovo or MCP), the per-agent kill switch, and the per-project clearance settings.
 // No Forge imports: Jira and the Forge SQL tables are injected, so tests run it in memory.
 //
 // Only Jira admins reach it: the page is a jira:adminPage, its resolver is its own function that refuses any
@@ -187,9 +187,56 @@ export function summarize(rows, days) {
 const VIA = { mcp: 'through MCP', rovo: 'through Rovo', trigger: 'on assignment', panel: 'in the panel', validator: 'on a move to In Progress' };
 const person = (id, names) => (id ? names.get(id) || 'a person' : 'a person');
 
-/** The page's columns for one row: who, what happened, in words. */
-export function describeRow(r, names = new Map()) {
-  const actor = r.actorKind === 'agent' ? names.get(r.actorId) || 'AI agent' : names.get(r.actorId) || 'Person';
+// ---------- people acting through Rovo or MCP ----------
+//
+// Rovo and MCP checks are assessed as an AI agent (the security review: the client may be an AI using a person's
+// login), but they run as the signed-in person, so the account Ouch records for them is that person's. The page
+// must not present that person as an AI agent: it names them "Dewi (through Rovo)", and pausing them only makes
+// Ouch's Rovo/MCP checks for their login answer stop. The validator never blocks a person's own Jira moves.
+
+/** Entry points that run as the signed-in person. */
+export const THROUGH = { rovo: 'Rovo', mcp: 'MCP' };
+const throughOf = (r) => ((r.kind === 'check' || r.kind === 'lane') && THROUGH[r.via] ? r.via : null);
+/** Rows that show an account acts as an AI agent's own app account (not through a person's login). */
+const agentEvidence = (r) => r.kind === 'validator' || (r.kind === 'check' && r.via !== 'panel' && !THROUGH[r.via]) || (r.kind === 'lane' && r.outcome !== 'lane released' && !THROUGH[r.via]);
+
+/**
+ * Which accounts are people acting through Rovo or MCP: Map accountId -> { through: ['rovo', 'mcp'] }.
+ * types: Map accountId -> Jira accountType ('app', 'atlassian', 'customer'), where looked up. An account Jira says
+ * is not an app is a person; one Jira says is an app is not. Without a type, an account seen only through Rovo or
+ * MCP (no assignment check, validator decision or lane of its own) is a person: those calls run as the person.
+ */
+export function rovoMcpPeople(rows, types = new Map()) {
+  const seen = new Map();
+  for (const r of rows) {
+    if (!r.actorId) continue;
+    const s = seen.get(r.actorId) ?? { through: new Set(), agent: false };
+    const t = throughOf(r);
+    if (t) s.through.add(t);
+    if (agentEvidence(r)) s.agent = true;
+    seen.set(r.actorId, s);
+  }
+  for (const id of types.keys()) if (!seen.has(id)) seen.set(id, { through: new Set(), agent: false });
+  const out = new Map();
+  for (const [id, s] of seen) {
+    const type = types.get(id);
+    const isPerson = type ? type !== 'app' : s.through.size > 0 && !s.agent;
+    if (isPerson) out.set(id, { through: Object.keys(THROUGH).filter((v) => s.through.has(v)) });
+  }
+  return out;
+}
+
+const throughWords = (through) => (through.length ? through.map((v) => THROUGH[v]).join(' and ') : 'Rovo or MCP');
+/** "Dewi (through Rovo)", or "A person through MCP" without a name. */
+export function personThroughLabel(name, through) {
+  return name ? `${name} (through ${throughWords(through)})` : `A person through ${throughWords(through)}`;
+}
+
+/** The page's columns for one row: who, what happened, in words. people: rovoMcpPeople(...). */
+export function describeRow(r, names = new Map(), people = new Map()) {
+  const caller = r.actorId ? people.get(r.actorId) : null;
+  const actor = caller ? personThroughLabel(names.get(r.actorId), throughOf(r) ? [r.via] : caller.through)
+    : r.actorKind === 'agent' ? names.get(r.actorId) || 'AI agent' : names.get(r.actorId) || 'Person';
   let what;
   if (r.kind === 'check') {
     what = `Checked ${VIA[r.via] ?? ''}: ${r.outcome}`.replace(' :', ':');
@@ -206,6 +253,7 @@ export function describeRow(r, names = new Map()) {
   return {
     atMs: r.atMs, issueKey: r.issueKey, actor, actorKind: r.actorKind, actorId: r.actorId, kind: r.kind, outcome: r.outcome,
     what, score: r.score, reason: r.reason, approvedBy: r.approvedBy, by: r.by, ...(r.chain ? { chain: r.chain } : {}),
+    ...(caller ? { person: true } : {}),
   };
 }
 
@@ -241,8 +289,9 @@ export function pausedFrom(latest) {
  * Display names for accounts, read as the admin from data Ouch can already see with read:jira-work: an agent's
  * name from the assignee of a work item it appears on. Anyone not found keeps a plain label ("AI agent",
  * "a person"); the page links their Atlassian profile instead. At most NAME_LOOKUPS reads.
+ * types (optional Map) collects the account type of each assignee found.
  */
-export async function resolveNames(jira, rows) {
+export async function resolveNames(jira, rows, types = null) {
   const names = new Map();
   const itemOf = new Map();
   for (const r of rows) if (r.actorId && r.issueKey && !itemOf.has(r.actorId)) itemOf.set(r.actorId, r.issueKey);
@@ -252,11 +301,30 @@ export async function resolveNames(jira, rows) {
       const issue = await jira(`/rest/api/3/issue/${encodeURIComponent(key)}?fields=assignee`);
       const a = issue?.fields?.assignee;
       if (a?.accountId === id && a.displayName) names.set(id, String(a.displayName).slice(0, 80));
+      if (a?.accountId === id && types && typeof a.accountType === 'string') types.set(id, a.accountType);
     } catch (e) {
       if (e?.name === NEEDS_AUTH) throw e;
     }
   }));
   return names;
+}
+
+/**
+ * The account type (and display name) of accounts seen through Rovo or MCP whose type is not known yet, asked of
+ * Jira as the admin (GET /rest/api/3/user, read:jira-user). At most NAME_LOOKUPS reads; a failed read leaves the
+ * account to rovoMcpPeople's fallback.
+ */
+export async function resolveTypes(jira, ids, types, names) {
+  await Promise.all(ids.filter((id) => !types.has(id)).slice(0, NAME_LOOKUPS).map(async (id) => {
+    try {
+      const u = await jira(`/rest/api/3/user?accountId=${encodeURIComponent(id)}`);
+      if (u?.accountId !== id) return;
+      if (typeof u.accountType === 'string') types.set(id, u.accountType);
+      if (u.displayName && !names.has(id)) names.set(id, String(u.displayName).slice(0, 80));
+    } catch (e) {
+      if (e?.name === NEEDS_AUTH) throw e;
+    }
+  }));
 }
 
 // ---------- resolver handlers ----------
@@ -286,15 +354,26 @@ export function listActivity(req, deps) {
 
     // Names for the rows on this page, plus the agents in the filter list.
     const agentIds = [...new Set([...all.filter((r) => r.actorKind === 'agent' && r.actorId).map((r) => r.actorId), ...paused.map((p) => p.accountId)])];
-    const names = await resolveNames(deps.jira, [...pageOut.rows, ...agentIds.map((id) => all.find((r) => r.actorId === id && r.issueKey)).filter(Boolean)]);
+    const types = new Map();
+    const names = await resolveNames(deps.jira, [...pageOut.rows, ...agentIds.map((id) => all.find((r) => r.actorId === id && r.issueKey)).filter(Boolean)], types);
+    // Accounts seen through Rovo or MCP, or with no row of an agent's own (a pause only): ask Jira whether they are people.
+    const throughIds = new Set(all.filter((r) => r.actorId && throughOf(r)).map((r) => r.actorId));
+    const ownRows = new Set(all.filter((r) => r.actorId && agentEvidence(r)).map((r) => r.actorId));
+    const askIds = [...new Set([...pageOut.rows.map((r) => r.actorId), ...agentIds])].filter((id) => id && (throughIds.has(id) || !ownRows.has(id)));
+    await resolveTypes(deps.jira, askIds, types, names);
+    const people = rovoMcpPeople(all, types);
+    const entry = (id) => {
+      const p = people.get(id);
+      return p ? { name: names.get(id) || null, label: personThroughLabel(names.get(id), p.through), person: true, through: p.through } : { name: names.get(id) || null };
+    };
     return {
       ok: true,
       days: q.days, blockedOnly: q.blockedOnly, agent: q.agent,
       summary: summarize(forAgent, q.days),
-      rows: pageOut.rows.map((r) => describeRow(r, names)),
+      rows: pageOut.rows.map((r) => describeRow(r, names, people)),
       page: pageOut.page, pages: pageOut.pages, total: pageOut.total, pageSize: PAGE_SIZE, truncated,
-      agents: agentIds.map((id) => ({ accountId: id, name: names.get(id) || null, paused: state.get(id)?.paused === true })),
-      paused: paused.map((p) => ({ ...p, name: names.get(p.accountId) || null })),
+      agents: agentIds.map((id) => ({ accountId: id, ...entry(id), paused: state.get(id)?.paused === true })),
+      paused: paused.map((p) => ({ ...p, ...entry(p.accountId) })),
     };
   }, deps.log);
 }

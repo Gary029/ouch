@@ -118,9 +118,9 @@ legend{font-size:12px;font-weight:600;color:var(--sub);padding:0;margin-bottom:4
 </div>
 
 <h2>Paused agents</h2>
-<p class="sub">A paused agent is blocked on every guarded workflow transition, and Ouch's Rovo and MCP checks return stop for it, until an admin resumes it. Every pause and resume is recorded with who and when.</p>
+<p class="sub">A paused agent is blocked on every guarded workflow transition, and Ouch's Rovo and MCP checks return stop for it, until an admin resumes it. Rovo and MCP run as the signed-in person, so a person listed "through Rovo" or "through MCP" is a person's login an AI client may be using: pausing it only makes Ouch's Rovo and MCP checks for that login return stop, and never blocks that person's own Jira moves. Every pause and resume is recorded with who and when.</p>
 <div class="scroll"><table id="agentsTable" hidden>
-  <caption>Agents seen in this period and agents that are paused</caption>
+  <caption>Agents seen in this period (and people seen through Rovo or MCP), and agents that are paused</caption>
   <thead><tr><th scope="col">Agent</th><th scope="col">Account ID</th><th scope="col">Status</th><th scope="col"><span class="sub">Action</span></th></tr></thead>
   <tbody id="agentRows"></tbody>
 </table></div>

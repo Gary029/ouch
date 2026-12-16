@@ -9,6 +9,8 @@ const CODE = '557058:0c0de000-0000-4000-8000-00000000c0de';
 const TRIAGE = '557058:7e1a6e00-0000-4000-8000-0000007e1a6e';
 const OUCH_APP = '557058:0dc40000-0000-4000-8000-0000000dc400';
 const ADMIN = '557058:ad000000-0000-4000-8000-0000000000ad';
+// A person whose login an MCP client used: Rovo/MCP checks run as the signed-in person (activity.js rovoMcpPeople).
+const GARY = '712020:6a7e0000-0000-4000-8000-0000000006a7';
 const s = (min) => Math.floor((NOW - min * 60e3) / 1000);
 const ms = (min) => NOW - min * 60e3;
 
@@ -17,6 +19,7 @@ const tables = CASE === 'empty' ? { checks: [], decisions: [], pauses: [], lanes
     { id: 1, issue_key: 'PAY-12', actor_kind: 'agent', actor_id: CODE, via: 'mcp', score: 55, verdict: 'stop', reasons: JSON.stringify(['Overlaps PAY-3 Payments API and PAY-4 Checkout with the lane held by Triage agent on PAY-5', 'Outside clearance: reaches decision "PAY-11 Decision: retries max 3" in 1 hop(s)']), ts: s(5) },
     { id: 2, issue_key: 'PAY-13', actor_kind: 'agent', actor_id: CODE, via: 'rovo', score: 20, verdict: 'pass', reasons: '[]', ts: s(30), chain: JSON.stringify([{ itemKey: 'PAY-13', accountId: CODE }, { itemKey: 'PAY-2', accountId: TRIAGE }]) },
     { id: 3, issue_key: 'PAY-12', actor_kind: 'human', actor_id: ADMIN, via: 'rovo', score: 43, verdict: 'warn', reasons: '["Reaches PAY-1 14 open customer tickets in 4 hop(s)"]', ts: s(90) },
+    { id: 4, issue_key: 'PAY-6', actor_kind: 'agent', actor_id: GARY, via: 'mcp', score: 20, verdict: 'pass', reasons: '["Reaches PAY-1 14 open customer tickets in 2 hops"]', ts: s(45) },
   ],
   decisions: [
     { id: 1, issue_key: 'PAY-12', actor_id: CODE, decision: 'blocked', score: 55, verdict: 'stop', message: 'Ouch stopped this: PAY-12 → PAY-11 Decision: retries max 3.', approved_by: null, ts: s(4) },
@@ -38,8 +41,10 @@ const jira = async (path) => {
   const m = /^\/rest\/api\/3\/issue\/([\w-]+)\?fields=assignee$/.exec(path);
   if (m) {
     const owner = { 'PAY-12': CODE, 'PAY-13': CODE, 'PAY-5': TRIAGE }[m[1]];
-    return { fields: { assignee: owner ? { accountId: owner, displayName: names[owner] } : null } };
+    return { fields: { assignee: owner ? { accountId: owner, displayName: names[owner], accountType: 'app' } : null } };
   }
+  const u = /^\/rest\/api\/3\/user\?accountId=(.+)$/.exec(path);
+  if (u && decodeURIComponent(u[1]) === GARY) return { accountId: GARY, displayName: 'Gary M', accountType: 'atlassian' };
   throw new Error('Jira request failed (404)');
 };
 const settings = [];

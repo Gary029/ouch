@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeJira } from './fakeJira.js';
 import { seedDemo } from '../forge/src/seed.js';
-import { validateTransition, parseJiraTime, verdictInputs, lastAssigneeChangeMs, OVERRIDE_LABEL, FRESH_MS, ANY_AGENT } from '../forge/src/validator.js';
+import { validateTransition, parseJiraTime, verdictInputs, lastAssigneeChangeMs, knownAgentFrom, OVERRIDE_LABEL, FRESH_MS, ANY_AGENT } from '../forge/src/validator.js';
 import { clearanceFor } from '../forge/src/assessment.js';
 import { buildGraph } from '../forge/src/graphSource.js';
 import { memApprovals } from './memStores.js';
@@ -577,4 +577,53 @@ test('a rejected delegation refuses the agent’s move, saying so', async () => 
   const r = await run(f, store(), 'PAY-6');
   assert.equal(r.result, false);
   assert.match(r.errorMessage, /^Ouch stopped this: PAY-6 is outside the AI agent's clearance \(the delegation chain was rejected\)\./);
+});
+
+// ---------- a person paused through Rovo or MCP ----------
+// Rovo and MCP checks run as the signed-in person and are recorded with that person's account. An admin who pauses
+// "Dewi (through MCP)" on the activity page stops Ouch's Rovo/MCP checks for that login; Dewi's own moves go on.
+
+test('known agent: a pause alone makes an account a known agent, but not a person seen through Rovo or MCP', () => {
+  assert.equal(knownAgentFrom({}), false);
+  assert.equal(knownAgentFrom({ pauseEvent: true }), true, 'a paused app with no other record');
+  assert.equal(knownAgentFrom({ pauseEvent: 1, rovoMcpCaller: 1 }), false, 'a paused person-through-MCP (SQL answers 0/1)');
+  assert.equal(knownAgentFrom({ pauseEvent: '1', rovoMcpCaller: '0' }), true);
+  assert.equal(knownAgentFrom({ agentLane: true, rovoMcpCaller: true }), true, 'an agent lane (not on a person’s token) still counts');
+  assert.equal(knownAgentFrom({ agentVerdict: 1, rovoMcpCaller: 1 }), true, 'an agent verdict still counts');
+});
+
+test('a person paused through MCP still moves their own work item; the pause never reaches the validator as an agent', async () => {
+  const f = await site();
+  f.setAssignee('PAY-12', PERSON);
+  const pausedFor = async (id) => (id === PERSON.accountId ? { paused: true } : null);
+  // What index.js knownAgent reads for PERSON: a pause event and MCP checks recorded with PERSON's account.
+  const knownAgent = async (id) => knownAgentFrom(id === PERSON.accountId ? { pauseEvent: 1, rovoMcpCaller: 1 } : {});
+  const s = store();
+  const r = await run(f, s, 'PAY-12', { pausedFor, knownAgent }, PERSON);
+  assert.equal(r.result, true, 'people are never blocked');
+  assert.equal(r.source, 'person');
+  assert.deepEqual(s.decisions.map((d) => [d.decision, d.accountId, d.mover]), [['allowed', null, 'mover:person']]);
+  // The account type lookup fails: the item still shows the person, so the move passes before any pause is read.
+  f.setUserLookup('error');
+  let asked = 0;
+  const counted = async (id) => { asked++; return pausedFor(id); };
+  const r2 = await run(f, store(), 'PAY-12', { pausedFor: counted, knownAgent }, PERSON);
+  assert.equal(r2.result, true);
+  assert.equal(asked, 0, 'the pause is not consulted for a person');
+});
+
+test('known agent: a paused person-through-MCP whose type cannot be looked up is not taken for an AI agent', async () => {
+  const f = await site();
+  f.setUserLookup('error'); // GET /user fails, and nothing on PAY-12 or in a search shows PERSON
+  f.setAssignee('PAY-12', null);
+  const pausedFor = async (id) => (id === PERSON.accountId ? { paused: true } : null);
+  const s = store();
+  const asCaller = await run(f, s, 'PAY-12', { pausedFor, knownAgent: async (id) => knownAgentFrom(id === PERSON.accountId ? { pauseEvent: 1, rovoMcpCaller: 1 } : {}) }, PERSON);
+  assert.equal(asCaller.result, true, 'not judged as a paused agent');
+  assert.notEqual(asCaller.source, 'paused');
+  assert.equal(s.decisions[0].accountId, null);
+  // The same pause with no Rovo/MCP record (an app an admin paused) is a known agent, and its move is held.
+  const asApp = await run(f, store(), 'PAY-12', { pausedFor, knownAgent: async (id) => knownAgentFrom(id === PERSON.accountId ? { pauseEvent: 1 } : {}) }, PERSON);
+  assert.equal(asApp.result, false);
+  assert.equal(asApp.source, 'paused');
 });
