@@ -626,6 +626,9 @@ function actions(d) {
     if (pauseInfo.admin && assigned && d.verdict === 'stop') parts.push(more('<button type="button" role="menuitem" id="pause">Pause this agent</button>'));
   } else if (risky && name) {
     parts.push(ask(true));
+  } else if (d.verdict === 'pass' && actorKind === 'agent') {
+    // Good to go: in the AI agent view the link shows Ouch stepping aside (no primary action, nothing to approve).
+    parts.push(tryLink);
   }
   if (!parts.some((p) => p.includes('id="more"'))) menuOpen = false;
   box.innerHTML = parts.filter(Boolean).join('');
@@ -683,7 +686,12 @@ function renderTry(d) {
   const r = !!d && actorKind === 'agent' ? tryState : null;
   let result = '';
   if (r?.kind === 'refused') result = sectionMessage('error', { cls: 'refused', title: 'Jira held the agent’s move.', body: `<p>${withKeyLinks(r.message)}</p>` });
-  else if (r?.kind === 'moved') result = sectionMessage('success', { body: `<p class="moved">${withKeyLinks(r.message || `Moved${r.to ? ` to ${r.to}` : ''}. Ouch let the AI agent through.`)}</p><button type="button" id="moveback">Move back</button>` });
+  else if (r?.kind === 'moved') {
+    // A Go item: say why Ouch stayed out of the way, in place of the backend's generic line.
+    const text = r.go ? `Moved to ${r.to || 'In Progress'}. Ouch let the AI agent through: nothing guarded is linked to this work item.`
+      : r.message || `Moved${r.to ? ` to ${r.to}` : ''}. Ouch let the AI agent through.`;
+    result = sectionMessage('success', { cls: r.go ? 'gothrough' : '', body: `<p class="moved">${withKeyLinks(text)}</p><button type="button" id="moveback">Move back</button>` });
+  }
   else if (r?.kind === 'back') result = `<p class="moved">Moved back${r.to ? ` to ${esc(r.to)}` : ''}.</p>`;
   else if (r?.kind === 'guard') {
     // The workflow has no Ouch rule, so Jira let the simulated AI agent through. Ouch moved it back by itself.
@@ -731,7 +739,7 @@ async function tryMove(action) {
       } else tryState = { kind: 'error', message: 'Ouch couldn’t move it back. Try again.' };
     } else if (r.refused === true) tryState = { kind: 'refused', message: str(r.message) || 'Jira refused the move.' };
     else if (r.moved === true) {
-      tryState = { kind: 'moved', message: str(r.message), to: str(r.to) };
+      tryState = { kind: 'moved', message: str(r.message), to: str(r.to), go: last?.verdict === 'pass' };
       rerun = true;
     } else tryState = { kind: 'error', message: 'Ouch couldn’t try the move. Try again.' };
   } catch (e) {

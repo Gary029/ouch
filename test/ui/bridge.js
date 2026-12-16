@@ -1,5 +1,5 @@
 // Fake @forge/bridge for the panel UI harness: runs the real engine on the demo workspace, or a stress case.
-// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent|agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition|agentmovenoperm|guardmissing|guardmissingstuck|twg|admin|paused|pausednotadmin|zeronodemo
+// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent|agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition|agentmovenoperm|guardmissing|guardmissingstuck|twg|admin|paused|pausednotadmin|zeronodemo|go
 import { Graph, assess } from '../../engine/index.js';
 import demo from '../../data/demo-workspace.json';
 
@@ -100,6 +100,13 @@ function fixture(kind) {
     const ep = d.graph.nodes.find((n) => n.id === EPI);
     return { ...d, graph: { nodes: [{ ...ep, hops: 0 }], edges: [] }, verdict: 'pass', score: 0, reasons: [], hitCounts: {}, breach: null, handTo: null, ...(CASE === 'zero' ? { demoKey: 'PAY-12' } : {}) };
   }
+  // ?case=go: a Go item ("Fix typo in receipt email", like PAY-15): only its email template is linked, nothing guarded.
+  if (CASE === 'go') {
+    const d = real(kind);
+    const ep = d.graph.nodes.find((n) => n.id === EPI);
+    const tpl = { id: 'receipt-tpl', type: 'code', label: 'Receipt email template', hops: 1 };
+    return { ...d, graph: { nodes: [{ ...ep, label: 'Fix typo in receipt email', hops: 0 }, tpl], edges: [{ from: EPI, to: tpl.id, type: 'touches' }] }, verdict: 'pass', score: 4, reasons: [], hitCounts: { code: 1 }, breach: null, handTo: null };
+  }
   if (CASE === 'eighty') return big(kind, 80);
   if (CASE === 'missing') {
     const d = real(kind);
@@ -153,7 +160,7 @@ function pause(action) {
   paused = want;
   return { ok: true, paused, changed };
 }
-// Try an AI agent move. ?case=agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition|agentmovenoperm
+// Try an AI agent move. ?case=agentmoverefused|agentmoveallowed (and go)|agentmoveerror|agentmovenotransition|agentmovenoperm
 // ?case=guardmissing: the workflow has no Ouch rule, so Jira let the simulated agent through and Ouch moved the item
 // back by itself (guardMissing + steps). ?case=guardmissingstuck: the same, but the move back failed.
 // The steps and the permission message as forge/src/seed.js guardSteps('PAY') and panelActions.js send them.
@@ -181,7 +188,7 @@ function agentMove(action) {
     movedByOuch = false;
     return { ok: true, movedBack: true, to: 'To Do' };
   }
-  if (CASE === 'agentmoveallowed') {
+  if (CASE === 'agentmoveallowed' || CASE === 'go') {
     movedByOuch = true;
     return { ok: true, refused: false, moved: true, to: 'In Progress', message: 'Moved to In Progress. Ouch let the AI agent through.' };
   }
