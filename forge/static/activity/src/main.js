@@ -44,6 +44,7 @@ function rowFor(r) {
   if (parts.chain) what.append(el('span', { className: 'chain', textContent: `Delegated: ${parts.chain}` }));
   if (r.approvedBy) what.append(document.createTextNode(' '), profile(r.approvedBy, '(approver profile)'));
   if (r.by && r.kind === 'pause') what.append(document.createTextNode(' '), profile(r.by, '(admin profile)'));
+  if (r.by && r.kind === 'validator' && / tried by /.test(parts.what)) what.append(document.createTextNode(' '), profile(r.by, '(tester profile)'));
   return el('tr', {},
     el('td', { className: 'when' }, when(r.atMs)),
     el('td', { className: 'mono' }, r.issueKey || ''),
@@ -142,6 +143,76 @@ $('pauseForm').addEventListener('submit', (e) => {
   const id = $('pauseId').value.trim();
   if (!id) return say($('pauseMsg'), 'Enter the account ID of the agent to pause.', 'err');
   pause(id, true).then(() => { $('pauseId').value = ''; });
+});
+
+// ---------- apps and AI agents ----------
+
+// The same check the server makes on an Atlassian account id; the server checks again.
+const ACCOUNT_RE = /^[A-Za-z0-9:_-]{1,128}$/;
+const KIND_TEXT = { agent: 'AI agents', 'not-agent': 'Not AI agents' };
+
+function removeButton(accountId) {
+  const btn = el('button', { type: 'button', className: 'link', textContent: 'Remove', onclick: () => setApp(accountId, null) });
+  btn.setAttribute('aria-label', `Remove ${accountId}`);
+  return btn;
+}
+
+function appRows(id, list, max) {
+  const table = $(id);
+  $(`${id}Cap`).textContent = `${KIND_TEXT[id === 'appAgents' ? 'agent' : 'not-agent']}: ${list.length} of ${max}`;
+  const body = table.querySelector('tbody');
+  if (!list.length) {
+    body.replaceChildren(el('tr', {}, el('td', { className: 'empty', colSpan: 4, textContent: 'None listed.' })));
+    return;
+  }
+  body.replaceChildren(...list.map((a) => el('tr', {},
+    el('td', { className: 'mono', textContent: a.accountId }),
+    el('td', {}, a.updatedBy ? profile(a.updatedBy, 'Admin profile') : 'Unknown'),
+    el('td', { className: 'when' }, when(a.updatedAtMs)),
+    el('td', {}, removeButton(a.accountId)))));
+}
+
+async function loadApps() {
+  let r;
+  try { r = await invoke('getAppAccounts'); } catch { r = { ok: false, error: 'Could not load the app lists.' }; }
+  if (!r?.ok) {
+    $('appAgents').hidden = true;
+    $('appNotAgents').hidden = true;
+    $('appForm').hidden = true;
+    return say($('appMsg'), r?.error || 'Could not load the app lists.', 'err');
+  }
+  state.apps = r;
+  appRows('appAgents', r.agents || [], r.max);
+  appRows('appNotAgents', r.notAgents || [], r.max);
+}
+
+async function setApp(accountId, kind) {
+  const msg = $('appMsg');
+  let r;
+  try { r = await invoke('setAppAccount', { accountId, kind }); } catch { r = { ok: false, error: 'Could not change the list.' }; }
+  if (!r?.ok) return say(msg, r?.error || 'Could not change the list.', 'err');
+  say(msg, kind ? `${accountId} is now listed as ${kind === 'agent' ? 'an AI agent' : 'not an AI agent'}.` : `Removed ${accountId}. Ouch decides from the assignment again.`, 'ok');
+  await loadApps();
+  return r;
+}
+
+$('appForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $('appId');
+  const id = input.value.trim();
+  if (!ACCOUNT_RE.test(id)) {
+    input.setAttribute('aria-invalid', 'true');
+    input.focus();
+    return say($('appMsg'), id ? 'That is not an Atlassian account id: use letters, digits, colons, dashes and underscores only.' : 'Enter the account id of an app.', 'err');
+  }
+  input.removeAttribute('aria-invalid');
+  const kind = $('appKind').value;
+  const list = state.apps ? (kind === 'agent' ? state.apps.agents : state.apps.notAgents) : [];
+  if (state.apps && list.length >= state.apps.max && !list.some((a) => a.accountId === id)) {
+    return say($('appMsg'), `The ${KIND_TEXT[kind]} list is full (${state.apps.max}). Remove one first.`, 'err');
+  }
+  const r = await setApp(id, kind);
+  if (r?.ok) input.value = '';
 });
 
 // ---------- clearance settings ----------
@@ -249,4 +320,5 @@ $('settingsForm').addEventListener('submit', async (e) => {
 });
 
 load();
+loadApps();
 loadSettings(true);

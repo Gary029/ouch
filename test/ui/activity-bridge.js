@@ -1,11 +1,13 @@
 // Fake @forge/bridge for the agent activity page harness: the real resolver handlers from forge/src/activity.js
-// over in-memory tables, as a Jira admin. ?case=empty for no activity, ?case=notadmin for a refused user.
-import { listActivity, setPause, getSettings, saveSettings, removeSettings, ACTIVITY_MODULE } from '../../forge/src/activity.js';
+// over in-memory tables, as a Jira admin. ?case=empty for no activity, ?case=notadmin for a refused user,
+// ?case=fullapps for an "AI agents" app list that is already at its maximum.
+import { listActivity, setPause, getSettings, saveSettings, removeSettings, getAppAccounts, setAppAccount, ACTIVITY_MODULE } from '../../forge/src/activity.js';
 
 const CASE = new URLSearchParams(location.search).get('case') || 'demo';
 const NOW = Date.UTC(2026, 11, 16, 9, 0);
 const CODE = '557058:0c0de000-0000-4000-8000-00000000c0de';
 const TRIAGE = '557058:7e1a6e00-0000-4000-8000-0000007e1a6e';
+const OUCH_APP = '557058:0dc40000-0000-4000-8000-0000000dc400';
 const ADMIN = '557058:ad000000-0000-4000-8000-0000000000ad';
 const s = (min) => Math.floor((NOW - min * 60e3) / 1000);
 const ms = (min) => NOW - min * 60e3;
@@ -19,12 +21,14 @@ const tables = CASE === 'empty' ? { checks: [], decisions: [], pauses: [], lanes
   decisions: [
     { id: 1, issue_key: 'PAY-12', actor_id: CODE, decision: 'blocked', score: 55, verdict: 'stop', message: 'Ouch stopped this: PAY-12 → PAY-11 Decision: retries max 3.', approved_by: null, ts: s(4) },
     { id: 2, issue_key: 'PAY-12', actor_id: CODE, decision: 'overridden', score: 55, verdict: 'stop', message: '', approved_by: ADMIN, ts: s(2) },
+    { id: 3, issue_key: 'PAY-12', actor_id: OUCH_APP, decision: 'blocked', score: 55, verdict: 'stop', source: 'simulated', simulated_by: ADMIN, message: 'Ouch stopped this: PAY-12 → PAY-11 Decision: retries max 3.', approved_by: null, ts: s(3) },
   ],
   pauses: [{ id: 1, account_id: TRIAGE, action: 'pause', by_account: ADMIN, at_ms: ms(1) }],
   lanes: [
     { id: 1, issue_key: 'PAY-5', agent_id: TRIAGE, kind: 'opened', via: 'trigger', at_ms: ms(120) },
     { id: 2, issue_key: 'PAY-12', agent_id: CODE, kind: 'collision', other_issue: 'PAY-5', other_agent: TRIAGE, shared: JSON.stringify(['PAY-3', 'PAY-4']), via: 'mcp', at_ms: ms(6) },
     { id: 3, issue_key: 'PAY-9', agent_id: CODE, kind: 'released', via: 'done', at_ms: ms(60) },
+    { id: 4, issue_key: 'PAY-7', agent_id: CODE, kind: 'released', via: 'collision', at_ms: ms(7) },
   ],
 };
 const pauseEvents = () => tables.pauses.map((p) => ({ ...p }));
@@ -39,6 +43,9 @@ const jira = async (path) => {
   throw new Error('Jira request failed (404)');
 };
 const settings = [];
+const apps = CASE === 'fullapps'
+  ? Array.from({ length: 50 }, (_, i) => ({ account_id: `557058:app-${String(i).padStart(2, '0')}`, kind: 'agent', updated_by: ADMIN, updated_at_ms: ms(500 + i) }))
+  : [{ account_id: CODE, kind: 'agent', updated_by: ADMIN, updated_at_ms: ms(300) }];
 const deps = {
   jira, now: () => NOW, log: () => {},
   readActivity: async () => structuredClone(tables),
@@ -51,10 +58,18 @@ const deps = {
     if (i >= 0) settings[i] = row; else settings.push(row);
     window.__ouchSaved = v;
   },
+  readAppAccounts: async () => apps.map((r) => ({ ...r })),
+  saveAppAccount: async ({ accountId, kind, by, atMs }) => {
+    const i = apps.findIndex((r) => r.account_id === accountId);
+    const row = { account_id: accountId, kind, updated_by: by, updated_at_ms: atMs };
+    if (i >= 0) apps[i] = row; else apps.push(row);
+  },
+  deleteAppAccount: async (accountId) => { const i = apps.findIndex((r) => r.account_id === accountId); if (i >= 0) apps.splice(i, 1); },
   deleteSettings: async (scope) => { const i = settings.findIndex((r) => r.scope === scope); if (i >= 0) settings.splice(i, 1); },
 };
 const context = { moduleKey: ACTIVITY_MODULE, accountId: ADMIN };
-const H = { activity: listActivity, setPause, getSettings, saveSettings, removeSettings };
+const H = { activity: listActivity, setPause, getSettings, saveSettings, removeSettings, getAppAccounts, setAppAccount };
+window.__ouchApps = apps;
 
 export async function invoke(name, payload = {}) {
   await new Promise((r) => setTimeout(r, 30));

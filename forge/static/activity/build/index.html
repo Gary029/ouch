@@ -23,6 +23,9 @@ input[type=number]{width:7em}
 .scroll table{min-width:560px}
 .ev{color:var(--sub)}
 .chain{display:block;font-size:12px;color:var(--sub);margin-top:2px;overflow-wrap:anywhere}
+.lists{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:0 24px}
+.lists table{min-width:0}
+.lists td.empty{color:var(--sub)}
 .hint{font-size:12px;color:var(--sub);font-weight:400}
 button{font:inherit;font-weight:500;border:0;border-radius:3px;padding:4px 12px;min-height:32px;background:var(--neutral);color:var(--ink);cursor:pointer}
 button:hover{background:var(--neutral-hover)}
@@ -61,6 +64,10 @@ legend{font-size:12px;font-weight:600;color:var(--sub);padding:0;margin-bottom:4
 #table td.num:not(:empty){display:inline-block;padding-top:2px;color:var(--sub);font-size:12px}
 #table td.num:not(:empty)::before{content:"Score "}
 #table td.reason:empty,#table td.num:empty,#table td:empty{display:none}
+.lists thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.lists tr{display:block;padding:6px 0;border-bottom:1px solid var(--line)}
+.lists td{display:inline;border:0;padding:0 10px 0 0}
+.lists td.mono{display:block;padding:0 0 2px}
 #settingsTable{min-width:0}
 #settingsTable thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 #settingsTable tr{display:block;padding:8px 0;border-bottom:1px solid var(--line)}
@@ -119,6 +126,29 @@ legend{font-size:12px;font-weight:600;color:var(--sub);padding:0;margin-bottom:4
   <button type="submit">Pause agent</button>
 </form>
 <p id="pauseMsg" class="msg" role="status" aria-live="polite"></p>
+
+<h2>Apps and AI agents</h2>
+<p class="sub">Ouch checks an app's move as an AI agent when the app is assigned the work item or has open assigned work. List apps here to decide it yourself. Jira Automation and other apps not listed are judged by the work item's assignee.</p>
+<div class="lists">
+  <div class="scroll"><table id="appAgents">
+    <caption id="appAgentsCap">AI agents</caption>
+    <thead><tr><th scope="col">Account ID</th><th scope="col">Set by</th><th scope="col">When</th><th scope="col"><span class="sub">Action</span></th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+  <div class="scroll"><table id="appNotAgents">
+    <caption id="appNotAgentsCap">Not AI agents</caption>
+    <thead><tr><th scope="col">Account ID</th><th scope="col">Set by</th><th scope="col">When</th><th scope="col"><span class="sub">Action</span></th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+</div>
+<form id="appForm" class="row" novalidate>
+  <label class="field"><span>Account ID of an app</span><input id="appId" type="text" autocomplete="off" spellcheck="false" placeholder="557058:…" aria-describedby="appMsg"></label>
+  <label class="field"><span>List</span>
+    <select id="appKind"><option value="agent">AI agent</option><option value="not-agent">Not an AI agent</option></select>
+  </label>
+  <button type="submit">Add</button>
+</form>
+<p id="appMsg" class="msg" role="status" aria-live="polite"></p>
 
 <h2>Clearance settings</h2>
 <p class="sub">How far an AI agent may reach from the work item it was given, how close a protected item may be before a change leaves its clearance, which item types are protected, and how much one day of agent changes may touch. A project's own settings win over the default for all projects. Every verdict says which settings applied.</p>

@@ -26,4 +26,4 @@ To look at a case by hand, open `http://127.0.0.1:5191/index.html` with:
 
 The agent activity admin page is built into the same folder: `http://127.0.0.1:5191/activity.html` runs the real
 `forge/static/activity` page against the real `forge/src/activity.js` handlers over in-memory tables
-(`test/ui/activity-bridge.js`), as a Jira admin. Add `?theme=dark`, `?case=empty` or `?case=notadmin`.
+(`test/ui/activity-bridge.js`), as a Jira admin. Add `?theme=dark`, `?case=empty`, `?case=notadmin` or `?case=fullapps` (the AI agents app list at its maximum of 50).
