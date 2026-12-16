@@ -150,6 +150,8 @@ export const MIGRATIONS = [
      )`],
   // How the validator judged the account moving the item ('mover:assignee', 'mover:automation-fallback', ...).
   ['v025_decisions_mover', 'ALTER TABLE validator_decisions ADD COLUMN mover VARCHAR(32)'],
+  // Whether a cached agent verdict had a clearance breach (the validator refuses those even on warn).
+  ['v026_agent_verdicts_breach', 'ALTER TABLE agent_verdicts ADD COLUMN breach TINYINT'],
 ];
 
 /** The errors a DDL statement gives when what it adds is already there (MySQL / TiDB 1060 and 1061). */

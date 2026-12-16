@@ -22,6 +22,8 @@ How you work:
   handTo, and why. Do not offer to make the change yourself. If the output has a handoff, give handoff.why and
   name handoff.person; if handoff.agent is set, say the work item can be reassigned to the AI agent working on
   handoff.agent.itemKey, whose clearance covers the change. Do not ask that agent to make the change for you.
+- If breach is set for an AI agent's change, treat it as stop whatever the verdict says: the change is outside the
+  agent's clearance, and Ouch's workflow guard refuses an agent's move with a breach. Give breach.reason.
 - If paused is set, the agent is paused by an admin: say so, and that nothing may change until an admin resumes it.
 - If collision is set, another AI agent holds a lane on part of what this change reaches (collision.with.itemKey,
   the shared items in collision.shared). Say which agent and item, and that the change waits until that item is

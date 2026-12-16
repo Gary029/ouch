@@ -175,7 +175,7 @@ test('#8 any other DDL failure stops the run; one in-flight run per instance, re
 
 test('#8 new tables and columns: approvals, verdict inputs, simulated moves', () => {
   const names = MIGRATIONS.map(([n]) => n);
-  assert.deepEqual(names.slice(20), ['v021_approvals', 'v022_agent_verdicts_inputs', 'v023_decisions_simulated_by', 'v024_app_accounts', 'v025_decisions_mover']);
+  assert.deepEqual(names.slice(20), ['v021_approvals', 'v022_agent_verdicts_inputs', 'v023_decisions_simulated_by', 'v024_app_accounts', 'v025_decisions_mover', 'v026_agent_verdicts_breach']);
   assert.match(MIGRATIONS[20][1], /CREATE TABLE IF NOT EXISTS approvals \(/);
 });
 

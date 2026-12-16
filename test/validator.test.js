@@ -141,7 +141,7 @@ test('an agent item with a fresh warn verdict for the same inputs is allowed wit
   const f = await site();
   const s = store();
   f.setAssignee('PAY-12', BOT);
-  s.verdicts.push({ issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'warn', score: 40, reason: null, atMs: T0 - 60_000, inputsHash: await hashFor(f, 'PAY-12') });
+  s.verdicts.push({ issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'warn', score: 40, reason: null, atMs: T0 - 60_000, inputsHash: await hashFor(f, 'PAY-12'), breach: false });
   f.calls.length = 0;
   const r = await run(f, s, 'PAY-12');
   assert.equal(r.result, true);
@@ -154,7 +154,7 @@ test('a fresh cached stop blocks without walking, with the recorded reason', asy
   const f = await site();
   const s = store();
   f.setAssignee('PAY-12', BOT);
-  s.verdicts.push({ issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'stop', score: 55, reason: 'PAY-12 → PAY-11 (a decision outside the agent\'s clearance)', atMs: T0 - 60_000, inputsHash: await hashFor(f, 'PAY-12') });
+  s.verdicts.push({ issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'stop', score: 55, reason: 'PAY-12 → PAY-11 (a decision outside the agent\'s clearance)', atMs: T0 - 60_000, inputsHash: await hashFor(f, 'PAY-12'), breach: true });
   const before = f.calls.length;
   const r = await run(f, s, 'PAY-12');
   assert.equal(r.result, false);
@@ -167,7 +167,7 @@ test('a cached verdict is not reused when it is old, belongs to another agent, t
   const f = await site();
   f.setAssignee('PAY-12', BOT);
   const hash = await hashFor(f, 'PAY-12');
-  const cachedPass = (over) => ({ issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'pass', score: 0, reason: null, atMs: T0 - 60_000, inputsHash: hash, ...over });
+  const cachedPass = (over) => ({ issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'pass', score: 0, reason: null, atMs: T0 - 60_000, inputsHash: hash, breach: false, ...over });
   assert.equal(FRESH_MS, 2 * 60 * 1000);
   for (const [name, row] of [
     ['too old', cachedPass({ atMs: T0 - FRESH_MS - 1 })],
@@ -175,6 +175,7 @@ test('a cached verdict is not reused when it is old, belongs to another agent, t
     ['item updated after it', cachedPass({ atMs: parseJiraTime(f.issues.get('PAY-12').fields.updated) - 1 })],
     ['computed with other settings or anchors', cachedPass({ inputsHash: 'something else' })],
     ['saved before inputs were hashed', cachedPass({ inputsHash: null })],
+    ['saved before breaches were recorded', cachedPass({ breach: undefined })],
   ]) {
     const s = store();
     s.verdicts.push(row);
@@ -505,4 +506,58 @@ test('admin lists: an app listed as an AI agent with no assignments fails closed
   assert.equal((await run(f, store(), 'PAY-12', {}, OTHER_APP)).result, false, 'without the list it is a known agent (open work)');
   // A broken list never blocks: judged without it.
   assert.equal((await run(f, store(), 'PAY-12', { appAccounts: async () => { throw new Error('sql down'); } }, AUTOMATION)).result, true);
+});
+
+// ---------- fail closed means blocked: any clearance breach refuses an agent's move ----------
+
+test('an agent with no assigned work is refused on every demo item, even where the engine only warns', async () => {
+  const f = await site();
+  const LONE = { accountId: '557058:12121212-0000-0000-0000-000000000012', displayName: 'Lone agent', accountType: 'app' };
+  const listed = { appAccounts: async () => ({ agents: [LONE.accountId], notAgents: [] }) };
+  for (const key of ['PAY-5', 'PAY-6', 'PAY-10', 'PAY-14', 'PAY-12']) {
+    f.setAssignee(key, PERSON);
+    const s = store();
+    const r = await run(f, s, key, listed, LONE);
+    assert.equal(r.result, false, key);
+    assert.equal(r.decision, 'blocked');
+    if (key !== 'PAY-12') {
+      assert.equal(r.verdict, undefined);
+      assert.equal(s.decisions[0].verdict, 'warn', `${key}: the engine's verdict is a warn`);
+      assert.equal(r.errorMessage, `Ouch stopped this: ${key} is outside the AI agent's clearance (the AI agent holds no open assigned work). A person can approve it in the Ouch panel on this work item.`);
+    }
+    assert.equal(s.verdicts[0].breach, true, 'cached with its breach');
+  }
+});
+
+test('a warn-level breach for an assigned agent is refused, cached as a breach, and lifted by an approval only', async () => {
+  const f = await site();
+  // BOT holds PAY-14 only; it moves PAY-5, which reaches incident PAY-7 (a protected type): the engine warns.
+  f.setAssignee('PAY-14', BOT);
+  f.setAssignee('PAY-5', PERSON);
+  const knownAgent = async (id) => id === BOT.accountId;
+  const s = store();
+  const r = await run(f, s, 'PAY-5', { knownAgent }, BOT);
+  assert.equal(r.result, false);
+  assert.equal(s.decisions[0].verdict, 'warn', 'the engine only warns');
+  assert.equal(r.errorMessage, 'Ouch stopped this: PAY-5 → PAY-3 → PAY-7 (an incident outside the agent\'s clearance). A person can approve it in the Ouch panel on this work item.');
+  // The cached warn-with-breach refuses again without a walk.
+  const again = await run(f, s, 'PAY-5', { knownAgent }, BOT);
+  assert.equal(again.source, 'cache');
+  assert.equal(again.result, false);
+  // An approval lifts it; a pause is not lifted.
+  const approvals = memApprovals();
+  await approvals.add({ issueKey: 'PAY-5', agentId: BOT.accountId, approvedBy: PERSON.accountId, atMs: T0 });
+  assert.equal((await run(f, s, 'PAY-5', { knownAgent, approvalsFor: approvals.list }, BOT)).decision, 'overridden');
+  assert.equal((await run(f, s, 'PAY-5', { knownAgent, approvalsFor: approvals.list, pausedFor: async () => ({ paused: true }) }, BOT)).source, 'paused');
+  // People and automation fallback are unchanged: a person's own move of the same item passes.
+  assert.equal((await run(f, store(), 'PAY-5', {}, PERSON)).result, true);
+});
+
+test('a rejected delegation refuses the agent’s move, saying so', async () => {
+  const f = await site();
+  f.setAssignee('PAY-6', BOT);
+  f.setProperty('PAY-6', { delegatedFrom: 'PAY-6' }); // loops back to itself
+  const r = await run(f, store(), 'PAY-6');
+  assert.equal(r.result, false);
+  assert.match(r.errorMessage, /^Ouch stopped this: PAY-6 is outside the AI agent's clearance \(the delegation chain was rejected\)\./);
 });

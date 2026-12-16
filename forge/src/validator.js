@@ -28,6 +28,7 @@
 //     move through if it is not revoked, is for this agent (or for any agent: '*'), and is newer than the item's
 //     last assignee change (changelog). The ouch-approved label is only its visible mirror: on its own it does not
 //     approve anything.
+//   - Refused on a stop verdict or on any clearance breach, even one scored only as a warn (fail closed = blocked).
 //   - Verdict: a fresh verdict recorded for this item and agent is reused if it is younger than FRESH_MS, the item
 //     has not been updated since, and it was computed from the same inputs (verdictInputs: resolved settings,
 //     clearance anchors, delegation). Otherwise Ouch walks the graph with tight caps (GRAPH_LIMITS) under
@@ -95,17 +96,21 @@ export const pauseUnreadableMessage = () => 'Ouch couldn\'t read whether this AI
 export const unsureMessage = (why) => cut(`Ouch couldn't check this change (${why}), so an AI agent's work item is held. ${APPROVE_HINT}`, MAX_MESSAGE);
 
 /**
- * Why a "stop" verdict stops, in one line, using only what is on the blocking path: the work item keys along
- * it and the type of the node it ends at. No summaries, nothing about other hits, anchors or people.
+ * Why an agent's move is refused (a stop verdict, or any clearance breach), in one line, using only what is on the
+ * blocking path: the work item keys along it and the type of the node it ends at. No summaries, nothing about other
+ * hits, anchors or people. clearance (optional): says whether a rejected delegation emptied the clearance.
  */
-export function stopReason(graph, result) {
+export function stopReason(graph, result, { clearance = null } = {}) {
   const name = (id) => (KEY_RE.test(id) ? id : graph.node(id)?.type === 'agent' ? 'an agent' : graph.node(id)?.type === 'team' ? 'a team' : 'a person');
   const pathText = (path) => (path?.length ? path.map(name).join(' → ') : '');
   const b = result.breach;
   if (b) {
     if (b.kind === 'denied-type') return `${pathText(b.path)} (${a(graph.node(b.node)?.type || 'protected item')} outside the agent's clearance)`;
-    if (b.kind === 'outside-reach') return `${KEY_RE.test(b.node) ? b.node : 'an item'} is outside the AI agent's assigned work`;
-    return 'the AI agent has no open assigned work, so every change is outside its clearance';
+    const item = KEY_RE.test(b.node) ? b.node : 'this work item';
+    const why = clearance?.delegation?.error ? 'the delegation chain was rejected'
+      : /^no assignment/.test(String(b.reason)) || !(clearance?.anchors?.length ?? 1) ? 'the AI agent holds no open assigned work'
+        : 'not within reach of its assigned work';
+    return `${item} is outside the AI agent's clearance (${why})`;
   }
   const top = (result.hits || []).filter((h) => ['customer', 'incident', 'decision', 'goal'].includes(h.type)).sort((x, y) => x.hops - y.hops || y.contribution - x.contribution)[0];
   return top ? `risk ${result.score}/100, ${pathText(top.path)} (${a(top.type)})` : `risk ${result.score}/100`;
@@ -181,8 +186,9 @@ const DEADLINE = Symbol('deadline');
  * Decides one transition. Payload from Jira: { issue: { key, id }, transition: { from, to }, user: { accountId },
  * configuration, modifiedFields }. jira(path, opts) reads as the app (index.js gives it at most one retry, with
  * Retry-After capped at 1 s). deps:
- *   cachedVerdict({ issueKey, accountId }) -> { verdict, score, reason, atMs, nodes?, handoff?, inputsHash? } | null
- *   saveVerdict({ issueKey, accountId, verdict, score, reason, atMs, nodes, handoff, inputsHash })
+ *   cachedVerdict({ issueKey, accountId }) -> { verdict, score, reason, atMs, nodes?, handoff?, inputsHash?, breach? } | null
+ *   saveVerdict({ issueKey, accountId, verdict, score, reason, atMs, nodes, handoff, inputsHash, breach })
+ *     breach: the verdict had a clearance breach (refused even on warn); a cached row without it is not reused
  *   recordDecision({ issueKey, transitionTo, accountId, decision, verdict, source, message, score?, approvedBy? })
  *   pausedFor(accountId) -> { paused } | null                     (the kill switch; a throw holds the move)
  *   approvalsFor(issueKey) -> [{ agentId, approvedBy, atMs, revokedAtMs }]  (the approvals table)
@@ -426,19 +432,21 @@ async function decide(payload, jira, deps, ctl, record) {
       try {
         const c = await cachedVerdict({ issueKey: key, accountId: agent });
         const updated = parseJiraTime(fields.updated);
-        if (c && now() - c.atMs <= freshMs && Number.isFinite(updated) && updated <= c.atMs && c.inputsHash === inputsHash
+        if (c && now() - c.atMs <= freshMs && Number.isFinite(updated) && updated <= c.atMs && c.inputsHash === inputsHash && typeof c.breach === 'boolean'
           && ['pass', 'warn', 'stop'].includes(c.verdict) && (!needNodes || Array.isArray(c.nodes))) {
-          return { verdict: c.verdict, score: c.score, reason: c.reason || `risk ${c.score}/100`, handoff: c.handoff || '', nodes: c.nodes ?? null, source: 'cache' };
+          return { verdict: c.verdict, score: c.score, reason: c.reason || `risk ${c.score}/100`, handoff: c.handoff || '', breach: c.breach, nodes: c.nodes ?? null, source: 'cache' };
         }
       } catch (e) { log(`validator: cached verdict for ${key} not read (${e.message}); walking the graph`); }
       let laneList = null;
       if (lanes) { try { laneList = await lanes.open(); } catch { laneList = null; } }
       const actor = { ...resolveActor(simulated ? { via: 'panel', actorKind: 'agent' } : { via: 'trigger', actorKind: 'agent' }), accountId: agent };
       const { graph, rawResult: result, extras } = await runAssessment(jira, key, { actor, clearance, graphLimits, signal, ...(laneList ? { lanes: { open: laneList, nowMs: now() } } : {}) });
-      const reason = result.verdict === 'stop' ? stopReason(graph, result) : null;
-      const handoff = result.verdict === 'stop' ? handoffSentence(extras.handoff, { names: false }) : '';
-      try { await saveVerdict({ ...rec, verdict: result.verdict, score: result.score, reason, nodes: extras.laneNodes, handoff, inputsHash, atMs: now() }); } catch (e) { log(`verdict not cached: ${e.message}`); }
-      return { verdict: result.verdict, score: result.score, reason, handoff, nodes: extras.laneNodes, source: 'computed' };
+      const breach = !!result.breach;
+      const refused = result.verdict === 'stop' || breach;
+      const reason = refused ? stopReason(graph, result, { clearance }) : null;
+      const handoff = refused ? handoffSentence(extras.handoff, { names: false }) : '';
+      try { await saveVerdict({ ...rec, verdict: result.verdict, score: result.score, reason, nodes: extras.laneNodes, handoff, inputsHash, breach, atMs: now() }); } catch (e) { log(`verdict not cached: ${e.message}`); }
+      return { verdict: result.verdict, score: result.score, reason, handoff, breach, nodes: extras.laneNodes, source: 'computed' };
     })(), timeoutMs, () => { inner = true; });
   } catch (e) {
     if (e?.aborted && ctl.aborted) throw e;
@@ -447,7 +455,9 @@ async function decide(payload, jira, deps, ctl, record) {
     return done(block(e.timeout ? 'timeout' : 'error', unsureMessage(why)), rec);
   }
   const rv = { ...rec, verdict: v.verdict, score: v.score };
-  if (v.verdict === 'stop') return done(block(v.source, stopMessage(`${v.reason}${note}`, v.handoff)), rv);
+  // Fail closed means refused: a stop, or any clearance breach (outside reach, no assigned work, a rejected
+  // delegation, a protected item), even one the engine scored only as a warn.
+  if (v.verdict === 'stop' || v.breach) return done(block(v.source, stopMessage(`${v.reason}${note}`, v.handoff)), rv);
 
   const cat = needNodes ? await targetCategory() : null;
   let opened = null;

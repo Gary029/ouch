@@ -94,11 +94,11 @@ async function recordVerdict(issueKey, actorKind, r, { actorId = null, via = nul
   }
 }
 
-async function saveAgentVerdict({ issueKey, accountId, verdict, score, reason, atMs, nodes = null, handoff = null, inputsHash = null }) {
+async function saveAgentVerdict({ issueKey, accountId, verdict, score, reason, atMs, nodes = null, handoff = null, inputsHash = null, breach = null }) {
   await migrate();
   await sql
-    .prepare('INSERT INTO agent_verdicts (issue_key, actor_id, verdict, score, reason, at_ms, lane_nodes, handoff, inputs_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bindParams(issueKey, accountId, verdict, score, reason, atMs, nodes ? JSON.stringify(nodes) : null, handoff || null, inputsHash)
+    .prepare('INSERT INTO agent_verdicts (issue_key, actor_id, verdict, score, reason, at_ms, lane_nodes, handoff, inputs_hash, breach) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bindParams(issueKey, accountId, verdict, score, reason, atMs, nodes ? JSON.stringify(nodes) : null, handoff || null, inputsHash, breach == null ? null : (breach ? 1 : 0))
     .execute();
 }
 const parseJson = (v, fallback) => { try { return v == null ? fallback : JSON.parse(v); } catch { return fallback; } };
@@ -106,13 +106,13 @@ const parseJson = (v, fallback) => { try { return v == null ? fallback : JSON.pa
 async function cachedAgentVerdict({ issueKey, accountId }) {
   await migrate();
   const { rows } = await sql
-    .prepare('SELECT verdict, score, reason, at_ms, lane_nodes, handoff, inputs_hash FROM agent_verdicts WHERE issue_key = ? AND actor_id = ? ORDER BY at_ms DESC, id DESC LIMIT 1')
+    .prepare('SELECT verdict, score, reason, at_ms, lane_nodes, handoff, inputs_hash, breach FROM agent_verdicts WHERE issue_key = ? AND actor_id = ? ORDER BY at_ms DESC, id DESC LIMIT 1')
     .bindParams(issueKey, accountId)
     .execute();
   const r = rows?.[0];
   if (!r) return null;
   const nodes = parseJson(r.lane_nodes, null);
-  return { verdict: r.verdict, score: Number(r.score), reason: r.reason, atMs: Number(r.at_ms), nodes: Array.isArray(nodes) ? nodes : null, handoff: r.handoff || '', inputsHash: r.inputs_hash ?? null };
+  return { verdict: r.verdict, score: Number(r.score), reason: r.reason, atMs: Number(r.at_ms), nodes: Array.isArray(nodes) ? nodes : null, handoff: r.handoff || '', inputsHash: r.inputs_hash ?? null, breach: r.breach == null ? null : Number(r.breach) === 1 };
 }
 
 // ---------- approvals (Forge SQL): written only by the panel's approval resolver ----------
@@ -413,9 +413,11 @@ export async function walker(event) {
   // any pause is cached: the validator checks the pause itself, so a resume takes effect at once.
   if (actor.kind === 'agent' && agentAccountId) {
     // Keys only and no display names: the validator shows these in its message.
-    const reason = rawResult.verdict === 'stop' ? stopReason(graph, rawResult) : null;
-    const handoff = rawResult.verdict === 'stop' ? handoffSentence(extras.handoff, { names: false }) : null;
-    await saveAgentVerdict({ issueKey: key, accountId: agentAccountId, verdict: rawResult.verdict, score: rawResult.score, reason, handoff, nodes: extras.laneNodes, inputsHash: verdictInputs(clearance), atMs: Date.now() })
+    // Refused by the validator on a stop or on any clearance breach (even a warn): both carry the reason.
+    const refused = rawResult.verdict === 'stop' || !!rawResult.breach;
+    const reason = refused ? stopReason(graph, rawResult, { clearance }) : null;
+    const handoff = refused ? handoffSentence(extras.handoff, { names: false }) : null;
+    await saveAgentVerdict({ issueKey: key, accountId: agentAccountId, verdict: rawResult.verdict, score: rawResult.score, reason, handoff, nodes: extras.laneNodes, inputsHash: verdictInputs(clearance), breach: !!rawResult.breach, atMs: Date.now() })
       .catch((e) => console.warn('agent verdict not cached', e.message));
   }
   // Tell open panels to re-check. Only a signal: each panel re-reads with its own user's permissions.
