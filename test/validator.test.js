@@ -103,7 +103,7 @@ test('an agent item with a stop verdict is blocked, and the message names the pa
   assert.equal(r.decision, 'blocked');
   assert.equal(r.source, 'computed');
   assert.equal(r.errorMessage, STOP_MSG);
-  assert.deepEqual(s.decisions, [{ transitionTo: '31', issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'stop', score: 55, decision: 'blocked', source: 'computed', message: r.errorMessage }]);
+  assert.deepEqual(s.decisions, [{ transitionTo: '31', issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'stop', score: 55, decision: 'blocked', source: 'computed', message: r.errorMessage, mover: 'mover:assignee' }]);
   assert.equal(s.verdicts.length, 1, 'the computed verdict is cached for a retry');
   assert.equal(s.verdicts[0].inputsHash, await hashFor(f, 'PAY-12'), 'with the hash of its inputs');
   assert.ok(f.jqls.some((q) => q.startsWith(`assignee = "${BOT.accountId}"`)), 'clearance anchored on the agent’s own assignments');
@@ -219,12 +219,14 @@ test('an agent that reassigns its item to a person and then moves it is still ch
   const s = store();
   f.setAssignee('PAY-12', BOT);
   f.reassign('PAY-12', PERSON, BOT); // the agent hands the item to a person: the changelog shows the app account
-  const r = await run(f, s, 'PAY-12', {}, BOT);
+  // Ouch knows BOT as an agent: its assignment walk recorded an agent verdict and opened a lane (index.js knownAgent).
+  const knownAgent = async (id) => id === BOT.accountId;
+  const r = await run(f, s, 'PAY-12', { knownAgent }, BOT);
   assert.equal(r.result, false, 'the move is the agent’s, whoever the assignee is');
   assert.equal(r.decision, 'blocked');
   assert.equal(s.decisions[0].accountId, BOT.accountId);
   // Its pause applies too.
-  const p = await run(f, store(), 'PAY-12', { pausedFor: async (id) => (id === BOT.accountId ? { paused: true } : null) }, BOT);
+  const p = await run(f, store(), 'PAY-12', { knownAgent, pausedFor: async (id) => (id === BOT.accountId ? { paused: true } : null) }, BOT);
   assert.equal(p.source, 'paused');
 });
 
@@ -248,7 +250,7 @@ test('an unknown mover falls back to the assignee: an agent’s item is checked,
   const logs = [];
   const agentItem = await run(f, store(), 'PAY-12', { log: (m) => logs.push(m) }, GHOST);
   assert.equal(agentItem.result, false, 'checked as the assigned agent');
-  assert.ok(logs.some((l) => /of unknown type .* checked as the assigned AI agent/.test(l)));
+  assert.ok(logs.some((l) => /an account of unknown type .* judged as the assigned AI agent/.test(l)));
   assert.equal((await run(f, store(), 'PAY-12', {}, null)).result, false, 'no user in the payload: the assignee decides');
   f.setAssignee('PAY-12', PERSON);
   const personItem = await run(f, store(), 'PAY-12', {}, GHOST);
@@ -436,4 +438,71 @@ test('a broken decision store never changes the outcome', async () => {
 test('Jira time stamps with +0700 offsets parse', () => {
   assert.equal(parseJiraTime('2026-12-16T10:00:00.000+0700'), Date.parse('2026-12-16T03:00:00.000Z'));
   assert.ok(Number.isNaN(parseJiraTime(undefined)));
+});
+
+// ---------- non-agent apps: Jira Automation, integrations ----------
+
+const AUTOMATION = { accountId: '557058:f58131cb-b67d-43c7-b30d-6b58d40bd077', displayName: 'Automation for Jira', accountType: 'app' };
+
+test('Jira Automation moving a person’s item is allowed: an app that is not an AI agent falls back to the assignee rule', async () => {
+  const f = await site();
+  f.setAssignee('PAY-12', PERSON);
+  f.issues.get('PAY-12').fields.reporter = AUTOMATION; // created by a rule: its account type is known, it is an app
+  const s = store();
+  const r = await run(f, s, 'PAY-12', {}, AUTOMATION);
+  assert.equal(r.result, true);
+  assert.equal(r.source, 'app');
+  assert.equal(s.decisions[0].mover, 'mover:automation-fallback');
+  assert.equal(f.calls.includes('GET /rest/api/3/issue/PAY-11'), false, 'no graph walk');
+});
+
+test('Jira Automation moving an agent’s item with a stop verdict is judged on the assigned agent: blocked unless approved', async () => {
+  const f = await site();
+  f.setAssignee('PAY-12', BOT);
+  f.issues.get('PAY-12').fields.reporter = AUTOMATION;
+  const s = store();
+  const r = await run(f, s, 'PAY-12', {}, AUTOMATION);
+  assert.equal(r.result, false);
+  assert.equal(r.errorMessage, STOP_MSG);
+  assert.equal(s.decisions[0].accountId, BOT.accountId, 'judged as the assigned agent');
+  assert.equal(s.decisions[0].mover, 'mover:automation-fallback');
+  assert.ok(f.jqls.some((q) => q.startsWith(`assignee = "${BOT.accountId}" AND statusCategory != Done`)), 'the assigned agent’s clearance');
+  const approvals = memApprovals();
+  await approvals.add({ issueKey: 'PAY-12', agentId: BOT.accountId, approvedBy: PERSON.accountId, atMs: T0 });
+  assert.equal((await run(f, store(), 'PAY-12', { approvalsFor: approvals.list }, AUTOMATION)).decision, 'overridden');
+});
+
+test('an unknown app with no assignments falls back to the assignee rule', async () => {
+  const f = await site();
+  const APP = { accountId: '557058:12121212-0000-0000-0000-000000000012', displayName: 'Integration', accountType: 'app' };
+  f.reassign('PAY-12', PERSON, APP); // seen in the changelog: an app, with nothing assigned
+  const s = store();
+  assert.equal((await run(f, s, 'PAY-12', {}, APP)).result, true, 'a person’s item');
+  f.setAssignee('PAY-12', BOT);
+  const r = await run(f, s, 'PAY-12', {}, APP);
+  assert.equal(r.result, false, 'an agent’s item: judged as that agent');
+  assert.equal(s.decisions.at(-1).accountId, BOT.accountId);
+  assert.deepEqual(s.decisions.map((d) => d.mover), ['mover:automation-fallback', 'mover:automation-fallback']);
+});
+
+test('admin lists: an app listed as an AI agent with no assignments fails closed; one listed as not an agent falls back', async () => {
+  const f = await site();
+  const APP = { accountId: '557058:12121212-0000-0000-0000-000000000012', displayName: 'Integration', accountType: 'app' };
+  f.setAssignee('PAY-13', PERSON); // a person's item: the person's own move always passes
+  const listedAgent = { appAccounts: async () => ({ agents: [APP.accountId], notAgents: [] }) };
+  const s = store();
+  const r = await run(f, s, 'PAY-13', listedAgent, APP);
+  assert.equal(r.result, false, 'nothing assigned: every change is outside its clearance');
+  assert.equal(s.decisions[0].accountId, APP.accountId);
+  assert.equal(s.decisions[0].mover, 'mover:admin-agent');
+  assert.equal((await run(f, store(), 'PAY-13', {}, APP)).result, true, 'not listed: it falls back to the assignee rule');
+  // Listed as not an AI agent: even an app with open assigned work falls back to the assignee rule.
+  f.setAssignee('PAY-13', OTHER_APP);
+  const notAgent = { appAccounts: async () => ({ agents: [], notAgents: [OTHER_APP.accountId] }) };
+  const s2 = store();
+  assert.equal((await run(f, s2, 'PAY-12', notAgent, OTHER_APP)).result, true, 'PAY-12 is not assigned to an agent');
+  assert.equal(s2.decisions[0].mover, 'mover:admin-not-agent-fallback');
+  assert.equal((await run(f, store(), 'PAY-12', {}, OTHER_APP)).result, false, 'without the list it is a known agent (open work)');
+  // A broken list never blocks: judged without it.
+  assert.equal((await run(f, store(), 'PAY-12', { appAccounts: async () => { throw new Error('sql down'); } }, AUTOMATION)).result, true);
 });

@@ -14,7 +14,7 @@ import { MIGRATIONS, runMigrations, once } from './migrations.js';
 import { laneDesk } from './lanes.js';
 import { handoffSentence, reviewerOf } from './handoff.js';
 import { teamworkPick, applyPick } from './teamwork.js';
-import { listActivity, setPause, getSettings, saveSettings, removeSettings, pausedFrom, PAUSED_MESSAGE } from './activity.js';
+import { listActivity, setPause, getSettings, saveSettings, removeSettings, pausedFrom, PAUSED_MESSAGE, getAppAccounts, setAppAccount, appListsFrom } from './activity.js';
 
 // Re-exported for modules that reuse Ouch's checks (for example a workflow validator).
 export { agentClearance, validKey, resolveActor, clearanceFor, runAssessment };
@@ -149,11 +149,12 @@ async function recordSimulated({ issueKey, transitionTo, actorId, decision, mess
 }
 
 // approvedBy: on an override, the account that added ouch-approved (the changelog author at decision time).
-async function recordDecision({ issueKey, transitionTo, accountId, decision, verdict, source, message, score, approvedBy }) {
+// mover: how the validator judged the account moving the item ('mover:assignee', 'mover:automation-fallback', ...).
+async function recordDecision({ issueKey, transitionTo, accountId, decision, verdict, source, message, score, approvedBy, mover }) {
   await migrate();
   await sql
-    .prepare('INSERT INTO validator_decisions (issue_key, transition_to, actor_id, decision, verdict, source, message, score, approved_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bindParams(issueKey ?? null, transitionTo ?? null, accountId ?? null, decision, verdict ?? null, source, message ?? null, Number.isFinite(score) ? score : null, approvedBy ?? null)
+    .prepare('INSERT INTO validator_decisions (issue_key, transition_to, actor_id, decision, verdict, source, message, score, approved_by, mover) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bindParams(issueKey ?? null, transitionTo ?? null, accountId ?? null, decision, verdict ?? null, source, message ?? null, Number.isFinite(score) ? score : null, approvedBy ?? null, mover ? String(mover).slice(0, 32) : null)
     .execute();
 }
 
@@ -314,7 +315,7 @@ async function readActivity({ sinceMs, limit }) {
     sql.prepare(`SELECT id, issue_key, actor_kind, actor_id, via, score, verdict, reasons, chain, UNIX_TIMESTAMP(created_at) AS ts
                  FROM verdicts WHERE created_at >= FROM_UNIXTIME(?) AND (via IS NULL OR via <> 'panel')
                  ORDER BY created_at DESC, id DESC LIMIT ${cap}`).bindParams(sinceParam(sinceMs)).execute(),
-    sql.prepare(`SELECT id, issue_key, actor_id, decision, verdict, source, message, approved_by, score, simulated_by, UNIX_TIMESTAMP(created_at) AS ts
+    sql.prepare(`SELECT id, issue_key, actor_id, decision, verdict, source, message, approved_by, score, simulated_by, mover, UNIX_TIMESTAMP(created_at) AS ts
                  FROM validator_decisions WHERE created_at >= FROM_UNIXTIME(?) AND actor_id IS NOT NULL
                  ORDER BY created_at DESC, id DESC LIMIT ${cap}`).bindParams(sinceParam(sinceMs)).execute(),
     sql.prepare(`SELECT id, account_id, action, by_account, at_ms FROM agent_pause_events WHERE at_ms >= ? ORDER BY at_ms DESC, id DESC LIMIT ${cap}`)
@@ -354,8 +355,24 @@ async function deleteSettings(scope) {
   await migrate();
   await sql.prepare('DELETE FROM clearance_settings WHERE scope = ?').bindParams(scope).execute();
 }
+// The admin's lists of app accounts that are (or are not) AI agents. Site-wide, read by the validator.
+async function readAppAccounts() {
+  await migrate();
+  return (await sql.prepare('SELECT account_id, kind, updated_by, updated_at_ms FROM app_accounts ORDER BY account_id LIMIT 500').execute()).rows || [];
+}
+async function saveAppAccount({ accountId, kind, by, atMs }) {
+  await migrate();
+  await sql.prepare(`INSERT INTO app_accounts (account_id, kind, updated_by, updated_at_ms) VALUES (?, ?, ?, ?)
+                     ON DUPLICATE KEY UPDATE kind = VALUES(kind), updated_by = VALUES(updated_by), updated_at_ms = VALUES(updated_at_ms)`)
+    .bindParams(accountId, kind, by, atMs).execute();
+}
+async function deleteAppAccount(accountId) {
+  await migrate();
+  await sql.prepare('DELETE FROM app_accounts WHERE account_id = ?').bindParams(accountId).execute();
+}
 const activityDeps = {
   jira: asUser, readActivity, readPauseEvents, recordPause, readSettings, saveSettings: writeSettings, deleteSettings,
+  readAppAccounts, saveAppAccount, deleteAppAccount,
   log: (...a) => console.error(...a),
 };
 const activityResolver = new Resolver();
@@ -364,6 +381,8 @@ activityResolver.define('setPause', (req) => setPause(req, activityDeps));
 activityResolver.define('getSettings', (req) => getSettings(req, activityDeps));
 activityResolver.define('saveSettings', (req) => saveSettings(req, activityDeps));
 activityResolver.define('removeSettings', (req) => removeSettings(req, activityDeps));
+activityResolver.define('getAppAccounts', (req) => getAppAccounts(req, activityDeps));
+activityResolver.define('setAppAccount', (req) => setAppAccount(req, activityDeps));
 export const activityResolverHandler = activityResolver.getDefinitions();
 
 // ---------- async walk with live shockwave ----------
@@ -469,6 +488,7 @@ export const validate = (payload) => validateTransition(payload, validatorJira, 
   approvalsFor: (key) => approvalStore.list(key),
   selfAccountId,
   knownAgent,
+  appAccounts: async () => appListsFrom(await readAppAccounts()),
   settingsFor: newSettingsFor(),
   lanes: newLanes(),
   budget: budgetStore,

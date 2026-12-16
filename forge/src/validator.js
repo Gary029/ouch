@@ -5,8 +5,12 @@
 // Who is moving the item decides whether it is checked (payload.user.accountId, "the accountId of the user
 // performing the transition" in the jira:workflowValidator manifest reference):
 //   - A person (accountType 'atlassian') is never blocked, on any item, even one a paused agent holds. Logged.
-//   - An app account (an AI agent) is checked as the agent doing the work, whoever the assignee is: reassigning
-//     the item to a person first does not get an agent's move through.
+//   - An app account that is an AI agent is checked as the agent doing the work, whoever the assignee is:
+//     reassigning the item to a person first does not get an agent's move through. An app is an AI agent if an
+//     admin listed it as one, it is the item's assignee, or it has open assigned work, an open lane or a recorded
+//     agent verdict. Any other app (Jira Automation, an integration) or an app an admin listed as not an AI agent
+//     falls back to the assignee rule below, so an automation rule is never judged against an empty clearance.
+//     Every decision records how the mover was judged (mover: 'mover:<rule>', validator_decisions.mover).
 //   - Ouch's own app account (selfAccountId) is the panel's "Try as an AI agent" move (panelActions.tryAgentMove):
 //     checked as an AI agent whose task is this item (the panel's agent what-if), read-only (no lane, no budget
 //     row), and not recorded here: the panel resolver records it with the person who clicked.
@@ -184,6 +188,7 @@ const DEADLINE = Symbol('deadline');
  *   approvalsFor(issueKey) -> [{ agentId, approvedBy, atMs, revokedAtMs }]  (the approvals table)
  *   selfAccountId() -> Ouch's own app account id                 (the panel's simulated agent move)
  *   knownAgent(accountId) -> boolean                              (an account Ouch has seen as an agent)
+ *   appAccounts() -> { agents: [accountId], notAgents: [accountId] }  (the admin's lists, activity page)
  *   settingsFor(projectKey) -> resolved settings                  (settings.js settingsReader)
  *   lanes   a lanes.laneDesk; without it lanes are not checked
  *   budget  { usage(day), record(row) -> id, remove(id) }; without it the budget is not checked
@@ -226,7 +231,7 @@ export async function validateTransition(payload = {}, jira, deps = {}) {
 async function decide(payload, jira, deps, ctl, record) {
   const {
     cachedVerdict = async () => null, saveVerdict = async () => {}, pausedFor = async () => null, approvalsFor = null,
-    selfAccountId = null, knownAgent = null, settingsFor, lanes = null, budget = null,
+    selfAccountId = null, knownAgent = null, appAccounts = null, settingsFor, lanes = null, budget = null,
     now = Date.now, log, timeoutMs = TIMEOUT_MS, freshMs = FRESH_MS, graphLimits = GRAPH_LIMITS,
   } = deps;
   const done = async (out, rec) => {
@@ -299,34 +304,63 @@ async function decide(payload, jira, deps, ctl, record) {
   };
   const userType = simulated ? 'app' : userId ? await typeOf(userId) : null;
 
+  // Admin lists (activity page): apps that are AI agents, and apps that are not (Jira Automation, integrations).
+  let listed = { agents: new Set(), notAgents: new Set() };
+  if (appAccounts) {
+    try { const l = await appAccounts(); listed = { agents: new Set(l?.agents || []), notAgents: new Set(l?.notAgents || []) }; } catch (e) { log(`validator: app account lists not read (${e.message}); judged without them`); }
+  }
+  const holder = assigneeApp && !listed.notAgents.has(assigneeApp) ? assigneeApp : null;
+  /** An app account with open assigned work (an AI agent's work queue), or one Ouch has already seen as an agent. */
+  const isKnownAgent = async (id) => {
+    if (knownAgent) { try { if (await knownAgent(id)) return true; } catch (e) { log(`validator: known agents not read (${e.message})`); } }
+    try {
+      const res = await jira('/rest/api/3/search/jql', { method: 'POST', body: { jql: `assignee = "${id}" AND statusCategory != Done ORDER BY updated DESC`, fields: ['summary'], maxResults: 1 } });
+      return (res.issues || []).length > 0;
+    } catch (e) { if (e?.aborted) throw e; return false; }
+  };
+
   // A move that is not an AI agent's. People are never blocked. Finishing an item releases its lanes.
-  const notAgentMove = async (source, why) => {
+  const notAgentMove = async (source, why, mover) => {
     log(`validator: ${key} moved by ${why}, allowed`);
     if (lanes) {
       try {
         if ((await lanes.open()).some((l) => l.issueKey === key) && (await targetCategory()) === 'done') await lanes.release({ issueKey: key, why: 'done' });
       } catch (e) { if (e?.aborted) throw e; log(`validator: lanes on ${key} not released (${e.message})`); }
     }
-    return done(allow(source), { issueKey: key, accountId: null });
+    return done(allow(source), { issueKey: key, accountId: null, mover: `mover:${mover}` });
   };
-  if (userType === 'atlassian') return notAgentMove('person', 'a person');
+  if (userType === 'atlassian' && !simulated) return notAgentMove('person', 'a person', 'person');
 
-  let agent;
-  if (simulated) agent = selfId;
-  else if (userType === 'app') agent = userId;
-  else if (assigneeApp) {
-    agent = assigneeApp;
-    log(`validator: the account moving ${key} is ${userId ? `of unknown type (${userType ?? 'not found'})` : 'not given'}; checked as the assigned AI agent's move`);
-  } else return notAgentMove('human', 'an account not known to be an AI agent, on an item no AI agent holds');
+  // Who the move is judged as (MOVER_RULES):
+  //   self           Ouch's own app account: the panel's simulated agent move
+  //   admin-agent    an app an admin listed as an AI agent (even with nothing assigned: then it fails closed)
+  //   assignee       the app account the item is assigned to
+  //   known-agent    an app with open assigned work, an open lane or a recorded agent verdict
+  //   *-fallback     any other mover: an app not known as an agent (Jira Automation, an integration), an app an
+  //                  admin listed as not an AI agent, or a mover whose type is unknown. The assignee rule decides:
+  //                  an item an AI agent holds is judged as that agent's move, anything else passes.
+  let agent = null;
+  let mover;
+  if (simulated) { agent = selfId; mover = 'self'; }
+  else if (userId && listed.notAgents.has(userId)) mover = 'admin-not-agent-fallback';
+  else if (userId && listed.agents.has(userId)) { agent = userId; mover = 'admin-agent'; }
+  else if (userType === 'app' && userId === assigneeApp) { agent = userId; mover = 'assignee'; }
+  else if (userType === 'app' && await isKnownAgent(userId)) { agent = userId; mover = 'known-agent'; }
+  else mover = userType === 'app' ? 'automation-fallback' : 'unknown-fallback';
+  if (!agent) {
+    if (!holder) return notAgentMove(mover === 'unknown-fallback' ? 'human' : 'app', mover === 'unknown-fallback' ? 'an account not known to be an AI agent, on an item no AI agent holds' : 'an app that is not an AI agent, on an item no AI agent holds', mover);
+    agent = holder;
+    log(`validator: ${key} moved by ${userId ? (mover === 'unknown-fallback' ? `an account of unknown type (${userType ?? 'not found'})` : 'an app that is not known as an AI agent') : 'an account not given'}; judged as the assigned AI agent's move`);
+  }
 
   ctl.agent = true;
   ctl.simulated = simulated;
-  const rec = { issueKey: key, accountId: agent };
+  const rec = { issueKey: key, accountId: agent, mover: `mover:${mover}` };
   ctl.rec = rec;
   const settings = async () => (settingsFor ? settingsFor(projectOf(key)) : builtInFor(projectOf(key)));
 
   // Kill switch: the agent moving it and the app account holding it. Unreadable: held.
-  const pauseIds = [...new Set([simulated ? null : agent, assigneeApp].filter(Boolean))];
+  const pauseIds = [...new Set([simulated ? null : agent, holder].filter(Boolean))];
   try {
     const states = await Promise.all(pauseIds.map((id) => pausedFor(id)));
     if (states.some((s) => s?.paused)) return done(block('paused', pausedMessage()), rec);
@@ -363,7 +397,7 @@ async function decide(payload, jira, deps, ctl, record) {
   if (approvalsFor) {
     let list = [];
     try { list = await approvalsFor(key); } catch (e) { log(`validator: approvals of ${key} not read (${e.message})`); }
-    const matchIds = simulated ? [selfId, assigneeApp] : [agent];
+    const matchIds = simulated ? [selfId, holder] : [agent];
     if (honouredApproval(list, { agentIds: matchIds, lastChangeMs: -Infinity })) {
       let lastChangeMs = Infinity;
       try { lastChangeMs = lastAssigneeChangeMs(await readChangelog()); } catch (e) { if (e?.aborted) throw e; log(`validator: changelog of ${key} not read (${e.message}); approval not accepted`); }

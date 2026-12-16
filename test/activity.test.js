@@ -11,6 +11,7 @@ import { memApprovals } from './memStores.js';
 import {
   ACTIVITY_MODULE, PAUSED_MESSAGE, listActivity, setPause, getSettings, saveSettings, removeSettings, parseQuery,
   toRows, filterRows, summarize, describeRow, pauseState, pausedFrom, paginate, csvCell, toCsv, oneLine, ROW_CAP, PAGE_SIZE,
+  getAppAccounts, setAppAccount, appListsFrom, MAX_APP_ACCOUNTS,
 } from '../forge/src/activity.js';
 
 const BOT = { accountId: '557058:0d1e2f3a-aaaa-bbbb-cccc-1234567890ab', displayName: 'Coding agent', accountType: 'app' };
@@ -454,4 +455,33 @@ test('oneLine picks the pause, then the clearance breach, then the first reason'
   assert.equal(oneLine([`${'x'.repeat(300)}`]).length, 200);
   assert.deepEqual(filterRows(toRows({ checks: [{ id: 1, actor_kind: 'agent', actor_id: 'a', verdict: 'stop', ts: 1 }] }), { blockedOnly: true }), []);
   assert.equal(summarize([], 90), 'Last 90 days: 0 agent checks, 0 blocked, 0 overridden by a person.');
+});
+
+// ---------- which apps are AI agents ----------
+
+test('app accounts: admins list apps that are (or are not) AI agents; ids are validated; one list per account', async () => {
+  let rows = [];
+  const deps = {
+    jira: adminJira().jira, now: () => T0, log: () => {},
+    readAppAccounts: async () => rows,
+    saveAppAccount: async ({ accountId, kind, by, atMs }) => { rows = [...rows.filter((r) => r.account_id !== accountId), { account_id: accountId, kind, updated_by: by, updated_at_ms: atMs }]; },
+    deleteAppAccount: async (id) => { rows = rows.filter((r) => r.account_id !== id); },
+  };
+  const AUTOMATION = '557058:f58131cb-b67d-43c7-b30d-6b58d40bd077';
+  assert.deepEqual(await setAppAccount(req({ accountId: AUTOMATION, kind: 'not-agent' }), deps), { ok: true, accountId: AUTOMATION, kind: 'not-agent', by: ADMIN, atMs: T0 });
+  await setAppAccount(req({ accountId: BOT.accountId, kind: 'agent' }), deps);
+  const got = await getAppAccounts(req(), deps);
+  assert.deepEqual([got.agents.map((a) => a.accountId), got.notAgents.map((a) => a.accountId), got.max], [[BOT.accountId], [AUTOMATION], MAX_APP_ACCOUNTS]);
+  assert.deepEqual(appListsFrom(rows), { agents: [BOT.accountId], notAgents: [AUTOMATION] });
+  // Moving an account to the other list, and taking it off.
+  await setAppAccount(req({ accountId: AUTOMATION, kind: 'agent' }), deps);
+  assert.deepEqual(appListsFrom(rows).notAgents, []);
+  await setAppAccount(req({ accountId: AUTOMATION, kind: null }), deps);
+  assert.deepEqual(appListsFrom(rows).agents, [BOT.accountId]);
+  for (const bad of [{ accountId: 'x" OR 1', kind: 'agent' }, { accountId: '', kind: 'agent' }, { accountId: BOT.accountId, kind: 'robot' }]) {
+    assert.equal((await setAppAccount(req(bad), deps)).ok, false, JSON.stringify(bad));
+  }
+  assert.equal((await setAppAccount(req({ accountId: BOT.accountId, kind: 'agent' }), { ...deps, jira: adminJira({ admin: false }).jira })).error, 'Only Jira admins can use this page.');
+  assert.equal((await getAppAccounts(req({}, { moduleKey: 'ouch-panel' }), deps)).ok, false);
+  assert.deepEqual(appListsFrom([{ account_id: 'bad id!', kind: 'agent' }]), { agents: [], notAgents: [] }, 'a stored id that is not valid is ignored');
 });

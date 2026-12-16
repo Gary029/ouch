@@ -136,6 +136,7 @@ export function toRows({ checks = [], decisions = [], pauses = [], lanes = [] } 
       actorKind: 'agent', actorId: d.actor_id ?? null, via: 'validator',
       outcome: d.decision, score: num(d.score), reason: decisionReason(d), approvedBy: d.approved_by ?? null, by: d.simulated_by ?? null,
       ...(d.source === 'simulated' ? { simulated: true } : {}),
+      ...(d.mover ? { mover: String(d.mover) } : {}),
     });
   }
   for (const p of pauses) {
@@ -382,5 +383,56 @@ export function removeSettings(req, deps) {
     try { scope = validScope(req.payload?.scope); } catch (e) { throw bad(e.message); }
     await deps.deleteSettings(scope);
     return { ok: true, scope };
+  }, deps.log);
+}
+
+// ---------- app accounts: which apps are AI agents ----------
+
+/** Most app accounts per list. */
+export const MAX_APP_ACCOUNTS = 50;
+export const APP_KINDS = ['agent', 'not-agent'];
+
+/** { agents: [accountId], notAgents: [accountId] } from app_accounts rows ({ account_id, kind }). */
+export function appListsFrom(rows = []) {
+  const ok = (r) => { try { validAccountId(r.account_id); return true; } catch { return false; } };
+  const valid = rows.filter(ok);
+  return { agents: valid.filter((r) => r.kind === 'agent').map((r) => r.account_id), notAgents: valid.filter((r) => r.kind === 'not-agent').map((r) => r.account_id) };
+}
+
+/**
+ * The admin's lists of app accounts: "Apps that are AI agents" and "Apps that are not AI agents".
+ * deps: jira, readAppAccounts() -> [{ account_id, kind, updated_by, updated_at_ms }]
+ * Returns { ok, agents: [{ accountId, updatedBy, updatedAtMs }], notAgents: [...], max }.
+ */
+export function getAppAccounts(req, deps) {
+  return answer(async () => {
+    await guard(req, deps.jira);
+    const rows = await deps.readAppAccounts();
+    const out = (kind) => rows.filter((r) => r.kind === kind).map((r) => ({ accountId: r.account_id, updatedBy: r.updated_by ?? null, updatedAtMs: num(r.updated_at_ms) }));
+    return { ok: true, agents: out('agent'), notAgents: out('not-agent'), max: MAX_APP_ACCOUNTS };
+  }, deps.log);
+}
+
+/**
+ * Puts an app account on a list, or takes it off. payload { accountId, kind: 'agent' | 'not-agent' | null }
+ * (null removes it). An account is on at most one list.
+ * deps: jira, readAppAccounts, saveAppAccount({ accountId, kind, by, atMs }), deleteAppAccount(accountId), now
+ */
+export function setAppAccount(req, deps) {
+  return answer(async () => {
+    const by = await guard(req, deps.jira);
+    let accountId;
+    try { accountId = validAccountId(String(req.payload?.accountId ?? '').trim()); } catch { throw bad('Not a valid Atlassian account id'); }
+    const kind = req.payload?.kind ?? null;
+    if (kind !== null && !APP_KINDS.includes(kind)) throw bad('Say whether the app is an AI agent or not');
+    if (kind === null) {
+      await deps.deleteAppAccount(accountId);
+      return { ok: true, accountId, kind: null };
+    }
+    const rows = await deps.readAppAccounts();
+    if (rows.filter((r) => r.kind === kind && r.account_id !== accountId).length >= MAX_APP_ACCOUNTS) throw bad(`At most ${MAX_APP_ACCOUNTS} apps per list`);
+    const atMs = (deps.now ?? Date.now)();
+    await deps.saveAppAccount({ accountId, kind, by, atMs });
+    return { ok: true, accountId, kind, by, atMs };
   }, deps.log);
 }

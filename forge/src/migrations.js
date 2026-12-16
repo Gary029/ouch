@@ -140,6 +140,16 @@ export const MIGRATIONS = [
   ['v022_agent_verdicts_inputs', 'ALTER TABLE agent_verdicts ADD COLUMN inputs_hash VARCHAR(64)'],
   // The person who clicked the panel's "try an AI agent move" (panelActions.tryAgentMove), on its decision row.
   ['v023_decisions_simulated_by', 'ALTER TABLE validator_decisions ADD COLUMN simulated_by VARCHAR(128)'],
+  // Admin lists of app accounts (activity page): kind 'agent' (an AI agent, checked as one even with nothing
+  // assigned) or 'not-agent' (Jira Automation, an integration: its moves fall back to the assignee rule).
+  ['v024_app_accounts', `CREATE TABLE IF NOT EXISTS app_accounts (
+       account_id VARCHAR(128) NOT NULL PRIMARY KEY,
+       kind VARCHAR(16) NOT NULL,
+       updated_by VARCHAR(128),
+       updated_at_ms BIGINT NOT NULL
+     )`],
+  // How the validator judged the account moving the item ('mover:assignee', 'mover:automation-fallback', ...).
+  ['v025_decisions_mover', 'ALTER TABLE validator_decisions ADD COLUMN mover VARCHAR(32)'],
 ];
 
 /** The errors a DDL statement gives when what it adds is already there (MySQL / TiDB 1060 and 1061). */
