@@ -12,18 +12,61 @@ modules:
       title: Ouch
       icon: resource:panel;icon.svg
 
+  jira:entityProperty:
+    - key: ouch-verdict-index
+      entityType: issue
+      propertyKey: ouchVerdict
+      values:
+        - path: verdict
+          type: string
+          searchAlias: ouchVerdict
+        - path: score
+          type: number
+          searchAlias: ouchScore
+        - path: agentVerdict
+          type: string
+          searchAlias: ouchAgentVerdict
+        - path: agentScore
+          type: number
+          searchAlias: ouchAgentScore
+        - path: breach
+          type: string
+          searchAlias: ouchBreach
+        - path: decision
+          type: string
+          searchAlias: ouchDecision
+        - path: updatedAt
+          type: date
+          searchAlias: ouchCheckedAt
+
+  jira:issueContext:
+    - key: ouch-badge
+      resource: badge
+      title: Ouch
+      label: Ouch
+      icon: resource:badge;icon.svg
+      status:
+        type: lozenge
+        value:
+          label: Not checked
+          type: default
+      dynamicProperties:
+        function: badge-status
+
   jira:adminPage:
     - key: ouch-admin
       resource: admin
       resolver:
         function: admin-resolver
-      title: Ouch demo data
+      title: 'Ouch: get started'
+      icon: resource:admin;icon.svg
       useAsGetStarted: true
     - key: ouch-activity
       resource: activity
       resolver:
         function: activity-resolver
-      title: Ouch agent activity
+      title: 'Ouch: agents'
+      icon: resource:activity;icon.svg
 
   action:
     - key: check-change
@@ -188,12 +231,13 @@ modules:
   rovo:agent:
     - key: ouch-agent
       name: Ouch
+      icon: resource:panel;icon.svg
       description: Checks who and what a change will hit before a human or an AI agent makes it.
       prompt: resource:prompts;agent.md
       conversationStarters:
-        - Who will say ouch if I change this work item?
-        - Is this change inside my clearance?
-        - Give me the context pack for this work item
+        - What would changing this work item break?
+        - Can an AI agent safely change PAY-12?
+        - What should I know before I start on this?
       actions:
         - check-change
         - context-pack
@@ -223,8 +267,11 @@ modules:
     - key: ouch-on-issue-change
       function: on-change
       events:
+        - avi:jira:created:issue
         - avi:jira:assigned:issue
         - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
 
   consumer:
     - key: ouch-walker
@@ -248,6 +295,8 @@ modules:
       engine: mysql
 
   function:
+    - key: badge-status
+      handler: badge.status
     - key: resolver
       handler: index.resolverHandler
     - key: admin-resolver
@@ -279,6 +328,8 @@ resources:
     path: static/admin/build
   - key: activity
     path: static/activity/build
+  - key: badge
+    path: static/badge/build
   - key: prompts
     path: prompts
 

@@ -1,5 +1,5 @@
 // Fake @forge/bridge for the panel UI harness: runs the real engine on the demo workspace, or a stress case.
-// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent|agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition|twg
+// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent|agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition|twg|admin|paused|pausednotadmin
 import { Graph, assess } from '../../engine/index.js';
 import demo from '../../data/demo-workspace.json';
 
@@ -125,6 +125,11 @@ function fixture(kind) {
   // Lanes: another AI agent (Triage agent, on pay305) holds a lane over Payments API and Checkout.
   if (LANE_CASES.has(CASE)) return lanes(kind);
   if (CASE === 'unknown') return { ...real(kind), verdict: 'review' };
+  // The assigned agent is paused: its what-if is a stop that says so.
+  if (PAUSE_CASES.has(CASE) && kind === 'agent' && paused) {
+    const d = real(kind);
+    return { ...d, verdict: 'stop', paused: 'Ouch: this agent is paused by an admin', reasons: ['Ouch: this agent is paused by an admin.', ...d.reasons] };
+  }
   if (CASE === 'error') throw new Error('Ouch cannot open PAYMENTS-301: it does not exist or you cannot see it');
   return real(kind);
 }
@@ -133,6 +138,19 @@ function fixture(kind) {
 // account (approval refused). ?case=noperm: Jira 403 on the label edit. ?case=noreviewer: no hand-to.
 // ?case=slow: actions take 600 ms, so the disabled state can be seen.
 let approved = false;
+// The kill switch. ?case=admin: assigned to an agent, the user is a Jira admin. ?case=paused: that agent is paused
+// (admin). ?case=pausednotadmin: paused, the user is not an admin.
+const PAUSE_CASES = new Set(['admin', 'paused', 'pausednotadmin']);
+let paused = CASE === 'paused' || CASE === 'pausednotadmin';
+const ADMIN = CASE === 'admin' || CASE === 'paused';
+function pause(action) {
+  if (action === 'status') return { ok: true, admin: ADMIN, assignedToAgent: CASE === 'assigned' || PAUSE_CASES.has(CASE), paused };
+  if (!ADMIN) return { ok: false, error: 'Only Jira admins can pause or resume an AI agent.' };
+  const want = action === 'pause';
+  const changed = paused !== want;
+  paused = want;
+  return { ok: true, paused, changed };
+}
 // Try an AI agent move. ?case=agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition
 let movedByOuch = false;
 function agentMove(action) {
@@ -153,8 +171,9 @@ const calls = (window.__ouchCalls = []);
 async function action(name, payload) {
   await new Promise((r) => setTimeout(r, CASE === 'slow' ? 600 : 80));
   if (name === 'tryAgentMove') return agentMove(payload.action);
+  if (name === 'agentPause') return pause(payload.action);
   if (name === 'askReview') return { ok: true, reviewer: 'Dewi Lestari', mentioned: true };
-  if (payload.action === 'status') return { ok: true, approved, assignedToAgent: CASE === 'assigned' };
+  if (payload.action === 'status') return { ok: true, approved, assignedToAgent: CASE === 'assigned' || PAUSE_CASES.has(CASE) };
   if (CASE === 'appcaller') return { ok: false, error: 'An AI agent cannot approve its own changes. A person has to approve this work item.' };
   if (CASE === 'noperm') return { ok: false, error: 'You need permission to edit this work item to approve it.' };
   approved = payload.action === 'approve';
@@ -163,7 +182,7 @@ async function action(name, payload) {
 
 export async function invoke(name, payload = {}) {
   calls.push({ name, ...payload });
-  if (name === 'askReview' || name === 'approval' || name === 'tryAgentMove') return action(name, payload);
+  if (name === 'askReview' || name === 'approval' || name === 'tryAgentMove' || name === 'agentPause') return action(name, payload);
   await new Promise((r) => setTimeout(r, 50));
   const d = fixture(payload.actorKind);
   return CASE === 'noreviewer' ? { ...d, handTo: null } : d;

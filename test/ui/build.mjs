@@ -32,6 +32,19 @@ await esbuild.build({
 const activity = readFileSync(join(root, 'forge', 'static', 'activity', 'build', 'index.html'), 'utf8');
 if (!activity.includes('<script src="main.js"></script>')) throw new Error('activity index.html no longer loads main.js; update test/ui/build.mjs');
 writeFileSync(join(out, 'activity.html'), activity.replace('<script src="main.js"></script>', '<script type="module" src="activity.js"></script>'));
+await esbuild.build({
+  entryPoints: [join(here, 'admin-entry.js')],
+  bundle: true,
+  format: 'esm',
+  target: 'es2022',
+  outfile: join(out, 'admin.js'),
+  alias: { '@forge/bridge': join(here, 'admin-bridge.js') },
+  nodePaths: [join(root, 'forge', 'node_modules')],
+  logLevel: 'warning',
+});
+const admin = readFileSync(join(root, 'forge', 'static', 'admin', 'build', 'index.html'), 'utf8');
+if (!admin.includes('<script src="main.js"></script>')) throw new Error('admin index.html no longer loads main.js; update test/ui/build.mjs');
+writeFileSync(join(out, 'admin.html'), admin.replace('<script src="main.js"></script>', '<script type="module" src="admin.js"></script>'));
 const page = readFileSync(join(root, 'forge', 'static', 'panel', 'build', 'index.html'), 'utf8');
 if (!page.includes('<script src="main.js"></script>')) throw new Error('panel index.html no longer loads main.js; update test/ui/build.mjs');
 writeFileSync(join(out, 'index.html'), page.replace('<script src="main.js"></script>', '<script type="module" src="harness.js"></script>'));

@@ -90,16 +90,19 @@ export function parseJiraTime(s) {
   return Date.parse(String(s).replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
 }
 
-/** How a person lets a held agent change through. */
-export const APPROVE_HINT = 'A person can approve it in the Ouch panel on this work item.';
-/** extra: an optional sentence after the hint (the handoff); the hint is never cut for it. */
-export const stopMessage = (why, extra = '') => {
-  const head = cut(`Ouch stopped this: ${why}.`, MAX_MESSAGE - APPROVE_HINT.length - 1);
-  return cut(`${head} ${APPROVE_HINT}${extra ? ` ${extra}` : ''}`, MAX_MESSAGE);
+/** How a person lets a held agent change through, naming the work item (activity.js HINT_RE and budget.js match it). */
+export const approveHint = (key) => `Approve it in the Ouch panel on ${KEY_RE.test(String(key ?? '')) ? key : 'this work item'}.`;
+/** The hint without a key. */
+export const APPROVE_HINT = approveHint(null);
+/** extra: an optional sentence after the hint (the handoff); the hint is never cut for it. key: the work item. */
+export const stopMessage = (why, extra = '', key = null) => {
+  const hint = approveHint(key);
+  const head = cut(`Ouch stopped this: ${why}.`, MAX_MESSAGE - hint.length - 1);
+  return cut(`${head} ${hint}${extra ? ` ${extra}` : ''}`, MAX_MESSAGE);
 };
-export const pausedMessage = () => `${PAUSED_MESSAGE}. A Jira admin can resume it on the Ouch agent activity page (Apps).`;
-export const pauseUnreadableMessage = () => 'Ouch couldn\'t read whether this AI agent is paused, so its move is held. Try again shortly; a Jira admin can check the Ouch agent activity page (Apps).';
-export const unsureMessage = (why) => cut(`Ouch couldn't check this change (${why}), so an AI agent's work item is held. ${APPROVE_HINT}`, MAX_MESSAGE);
+export const pausedMessage = () => `${PAUSED_MESSAGE}. A Jira admin can resume it on the Ouch: agents page (Jira settings, Apps).`;
+export const pauseUnreadableMessage = () => 'Ouch couldn\'t read whether this AI agent is paused, so its move is held. Try again shortly; a Jira admin can check the Ouch: agents page (Jira settings, Apps).';
+export const unsureMessage = (why, key = null) => cut(`Ouch couldn't check this change (${why}), so an AI agent's work item is held. ${approveHint(key)}`, MAX_MESSAGE);
 
 /**
  * Why an agent's move is refused (a stop verdict, or any clearance breach), in one line, using only what is on the
@@ -248,7 +251,7 @@ export async function validateTransition(payload = {}, jira, deps = {}) {
   ctl.aborted = true;
   const why = first === DEADLINE ? `the check took longer than ${Math.round(deadlineMs / 1000)} s` : 'the check failed';
   const out = ctl.agent
-    ? { result: false, errorMessage: unsureMessage(why), decision: 'blocked', source: first === DEADLINE ? 'deadline' : 'error' }
+    ? { result: false, errorMessage: unsureMessage(why, ctl.rec.issueKey), decision: 'blocked', source: first === DEADLINE ? 'deadline' : 'error' }
     : { result: true, decision: 'allowed', source: first === DEADLINE ? 'deadline' : 'error' };
   log(`validator: ${ctl.rec.issueKey ?? 'a work item'}: ${why}; ${out.result ? 'allowed (not known to be an agent’s move)' : 'held (an agent’s move)'}`);
   await record(out, ctl.rec);
@@ -537,12 +540,12 @@ async function decide(payload, jira, deps, ctl, record) {
     if (e?.aborted && ctl.aborted) throw e;
     log(`validator: assessment of ${key} failed: ${e.message}`);
     const why = e.timeout ? `the check took longer than ${Math.round(timeoutMs / 1000)} s` : 'the check failed';
-    return done(block(e.timeout ? 'timeout' : 'error', unsureMessage(why)), rec);
+    return done(block(e.timeout ? 'timeout' : 'error', unsureMessage(why, key)), rec);
   }
   const rv = { ...rec, verdict: v.verdict, score: v.score };
   // Fail closed means refused: a stop, or any clearance breach (outside reach, no assigned work, a rejected
   // delegation, a protected item), even one the engine scored only as a warn.
-  if (v.verdict === 'stop' || v.breach) return done(block(v.source, stopMessage(`${v.reason}${note}`, v.handoff)), rv);
+  if (v.verdict === 'stop' || v.breach) return done(block(v.source, stopMessage(`${v.reason}${note}`, v.handoff, key)), rv);
 
   const cat = needNodes ? await targetCategory() : null;
   let opened = null;
@@ -564,7 +567,7 @@ async function decide(payload, jira, deps, ctl, record) {
     } catch (e) {
       log(`validator: lanes not read (${e.message})`);
       await dropOpened();
-      return done(block('error', unsureMessage('the lane registry could not be read')), rv);
+      return done(block('error', unsureMessage('the lane registry could not be read', key)), rv);
     }
     const holding = open.filter((l) => l.agentId === agent || blocksAgents(l));
     const { own, collision } = collisionFor({ nodes: v.nodes || [], lanes: holding, nowMs: now(), agentIds: [agent], laneItem: key, issueKey: key });
@@ -584,7 +587,7 @@ async function decide(payload, jira, deps, ctl, record) {
     } catch (e) {
       log(`validator: budget not read or reserved (${e.message})`);
       await dropOpened();
-      return done(block('error', unsureMessage('the daily budget could not be read')), rv);
+      return done(block('error', unsureMessage('the daily budget could not be read', key)), rv);
     }
     if (r.over) {
       await dropOpened();

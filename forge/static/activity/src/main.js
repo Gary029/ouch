@@ -1,5 +1,6 @@
 import { invoke, view, router } from '@forge/bridge';
-import { toCsv } from '../../../src/activityView.js';
+import { toCsv, displayWhat } from '../../../src/activityView.js';
+import { SCOPE_PRESETS, scopeOf } from '../../../src/settings.js';
 
 // Let the --ds tokens follow the user's Jira theme (light or dark).
 view.theme?.enable?.().catch?.(() => {});
@@ -14,7 +15,18 @@ const fmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle:
 const when = (ms) => (Number.isFinite(ms) ? el('time', { dateTime: new Date(ms).toISOString(), textContent: fmt.format(ms) }) : '');
 const say = (node, text, kind = '') => { node.className = `msg ${kind}`; node.textContent = text; };
 const profile = (id, label) => (id
-  ? el('button', { type: 'button', className: 'link', textContent: label, title: `Open the Atlassian profile of ${id}`, onclick: () => router.open(`/jira/people/${encodeURIComponent(id)}`) })
+  ? el('button', { type: 'button', className: 'link profile', textContent: label, title: `Open the Atlassian profile of ${id}`, onclick: () => router.open(`/jira/people/${encodeURIComponent(id)}`) })
+  : document.createTextNode(label));
+// A work item key opens the work item (its Ouch panel is where a person approves); anything else stays text.
+const KEY_RE = /^[A-Z][A-Z0-9_]{0,9}-\d{1,9}$/;
+const openItem = (key) => router.navigate?.(`/browse/${encodeURIComponent(key)}`)?.catch?.(() => {});
+const itemLink = (key, label = key) => (KEY_RE.test(key)
+  ? el('button', { type: 'button', className: 'link key', textContent: label, title: `Open ${key}`, onclick: () => openItem(key) })
+  : document.createTextNode(label));
+// An agent's (or person's) name sets the Agent filter of the log.
+const ACCOUNT_OK = /^[A-Za-z0-9:_-]{1,128}$/;
+const whoButton = (id, label) => (id && ACCOUNT_OK.test(id)
+  ? el('button', { type: 'button', className: 'link who', textContent: label, title: `Show only ${label} in the log`, onclick: () => showAgent(id, label) })
   : document.createTextNode(label));
 
 const state = { page: 1, settings: null, apps: null, loadSeq: 0, pausing: false, savingApp: false, savingSettings: false };
@@ -61,7 +73,7 @@ function splitChain(r) {
 const tidy = (s) => String(s ?? '').replace(/(\d+) hop\(s\)/g, (_, n) => `${n} ${n === '1' ? 'hop' : 'hops'}`);
 
 function rowFor(r) {
-  const parts = splitChain(r);
+  const parts = splitChain({ ...r, what: displayWhat(r) });
   const what = el('td', { className: 'what' }, el('span', { className: outcomeClass(r), textContent: parts.what }));
   if (parts.chain) what.append(el('span', { className: 'chain', textContent: `Delegated: ${parts.chain}` }));
   if (r.approvedBy) what.append(document.createTextNode(' '), profile(r.approvedBy, '(approver profile)'));
@@ -69,8 +81,8 @@ function rowFor(r) {
   if (r.by && r.kind === 'validator' && / tried by /.test(parts.what)) what.append(document.createTextNode(' '), profile(r.by, '(tester profile)'));
   return el('tr', {},
     el('td', { className: 'when' }, when(r.atMs)),
-    el('td', { className: 'mono' }, r.issueKey || ''),
-    el('td', { className: 'actor' }, profile(r.actorId, r.actor)),
+    el('td', { className: 'key' }, itemLink(r.issueKey || '')),
+    el('td', { className: 'actor' }, whoButton(r.actorId, r.actor)),
     what,
     el('td', { className: 'num', textContent: r.score ?? '' }),
     el('td', { className: 'reason', textContent: tidy(r.reason) }));
@@ -92,9 +104,8 @@ function fillAgents(agents, chosen) {
 
   const body = $('agentRows');
   body.replaceChildren(...agents.map((a) => el('tr', {},
-    el('td', {}, agentLabel(a)),
-    el('td', { className: 'mono', textContent: a.accountId }),
-    el('td', {}, el('span', { className: a.paused ? 'paused' : '', textContent: a.paused ? 'Paused' : 'Active' })),
+    el('td', { title: a.accountId }, whoButton(a.accountId, agentLabel(a))),
+    el('td', {}, el('span', { className: `chip ${a.paused ? 'paused' : 'active'}`, textContent: a.paused ? 'Paused' : 'Active' })),
     el('td', {}, (() => {
       const text = a.person ? (a.paused ? PERSON_RESUME : PERSON_PAUSE) : a.paused ? 'Resume' : 'Pause';
       const b = el('button', { type: 'button', textContent: text, disabled: state.pausing, onclick: () => pause(a.accountId, !a.paused, a.person ? a.name || 'this person' : a.name, a.person) });
@@ -103,6 +114,38 @@ function fillAgents(agents, chosen) {
       return b;
     })()))));
   $('agentsTable').hidden = agents.length === 0;
+  $('personHint').hidden = !agents.some((a) => a.person);
+}
+
+/** Clicking a name: the log shows only that account, from the first page. */
+function showAgent(id, label) {
+  const sel = $('agent');
+  if (![...sel.options].some((o) => o.value === id)) sel.append(el('option', { value: id, textContent: label }));
+  sel.value = id;
+  reloadFromFirst();
+  $('logTitle').scrollIntoView?.({ block: 'start' });
+  sel.focus();
+}
+
+// ---------- needs attention ----------
+
+function attentionItem(r) {
+  const key = KEY_RE.test(r.issueKey) ? r.issueKey : '';
+  return el('li', {},
+    el('div', { className: 'main' },
+      el('span', { className: 'line' },
+        key ? itemLink(key) : document.createTextNode(r.issueKey || 'A work item'),
+        el('span', { className: 'blocked', textContent: r.simulated ? 'Stopped (simulated)' : 'Stopped' }),
+        whoButton(r.actorId, r.actor),
+        el('span', { className: 'sub' }, when(r.atMs))),
+      r.reason ? el('span', { className: 'why', textContent: tidy(r.reason) }) : null),
+    key ? el('button', { type: 'button', textContent: `Approve on ${key}`, title: `Open ${key}: Approve is in its Ouch panel`, onclick: () => openItem(key) }) : null);
+}
+
+function fillAttention(list) {
+  $('attention').replaceChildren(...list.map(attentionItem));
+  $('attention').hidden = list.length === 0;
+  $('attnEmpty').hidden = list.length !== 0;
 }
 
 /** The activity reply, checked: rows and agents with the fields the page reads, or a BadReply. */
@@ -117,9 +160,12 @@ function activityReply(r) {
     accountId: a.accountId, name: typeof a.name === 'string' ? a.name : null, paused: a.paused === true,
     person: a.person === true, label: typeof a.label === 'string' && a.label ? a.label : null,
   }));
+  const attention = (arr(r.attention) || []).filter(obj).map((x) => ({
+    issueKey: strOr(x.issueKey), actor: strOr(x.actor, 'AI agent'), actorId: strOr(x.actorId) || null, reason: strOr(x.reason), atMs: finOr(x.atMs), simulated: x.simulated === true,
+  }));
   const page = Math.max(1, Math.trunc(finOr(r.page, 1)));
   const pages = Math.max(page, Math.trunc(finOr(r.pages, 1)));
-  return { rows: out, agents, page, pages, total: Math.max(out.length, Math.trunc(finOr(r.total, out.length))), summary: strOr(r.summary), truncated: r.truncated === true, agent: typeof r.agent === 'string' ? r.agent : '' };
+  return { rows: out, agents, attention, page, pages, total: Math.max(out.length, Math.trunc(finOr(r.total, out.length))), summary: strOr(r.summary), truncated: r.truncated === true, agent: typeof r.agent === 'string' ? r.agent : '' };
 }
 
 async function load() {
@@ -149,12 +195,15 @@ async function load() {
     $('next').disabled = v.page >= v.pages;
     $('export').disabled = v.total === 0;
     fillAgents(v.agents, v.agent);
+    fillAttention(v.attention);
   } catch (e) {
     if (!e.shown) console.error('Ouch activity page: could not use the activity reply', e);
     say($('listMsg'), e.shown ? e.message : 'Could not read the activity. Try again.', 'err');
     $('summary').textContent = '';
     $('table').hidden = true;
     $('pager').hidden = true;
+    $('attention').hidden = true;
+    $('attnEmpty').hidden = true;
   }
   // After Pause/Resume the agent rows are rebuilt: keep focus on the same agent's button.
   if (keep || state.focusAccount) {
@@ -331,14 +380,38 @@ const budgetText = (s) => {
   return a || b ? [a, b].filter(Boolean).join(', ') : 'Off';
 };
 
+// Scope: reach and guard distance as one choice (settings.js SCOPE_PRESETS; Standard is the built-in clearance).
+const SCOPE_TEXT = { tight: 'Tight', standard: 'Standard', wide: 'Wide' };
+const SCOPE_HINT = {
+  tight: 'Only the work items an agent was given. A protected item up to 3 links away stops the change.',
+  standard: 'Its work items and their direct links. A protected item up to 2 links away stops the change.',
+  wide: 'Up to 2 links from its work items. Only a directly linked protected item stops the change.',
+  custom: 'Saved with values that match no preset. Pick a scope to replace them.',
+};
+const scopeValue = (reach, guardHops) => `${reach}:${guardHops}`;
+const scopeName = (s) => {
+  const k = scopeOf(s);
+  return k === 'custom' ? `Custom (reach ${s.reach ?? '?'}, guard ${s.guardHops ?? '?'})` : SCOPE_TEXT[k];
+};
+/** Fills a Scope select with the presets, plus the saved custom values (kept as they are) if s has them. */
+function scopeOptions(select, s) {
+  const opts = Object.entries(SCOPE_PRESETS).map(([k, p]) => el('option', { value: scopeValue(p.reach, p.guardHops), textContent: SCOPE_TEXT[k] }));
+  if (s && scopeOf(s) === 'custom' && s.reach != null && s.guardHops != null) opts.push(el('option', { value: scopeValue(s.reach, s.guardHops), textContent: scopeName(s) }));
+  select.replaceChildren(...opts);
+  select.value = s && s.reach != null && s.guardHops != null ? scopeValue(s.reach, s.guardHops) : scopeValue(SCOPE_PRESETS.standard.reach, SCOPE_PRESETS.standard.guardHops);
+}
+/** { reach, guardHops } from a Scope select's value ("reach:guard"); the server checks the ranges. */
+const scopeFrom = (select) => {
+  const [reach, guardHops] = String(select.value).split(':').map(Number);
+  return { reach, guardHops };
+};
+
 function settingsRow(label, s, scope, removable) {
   return el('tr', {},
     el('th', { scope: 'row', textContent: label }),
-    labelled(el('td', { className: 'num', textContent: s.reach }), 'Reach'),
-    labelled(el('td', { className: 'num', textContent: s.guardHops }), 'Guard distance'),
+    labelled(el('td', { textContent: scopeName(s) }), 'Scope'),
     labelled(el('td', { textContent: typesText(s.denyTypes) }), 'Protects'),
     labelled(el('td', { textContent: budgetText(s) }), 'Daily budget'),
-    labelled(el('td', { textContent: s.hubCap ? 'Count less' : 'Off' }), 'Big components'),
     labelled(el('td', { className: 'when' }, s.updatedAtMs ? when(s.updatedAtMs) : 'Built in'), 'Last changed'),
     el('td', {},
       el('button', { type: 'button', className: 'link', textContent: 'Edit', onclick: () => edit(scope, s) }),
@@ -347,12 +420,10 @@ function settingsRow(label, s, scope, removable) {
 
 function edit(scope, s) {
   $('sProject').value = scope === '*' ? '' : scope;
-  if (s.reach != null) $('sReach').value = String(s.reach);
-  if (s.guardHops != null) $('sGuard').value = String(s.guardHops);
+  scopeOptions($('sScope'), s);
   for (const box of $('sTypes').querySelectorAll('input')) box.checked = s.denyTypes.includes(box.value);
   $('sService').value = String(s.maxServiceChanges ?? 0);
   $('sHighRisk').value = String(s.maxHighRisk ?? 0);
-  $('sHubCap').checked = s.hubCap === true;
   $('sProject').focus();
 }
 
@@ -382,6 +453,10 @@ function settingsReply(r) {
 
 function renderSettings(r) {
   state.settings = r;
+  // The quick Scope control edits the default for all projects (else the built-in one).
+  const all = r.default || r.builtIn;
+  scopeOptions($('scopeQuick'), all);
+  showScopeHint();
   const rows = [];
   if (r.default) rows.push(settingsRow('All projects (default)', r.default, '*', true));
   else rows.push(settingsRow('All projects (built in)', r.builtIn, '*', false));
@@ -389,10 +464,13 @@ function renderSettings(r) {
   $('settingsRows').replaceChildren(...rows);
 }
 
+function showScopeHint() {
+  const { reach, guardHops } = scopeFrom($('scopeQuick'));
+  $('scopeHint').textContent = SCOPE_HINT[scopeOf({ reach, guardHops })];
+}
+$('scopeQuick').addEventListener('change', showScopeHint);
+
 function buildForm(r) {
-  const opts = ([lo, hi]) => Array.from({ length: hi - lo + 1 }, (_, i) => el('option', { value: String(lo + i), textContent: String(lo + i) }));
-  $('sReach').replaceChildren(...opts(r.reachRange));
-  $('sGuard').replaceChildren(...opts(r.guardRange));
   const range = (input, rr) => { if (Array.isArray(rr)) { input.min = String(rr[0]); input.max = String(rr[1]); } };
   range($('sService'), r.serviceBudgetRange);
   range($('sHighRisk'), r.highRiskBudgetRange);
@@ -416,6 +494,8 @@ async function loadSettings(first = false) {
     if (first) {
       $('settingsForm').hidden = true;
       $('settingsTable').hidden = true;
+      $('scopeForm').hidden = true;
+      $('scopeHint').hidden = true;
     }
     return say($('settingsMsg'), r?.ok === true ? 'Could not read the settings. Try again.' : errOf(r, 'Could not load the settings.'), 'err');
   }
@@ -435,12 +515,11 @@ $('settingsForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (state.savingSettings) return;
   const project = $('sProject').value.trim();
+  // No hub cap here: the server keeps the saved value (else the built-in one, off).
   const payload = {
     scope: project || '*',
-    reach: Number($('sReach').value),
-    guardHops: Number($('sGuard').value),
+    ...scopeFrom($('sScope')),
     denyTypes: [...$('sTypes').querySelectorAll('input:checked')].map((b) => b.value),
-    hubCap: $('sHubCap').checked,
   };
   // Whole numbers inside the range only; say which field is wrong instead of letting the server guess.
   for (const [id, field, label] of [['sService', 'maxServiceChanges', 'Agent changes per service per day'], ['sHighRisk', 'maxHighRisk', 'High-risk items per agent per day']]) {
@@ -464,6 +543,23 @@ $('settingsForm').addEventListener('submit', async (e) => {
   submit.disabled = false;
   if (r?.ok !== true) return say($('settingsMsg'), errOf(r, 'Could not save the settings.'), 'err');
   say($('settingsMsg'), typeof r.text === 'string' ? `Saved: ${r.text}.` : 'Saved.', 'ok');
+  loadSettings();
+});
+
+// The quick Scope: the default for all projects, with its protected types and budgets as they are.
+$('scopeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (state.savingSettings || !state.settings) return;
+  const all = state.settings.default || state.settings.builtIn;
+  const submit = $('scopeForm').querySelector('button[type=submit]');
+  state.savingSettings = true;
+  submit.disabled = true;
+  let r;
+  try { r = await call('saveSettings', { scope: '*', ...scopeFrom($('scopeQuick')), denyTypes: all.denyTypes }); } catch (err) { r = failed(err, 'Could not save the scope.'); }
+  state.savingSettings = false;
+  submit.disabled = false;
+  if (r?.ok !== true) return say($('scopeMsg'), errOf(r, 'Could not save the scope.'), 'err');
+  say($('scopeMsg'), `Saved: ${scopeName(r)} scope for all projects without settings of their own.`, 'ok');
   loadSettings();
 });
 

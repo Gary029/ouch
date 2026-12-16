@@ -12,8 +12,10 @@
 // not the same for every user; UTC is one clock for every agent and every replica, and the message says "today (UTC)".
 import { HIGH_RISK } from './lanes.js';
 import { budgetFields } from './settings.js';
-// How a person lets a held agent change through (the same words as validator.APPROVE_HINT).
-const APPROVE = 'A person can approve it in the Ouch panel on this work item.';
+// How a person lets a held agent change through (the same words as validator.approveHint; no import, so budget.js
+// stays free of the validator's dependencies).
+const KEY_RE = /^[A-Z][A-Z0-9_]{0,9}-\d{1,9}$/;
+const approve = (key) => `Approve it in the Ouch panel on ${KEY_RE.test(String(key ?? '')) ? key : 'this work item'}.`;
 
 const HIGH = new Set(HIGH_RISK);
 
@@ -47,7 +49,7 @@ export function overBudget({ rows = [], issueKey, agentId, nodes = [], settings,
       if (items.size >= maxServiceChanges) {
         return {
           kind: 'service', service: s, used: items.size, limit: maxServiceChanges,
-          message: `Ouch: daily budget for ${label(s)} reached (${plural(items.size, 'agent change')} today, UTC). ${APPROVE}`,
+          message: `Ouch: daily budget for ${label(s)} reached (${plural(items.size, 'agent change')} today, UTC). ${approve(issueKey)}`,
         };
       }
     }
@@ -62,7 +64,7 @@ export function overBudget({ rows = [], issueKey, agentId, nodes = [], settings,
     if (used + mine.highRisk > maxHighRisk) {
       return {
         kind: 'agent', used, adding: mine.highRisk, limit: maxHighRisk,
-        message: `Ouch: daily budget for this AI agent reached (${plural(used, 'high-risk item')} reached today, UTC, and this change adds ${mine.highRisk}; the cap is ${maxHighRisk}). ${APPROVE}`,
+        message: `Ouch: daily budget for this AI agent reached (${plural(used, 'high-risk item')} reached today, UTC, and this change adds ${mine.highRisk}; the cap is ${maxHighRisk}). ${approve(issueKey)}`,
       };
     }
   }

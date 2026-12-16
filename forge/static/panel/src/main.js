@@ -6,8 +6,8 @@ view.theme?.enable?.().catch?.(() => {});
 
 const $ = (id) => document.getElementById(id);
 const HIGH = new Set(['customer', 'incident', 'decision', 'goal']);
-const TITLE = { stop: 'Stopped', warn: 'Check before you ship', pass: 'Safe to go' };
-const REASONS_SHOWN = 5;
+const TITLE = { stop: 'Stop', warn: 'Check', pass: 'Go' };
+const REASONS_SHOWN = 3;
 // Forge's consent error: rethrown by call() so the bridge can show its consent prompt; the panel says so plainly.
 const NEEDS_AUTH = 'NEEDS_AUTHENTICATION_ERR';
 const CONSENT = 'Ouch needs your permission. Allow access when Jira asks, then try again.';
@@ -137,7 +137,7 @@ function mergeReasons(d) {
 }
 
 // One plain sentence that leads the verdict, built from the strongest reasons. The coloured title right above
-// it already says Stopped / Check before you ship, so the sentence does not repeat it.
+// it already says Stop / Check, so the sentence does not repeat it.
 const shortName = (name, type) => {
   let s = String(name ?? '').replace(/^[A-Z][A-Z0-9_]{0,9}-\d+\s+/, '');
   if (type) s = s.replace(new RegExp(`^${type}:\\s*`, 'i'), '');
@@ -156,14 +156,17 @@ function phrase(r) {
 function leadSentence(d, merged) {
   const kind = (typeof d.actor === 'string' ? d.actor : d.actor?.kind) || actorKind;
   const agent = kind === 'agent';
+  if (agent && d.paused) return 'An admin paused the AI agent on this item, so Ouch stops its changes.';
   const outside = (d.reasons || []).some((r) => String(r).startsWith('Outside clearance:')) && !(d.breach?.path?.length > 1);
   const parts = [];
+  // The lane line is folded in here: another AI agent's lane this change would reach (not once a person approved sharing it).
   if (d.collision && !d.collision.approved && agent) parts.push(`another AI agent's lane on ${keyText(d, d.collision.with?.itemKey)}`);
+  else if (!d.collision && d.lanes?.overlapping?.length) parts.push(`another AI agent's lane on ${keyText(d, otherLane(d)?.itemKey)}`);
   if (outside) parts.push('work outside its assignment');
   for (const r of merged) {
+    if (parts.length >= 2) break;
     const p = phrase(r);
     if (p && !parts.includes(p)) parts.push(p);
-    if (parts.length === 2) break;
   }
   if (!parts.length) {
     const total = Object.values(d.hitCounts || {}).reduce((a, c) => a + (c > 0 ? c : 0), 0);
@@ -256,7 +259,6 @@ motion.addEventListener?.('change', (e) => (reduce = e.matches));
 let actorKind = 'human';
 let last = null;
 let timers = [];
-let expanded = false;
 let seq = 0;
 let drawnWidth = 0;
 
@@ -411,46 +413,68 @@ function lightHop(svg, nodes, isEpicenter) {
 function verdict(d) {
   const box = $('verdict');
   const known = Object.hasOwn(TITLE, d.verdict);
+  const merged = mergeReasons(d);
+  const lane = laneLine(d);
+  // The lead sentence already names another agent's lane; the lane's own reason lines would repeat it.
+  const reasons = merged.map((r) => r.text).filter((t) => !(lane && isLaneReason(t)));
+  const lead = known && d.verdict !== 'pass' ? leadSentence(d, merged) : '';
+  const shown = reasons.slice(0, REASONS_SHOWN);
+  const total = Object.values(d.hitCounts || {}).reduce((a, c) => a + (c > 0 ? c : 0), 0);
+  box.className = known ? `verdict ${d.verdict}` : 'verdict';
+  box.innerHTML = `<div class="vt"><b class="word">${known ? TITLE[d.verdict] : 'Risk checked'}</b>${Number.isFinite(d.score) ? `<span class="score">Risk ${num.format(d.score)}/100</span>` : ''}</div>
+    ${lead ? `<p class="lead">${esc(lead)}</p>` : ''}
+    ${shown.length ? `<ul>${shown.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : total ? '' : '<p class="muted none">Nothing else depends on this work item.</p>'}`;
+  details(d, { lane, rest: reasons.slice(REASONS_SHOWN) });
+}
+
+// Everything that is not the verdict: who it was checked as, lanes, delegation, counts, the rest of the reasons,
+// the reviewer's source, an AI agent that could take it, and the score breakdown. Behind one "Details".
+function details(d, { lane = '', rest = [] } = {}) {
+  const info = $('info');
+  if (!d) {
+    info.innerHTML = '';
+    $('foot').textContent = '';
+    return;
+  }
   const counts = Object.entries(d.hitCounts || {})
     .filter(([, c]) => c > 0)
     .sort(([a], [b]) => HIGH.has(b) - HIGH.has(a))
     .map(([t, c]) => `<span class="c">${esc(count(c, t))}</span>`)
     .join(' · ');
-  const lane = laneLine(d);
-  const dele = delegationLine(d);
-  const merged = mergeReasons(d);
-  // The lane line says the overlap once; its reason lines would repeat it.
-  const reasons = merged.map((r) => r.text).filter((t) => !(lane && isLaneReason(t)));
-  const lead = known && d.verdict !== 'pass' ? leadSentence(d, merged) : '';
   const who = whoLine(d);
-  const shown = expanded ? reasons : reasons.slice(0, REASONS_SHOWN);
-  const more = reasons.length - shown.length;
+  const dele = delegationLine(d);
+  const risky = d.verdict === 'warn' || d.verdict === 'stop';
+  const src = risky && d.handTo ? SOURCE_TEXT[d.teamwork?.source] : null;
+  const ag = d.verdict === 'stop' ? d.handoff?.agent : null;
+  let agent = '';
+  if (ag) {
+    const k = keyText(d, ag.itemKey);
+    const link = KEYISH.test(k) && router?.navigate;
+    agent = `<p class="alt">An AI agent cleared for this change: ${link ? `<button type="button" class="keylink" id="handagent">${esc(k)}</button>` : esc(k)}${ag.name ? ` (${esc(ag.name)})` : ''}</p>`;
+  }
   const stale = d.stale?.length || 0;
-  box.className = known ? `verdict ${d.verdict}` : 'verdict';
-  box.innerHTML = `<div class="vt"><b>${known ? TITLE[d.verdict] : 'Risk checked'}</b>${Number.isFinite(d.score) ? `<span class="score">Risk ${num.format(d.score)}/100</span>` : ''}</div>
-    ${lead ? `<p class="lead">${esc(lead)}</p>` : ''}
-    ${who ? `<div class="muted who">${esc(who)}</div>` : ''}
+  info.innerHTML = `${who ? `<p class="muted who">${esc(who)}</p>` : ''}
     ${lane ? `<div class="lane"><span class="lanemark" aria-hidden="true"></span><span>${esc(lane)}</span></div>` : ''}
-    ${dele ? `<div class="muted dele${dele.bad ? ' bad' : ''}">${esc(dele.text)}</div>` : ''}
-    ${counts ? `<div class="muted counts">${counts}</div>` : ''}
-    ${shown.length ? `<ul>${shown.map((r) => `<li tabindex="-1">${esc(r)}</li>`).join('')}</ul>` : counts ? '' : '<div class="muted">Nothing else depends on this work item.</div>'}
-    ${more > 0 ? `<button type="button" class="more" id="more">Show ${num.format(more)} more</button>` : ''}
-    ${d.handTo && !['warn', 'stop'].includes(d.verdict) ? `<div class="hand">Hand to ${esc(d.handTo)}</div>` : ''}
-    ${stale ? `<div class="hand">${stale === 1 ? '1 item is' : `${num.format(stale)} items are`} still built on an older version of this decision</div>` : ''}`;
-  $('more')?.addEventListener('click', () => {
-    expanded = true;
-    verdict(d);
-    box.querySelectorAll('li')[REASONS_SHOWN]?.focus();
-  });
+    ${dele ? `<p class="muted dele${dele.bad ? ' bad' : ''}">${esc(dele.text)}</p>` : ''}
+    ${counts ? `<p class="muted counts">${counts}</p>` : ''}
+    ${rest.length ? `<ul class="rest">${rest.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+    ${src ? `<p class="muted src">${src}</p>` : ''}
+    ${agent}
+    ${stale ? `<p class="hand">${stale === 1 ? '1 item is' : `${num.format(stale)} items are`} still built on an older version of this decision</p>` : ''}`;
+  $('handagent')?.addEventListener('click', () => router.navigate(`/browse/${encodeURIComponent($('handagent').textContent)}`)?.catch?.(() => {}));
+  const b = d.breakdown;
+  $('foot').textContent = b ? `Score: graph ${num.format(b.base)} + incident path ${num.format(b.incidents)} + clearance ${num.format(b.breach)}` : '';
 }
 
-// ---------- actions: ask the next expert, a person's approval for an agent's item ----------
+// ---------- actions: one primary action per state ----------
 let approvalState = { approved: false, assignedToAgent: false };
+// The assigned AI agent's kill switch, and whether the signed-in user is a Jira admin (agentPause status).
+let pauseInfo = { admin: false, paused: false };
 let asked = null; // reviewer name once asked on this page
 let busy = false;
 // The action control the person last used: after a re-render, focus goes to it or its counterpart, never to body.
 let pendingFocus = null;
-const FOCUS_NEXT = { approve: ['approve', 'undo'], undo: ['undo', 'approve'], ask: ['ask'] };
+const FOCUS_NEXT = { approve: ['undo', 'approve'], undo: ['approve', 'undo'], ask: ['ask'], pause: ['resume', 'pause'], resume: ['pause', 'resume'] };
 function restoreFocus(id) {
   for (const c of FOCUS_NEXT[id] || [id]) {
     const el = $(c);
@@ -466,7 +490,7 @@ function say(text, bad = false) {
 }
 
 // Where the suggested reviewer comes from (teamwork.js resolveReviewer on the backend).
-const SOURCE_TEXT = { 'teamwork-graph': 'Suggested from recent work in Teamwork Graph', jira: 'Suggested from linked work in Jira' };
+const SOURCE_TEXT = { 'teamwork-graph': 'Reviewer suggested from recent work in Teamwork Graph', jira: 'Reviewer suggested from linked work in Jira' };
 
 function actions(d) {
   const box = $('actions');
@@ -475,33 +499,38 @@ function actions(d) {
   const risky = d && (d.verdict === 'warn' || d.verdict === 'stop');
   const name = d?.handTo ? String(d.handTo) : '';
   const short = name.length > 32 ? name.slice(0, 31) + '…' : name;
-  const canApprove = risky && (approvalState.assignedToAgent || actorKind === 'agent');
+  const assigned = approvalState.assignedToAgent;
+  const forAgent = assigned || actorKind === 'agent';
+  const canApprove = risky && forAgent;
+  const paused = !!d && forAgent && (pauseInfo.paused || !!d.paused);
+  const tryLink = actorKind === 'agent' ? '<button type="button" class="link" id="trybtn" title="Ouch\'s own app account tries to move this to In Progress, the way an AI agent would. Your own moves are never blocked.">See what Jira does</button>' : '';
+  const ask = (label) => (asked ? '<button type="button" id="ask" disabled>Review requested</button>' : `<button type="button" id="ask"${label.primary ? ' class="primary"' : ''}>${esc(label.text)}</button>`);
   const parts = [];
-  if (risky && name) {
-    parts.push(asked
-      ? `<button type="button" id="ask" disabled>Review requested</button>`
-      : `<button type="button" id="ask">Ask ${esc(short)} to review</button>`);
+  if (!d) {
+    // nothing to act on
+  } else if (paused) {
+    parts.push('<p class="state">Agent paused</p>');
+    if (pauseInfo.admin && assigned) parts.push('<button type="button" id="resume">Resume</button>');
+  } else if (canApprove && approvalState.approved) {
+    parts.push('<p class="state">Approved by you<span aria-hidden="true"> ·</span></p><button type="button" class="link" id="undo" aria-label="Undo approval">Undo</button>', tryLink);
+  } else if (canApprove) {
+    parts.push('<button type="button" id="approve" class="primary">Approve for this agent</button>');
+    if (name) parts.push(ask({ text: `Ask ${short}` }));
+    parts.push(tryLink);
+    if (pauseInfo.admin && assigned && d.verdict === 'stop') parts.push('<button type="button" class="link" id="pause">Pause this agent</button>');
+  } else if (risky && name) {
+    parts.push(ask({ text: `Ask ${short} to review`, primary: true }));
   }
-  const src = risky && name ? SOURCE_TEXT[d.teamwork?.source] : null;
-  if (src) parts.push(`<p class="src">${src}</p>`);
-  if (canApprove && !approvalState.approved) {
-    parts.push(`<button type="button" id="approve" class="primary">${approvalState.assignedToAgent ? 'Approve as a person' : 'Approve agent changes on this item'}</button>`);
-  }
-  if (canApprove && approvalState.approved) parts.push('<button type="button" id="undo">Undo approval</button>');
-  const ag = d?.verdict === 'stop' ? d.handoff?.agent : null;
-  if (ag) {
-    const k = keyText(d, ag.itemKey);
-    const link = KEYISH.test(k) && router?.navigate;
-    parts.push(`<p class="alt">or hand to the AI agent on ${link ? `<button type="button" class="more" id="handagent">${esc(k)}</button>` : esc(k)}${ag.name ? ` (${esc(ag.name)})` : ''}</p>`);
-  }
-  box.innerHTML = parts.join('');
-  box.hidden = !parts.length;
-  $('handagent')?.addEventListener('click', () => router.navigate(`/browse/${encodeURIComponent($('handagent').textContent)}`).catch?.(() => {}));
-  if (!parts.length && !busy) say('');
+  box.innerHTML = parts.filter(Boolean).join('');
+  box.hidden = !box.innerHTML;
+  if (box.hidden && !busy) say('');
   for (const b of box.querySelectorAll('button')) b.disabled = b.disabled || busy;
   $('ask')?.addEventListener('click', () => act('ask'));
   $('approve')?.addEventListener('click', () => act('approve'));
   $('undo')?.addEventListener('click', () => act('undo'));
+  $('pause')?.addEventListener('click', () => act('pause'));
+  $('resume')?.addEventListener('click', () => act('resume'));
+  $('trybtn')?.addEventListener('click', () => tryMove('move'));
   if (want && !busy) {
     restoreFocus(want);
     pendingFocus = null;
@@ -509,8 +538,8 @@ function actions(d) {
   renderTry(d);
 }
 
-// ---------- try an AI agent move: Ouch's own app account attempts the move, so Jira's validator runs ----------
-let tryState = null; // { kind: 'refused' | 'moved' | 'back' | 'error', message, to }
+// ---------- "See what Jira does": Ouch's own app account attempts the move, so Jira's validator runs ----------
+let tryState = null; // { kind: 'refused' | 'moved' | 'back' | 'error' | 'running', message, to }
 const KEY_IN_TEXT = /\b[A-Z][A-Z0-9_]{1,9}-\d+\b/g;
 /** Text with every work item key turned into a button that opens it. */
 function withKeyLinks(text) {
@@ -525,13 +554,10 @@ function withKeyLinks(text) {
   return out + esc(t.slice(at));
 }
 function renderTry(d) {
-  const box = $('trymove');
-  const show = !!d && actorKind === 'agent';
-  box.hidden = !show;
-  if (!show) return;
-  const r = tryState;
+  const box = $('tryresult');
+  const r = !!d && actorKind === 'agent' ? tryState : null;
   let result = '';
-  if (r?.kind === 'refused') result = `<div class="refused"><b>Jira refused the move</b><p>${withKeyLinks(r.message)}</p></div>`;
+  if (r?.kind === 'refused') result = `<div class="refused"><b>Stopped</b><p>${withKeyLinks(r.message)}</p></div>`;
   else if (r?.kind === 'moved') result = `<p class="moved">${withKeyLinks(r.message || `An AI agent's move${r.to ? ` to ${r.to}` : ''} went through: Ouch did not stop it.`)}</p><button type="button" id="moveback">Move back</button>`;
   else if (r?.kind === 'back') result = `<p class="moved">Moved back${r.to ? ` to ${esc(r.to)}` : ''}.</p>`;
   else if (r?.kind === 'error') result = `<p class="tryerr">${esc(r.message)}</p>`;
@@ -540,15 +566,14 @@ function renderTry(d) {
   const had = document.activeElement?.closest?.('#tryresult') ? document.activeElement : null;
   const hadId = had?.id || null;
   const hadKey = had?.dataset?.key || null;
-  $('tryresult').innerHTML = result;
-  $('trybtn').disabled = busy;
+  box.innerHTML = result;
   $('moveback')?.toggleAttribute('disabled', busy);
   $('moveback')?.addEventListener('click', () => tryMove('back'));
-  for (const k of $('tryresult').querySelectorAll('.keylink')) {
+  for (const k of box.querySelectorAll('.keylink')) {
     k.addEventListener('click', () => router.navigate(`/browse/${encodeURIComponent(k.dataset.key)}`)?.catch?.(() => {}));
   }
   if (hadId) $(hadId)?.focus();
-  else if (hadKey) $('tryresult').querySelector(`.keylink[data-key="${CSS.escape(hadKey)}"]`)?.focus();
+  else if (hadKey) box.querySelector(`.keylink[data-key="${CSS.escape(hadKey)}"]`)?.focus();
 }
 
 async function tryMove(action) {
@@ -556,7 +581,7 @@ async function tryMove(action) {
   busy = true;
   tryState = { kind: 'running', message: action === 'move' ? 'Trying the move as an AI agent…' : 'Moving it back…' };
   actions(last);
-  $('trymove').setAttribute('aria-busy', 'true');
+  $('actions').setAttribute('aria-busy', 'true');
   let rerun = false;
   try {
     const r = await call('tryAgentMove', { action });
@@ -575,34 +600,41 @@ async function tryMove(action) {
     tryState = { kind: 'error', message: e?.consent || isConsent(e) ? CONSENT : 'Could not try the move. Try again.' };
   } finally {
     busy = false;
-    $('trymove').removeAttribute('aria-busy');
+    $('actions').removeAttribute('aria-busy');
     actions(last);
     ($('moveback') || $('trybtn'))?.focus();
   }
   if (rerun) run({ keepMessage: true });
 }
-$('trybtn').addEventListener('click', () => tryMove('move'));
 
+const WORKING = { ask: 'Asking for a review…', pause: 'Pausing the agent…', resume: 'Resuming the agent…' };
 async function act(what) {
   if (busy) return;
   busy = true;
   pendingFocus = what;
   actions(last);
   $('actions').setAttribute('aria-busy', 'true');
-  say(what === 'ask' ? 'Asking for a review…' : 'Saving…');
+  say(WORKING[what] || 'Saving…');
   let rerun = false;
   try {
-    const r = what === 'ask' ? await call('askReview', { actorKind }) : await call('approval', { action: what });
+    const r = what === 'ask' ? await call('askReview', { actorKind })
+      : what === 'pause' || what === 'resume' ? await call('agentPause', { action: what })
+        : await call('approval', { action: what });
     if (r?.ok !== true) say(str(r?.error) || 'That did not work. Try again.', true);
     else if (what === 'ask') {
       const who = str(r.reviewer)?.trim();
       asked = who || true;
       say(who ? `Asked ${who} to review.` : 'Review requested.');
+    } else if (what === 'pause' || what === 'resume') {
+      pauseInfo = { ...pauseInfo, paused: r.paused === true };
+      tryState = null;
+      say(r.paused === true ? 'Agent paused. It cannot move work items until an admin resumes it.' : 'Agent resumed.');
+      rerun = true;
     } else {
       approvalState = { ...approvalState, approved: what === 'approve' };
       // A refusal (or a move) from before the approval no longer describes what an agent can do.
       tryState = null;
-      say(what === 'approve' ? 'Approved by you. An AI agent can now move this item.' : 'Approval removed. An AI agent needs a person’s approval again.');
+      say(what === 'approve' ? 'Approved. An AI agent can now move this item.' : 'Approval removed. An AI agent needs a person’s approval again.');
       rerun = true;
     }
   } catch (e) {
@@ -615,15 +647,21 @@ async function act(what) {
   if (rerun) run({ keepMessage: true });
 }
 
-async function run({ live = false, keepMessage = false } = {}) {
+function footer() {
+  $('footer').hidden = !(pauseInfo.admin && router?.navigate);
+}
+$('allact').addEventListener('click', () => router.navigate({ target: 'module', moduleKey: 'ouch-activity' })?.catch?.(() => {}));
+
+async function run({ live = false, keepMessage = false, status = null } = {}) {
   const mine = ++seq;
   $('live').textContent = 'Walking the graph…';
   if (!keepMessage && !live) say('');
   let stage = 'invoke';
   try {
-    const status = call('approval', { action: 'status' }).catch(() => null);
+    const approvalP = status ? Promise.resolve(status) : call('approval', { action: 'status' }).catch(() => null);
+    const pauseP = call('agentPause', { action: 'status' }).catch(() => null);
     const raw = await call('assess', { actorKind });
-    const st = await status;
+    const [st, ps] = await Promise.all([approvalP, pauseP]);
     // A run that is no longer the latest changes nothing, not even the approval state.
     if (mine !== seq) return;
     stage = 'render';
@@ -635,10 +673,11 @@ async function run({ live = false, keepMessage = false } = {}) {
       if (live && next.approved !== approvalState.approved) say('');
       approvalState = next;
     }
+    if (ps?.ok === true) pauseInfo = { admin: ps.admin === true, paused: ps.paused === true };
+    footer();
     if (before.verdict !== null && (before.verdict !== d.verdict || before.approved !== approvalState.approved)) tryState = null;
     last = d;
     window.__ouchLast = d;
-    expanded = false;
     verdict(d);
     actions(d);
     clearStamp();
@@ -646,8 +685,6 @@ async function run({ live = false, keepMessage = false } = {}) {
     if (v3) v3.show(d, { labels: labelSet, other: otherLane(d) });
     else draw(d);
     $('live').textContent = `${live ? 'Updated live' : 'Live'} · ${count(d.graph.nodes.length, 'node')}`;
-    const b = d.breakdown;
-    $('foot').textContent = b ? `Score: graph ${num.format(b.base)} + incident path ${num.format(b.incidents)} + clearance ${num.format(b.breach)}` : '';
   } catch (e) {
     if (mine !== seq) return;
     last = null;
@@ -656,6 +693,7 @@ async function run({ live = false, keepMessage = false } = {}) {
     showViz(false);
     v3?.clear();
     actions(null);
+    details(null);
     $('verdict').className = 'verdict';
     // A failed call shows the backend's message; a reply the panel cannot use shows a generic one (details in the console).
     let text = GENERIC;
@@ -664,15 +702,17 @@ async function run({ live = false, keepMessage = false } = {}) {
     else console.error('Ouch panel: could not use the assess reply', e);
     $('verdict').innerHTML = `<p class="err">${esc(text)}</p>`;
     $('live').textContent = '';
-    $('foot').textContent = '';
   }
 }
 
+function setView(kind) {
+  actorKind = kind;
+  $('human').setAttribute('aria-pressed', kind === 'human');
+  $('agent').setAttribute('aria-pressed', kind === 'agent');
+}
 for (const id of ['human', 'agent']) {
   $(id).addEventListener('click', () => {
-    actorKind = id;
-    $('human').setAttribute('aria-pressed', id === 'human');
-    $('agent').setAttribute('aria-pressed', id === 'agent');
+    setView(id);
     run();
   });
 }
@@ -687,7 +727,10 @@ if (!v3) new ResizeObserver(() => last && $('g').clientWidth !== drawnWidth && d
 (async () => {
   const ctx = await view.getContext().catch(() => null);
   const key = ctx?.extension?.issue?.key;
-  await run();
+  // Open in the view that matters: an item assigned to an AI agent opens as that agent's what-if.
+  const status = await call('approval', { action: 'status' }).catch(() => null);
+  if (status?.ok === true && status.assignedToAgent === true) setView('agent');
+  await run({ status });
   if (key) {
     // When an agent is assigned or the item changes, the walker publishes the new verdict here.
     realtime.subscribeGlobal(`ouch-issue-${key}`, (msg) => {

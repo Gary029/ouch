@@ -105,6 +105,14 @@ CONTRAST_JS = r'''(sel) => {
 BAD_COPY = re.compile(r'\bNaN\b|\bundefined\b|\bnull\b|Infinity|∞|\[object Object\]|is not a function|Cannot read properties|is not iterable')
 
 
+def opendet(p): p.evaluate("() => { document.getElementById('details').open = true; }")
+
+
+def view(p, kind):
+    """The Person / AI agent preview switch lives inside Details: open it, then click."""
+    opendet(p); p.click('#' + kind)
+
+
 def wait_verdict(p, timeout=10000):
     p.wait_for_selector('#verdict .vt, #verdict .err', timeout=timeout)
 
@@ -201,8 +209,9 @@ def panel_xss(b):
             p.click('#ask'); p.wait_for_timeout(300)
         if p.locator('#approve').count():
             p.click('#approve'); p.wait_for_timeout(300)
-        p.click('#agent'); wait_verdict(p); p.wait_for_timeout(1200)
+        view(p, 'agent'); wait_verdict(p); p.wait_for_timeout(1200)
         p.click('#trybtn'); p.wait_for_timeout(500)
+        opendet(p)
         keys = p.evaluate("() => [...document.querySelectorAll('.keylink')].map((k) => k.dataset.key)")
         for i in range(p.locator('.keylink').count()):
             p.locator('.keylink').nth(i).click()
@@ -216,7 +225,7 @@ def panel_xss(b):
         check(f'panel XSS {tag}: no page errors', not [e for e in errs if 'pageerror' in e], errs)
         p.context.close()
     p, errs = newpage(b, hook=XSS_ERROR)
-    p.goto(PANEL + '?nogl=1'); wait_verdict(p); p.wait_for_timeout(300)
+    p.goto(PANEL + '?nogl=1'); wait_verdict(p); p.wait_for_timeout(300); opendet(p)
     r = p.evaluate(XSS_JS)
     check('panel XSS: an error message from the backend is escaped', r['xss'] is None and not r['injected'] and r['literal'], r)
     p.context.close()
@@ -226,13 +235,13 @@ def panel_worst(b):
     for w, gl in ((560, '&nogl=1'), (320, '&nogl=1'), (300, '&nogl=1'), (300, ''), (1440, ''), (1440, '&nogl=1')):
         tag = f'{w}px {"2D" if gl else "3D"}'
         p, errs = newpage(b, w=w, hook=WORST_PANEL)
-        p.goto(PANEL + '?case=demo' + gl); wait_verdict(p); p.wait_for_timeout(1500)
+        p.goto(PANEL + '?case=demo' + gl); wait_verdict(p); p.wait_for_timeout(1500); opendet(p)
         txt = p.locator('body').inner_text()
         bad = sorted(set(BAD_COPY.findall(txt)))
         check(f'panel worst {tag}: no NaN/undefined/null/Infinity in copy', not bad, (bad, shot(p, f'panel-worst-copy-{w}{"-2d" if gl else "-3d"}') if bad else ''))
         ov = p.evaluate(OVERFLOW_JS)
         check(f'panel worst {tag}: no horizontal overflow', not ov, (ov, shot(p, f'panel-worst-overflow-{w}{"-2d" if gl else "-3d"}') if ov else ''))
-        p.click('#agent'); wait_verdict(p); p.wait_for_timeout(800)
+        view(p, 'agent'); wait_verdict(p); p.wait_for_timeout(800)
         p.click('#trybtn'); p.wait_for_timeout(400)
         ov = p.evaluate(OVERFLOW_JS)
         check(f'panel worst {tag} agent view: no horizontal overflow', not ov, (ov, shot(p, f'panel-worst-agent-overflow-{w}{"-2d" if gl else "-3d"}') if ov else ''))
@@ -302,13 +311,18 @@ def panel_failures(b):
         p.goto(PANEL + '?nogl=1'); wait_verdict(p)
         check(f'panel approval status {m}: the verdict still renders', p.locator('#verdict .vt').count() == 1, p.locator('#verdict').inner_text()[:100])
         p.context.close()
+    for m in ('error', 'auth', 'null', 'wrongtypes'):
+        p, errs = newpage(b, hook=FAIL_HOOK % (json.dumps(m), json.dumps('agentPause'), 'true'))
+        p.goto(PANEL + '?nogl=1&case=admin'); wait_verdict(p); p.wait_for_timeout(300)
+        check(f'panel agentPause status {m}: the verdict renders, no admin-only controls (fail closed)', p.locator('#verdict .vt').count() == 1 and p.locator('#pause').count() == 0 and p.locator('#footer').is_hidden() and not [e for e in errs if 'pageerror' in e], (p.locator('#actions').inner_text()[:100], errs))
+        p.context.close()
     # actions
-    for action, btn, view in (('askReview', '#ask', 'human'), ('approval', '#approve', 'human'), ('tryAgentMove', '#trybtn', 'agent')):
+    for action, btn, kind in (('askReview', '#ask', 'human'), ('approval', '#approve', 'human'), ('tryAgentMove', '#trybtn', 'agent')):
         for m in modes:
             p, errs = newpage(b, hook=FAIL_HOOK % (json.dumps(m), json.dumps(action), 'false'))
             p.goto(PANEL + '?nogl=1&case=demo'); wait_verdict(p)
-            if view == 'agent':
-                p.click('#agent'); wait_verdict(p); p.wait_for_timeout(300)
+            if kind == 'agent':
+                view(p, 'agent'); wait_verdict(p); p.wait_for_timeout(300)
             if not p.locator(btn).count():
                 check(f'panel {action} {m}: button present', False, p.locator('body').inner_text()[:200])
                 p.context.close(); continue
@@ -339,11 +353,11 @@ def panel_double_and_slow(b):
     p.goto(PANEL + '?nogl=1&case=demo'); wait_verdict(p)
     p.dblclick('#ask'); p.wait_for_timeout(1300)
     check('panel double-click ask: one invoke', calls(p, 'askReview') == 1, calls(p, 'askReview'))
-    p.click('#agent'); wait_verdict(p)
+    view(p, 'agent'); wait_verdict(p)
     p.dblclick('#trybtn'); p.wait_for_timeout(1300)
     check('panel double-click try move: one invoke', calls(p, 'tryAgentMove') == 1, calls(p, 'tryAgentMove'))
     # ask and approve at once (two different actions while one is pending)
-    p.click('#human'); wait_verdict(p); p.wait_for_timeout(200)
+    view(p, 'human'); wait_verdict(p); p.wait_for_timeout(200)
     p.context.close()
 
     # out-of-order: person -> agent (slow) -> person (fast). The last toggle must win, including the approval state.
@@ -353,17 +367,17 @@ def panel_double_and_slow(b):
       return window.__NEG_PASS; }'''
     p, errs = newpage(b, hook=ooo)
     p.goto(PANEL + '?nogl=1'); wait_verdict(p); p.wait_for_timeout(300)
-    p.click('#agent'); p.wait_for_timeout(100); p.click('#human')
+    view(p, 'agent'); p.wait_for_timeout(100); view(p, 'human')
     p.wait_for_timeout(2200)
     tag = p.evaluate('() => window.__ouchLast?.__tag')
     pressed = p.evaluate("() => document.getElementById('human').getAttribute('aria-pressed')")
-    tryhidden = p.evaluate("() => document.getElementById('trymove').hidden")
+    tryhidden = p.evaluate("() => !document.getElementById('trybtn')")
     check('panel out-of-order toggles: the last toggle (person) wins', tag == 'human3' and pressed == 'true' and tryhidden, (tag, pressed, tryhidden))
     btns = p.evaluate("() => [...document.querySelectorAll('#actions button')].map((b) => b.textContent)")
-    check('panel out-of-order toggles: approval buttons match the last run', 'Approve as a person' in btns and 'Undo approval' not in btns, btns)
+    check('panel out-of-order toggles: approval buttons match the last run', 'Approve for this agent' in btns and 'Undo' not in btns, btns)
     p.click('#ask'); p.wait_for_timeout(400)
     btns = p.evaluate("() => [...document.querySelectorAll('#actions button')].map((b) => b.textContent)")
-    check('panel out-of-order toggles: a stale approval status does not leak into the next render', 'Undo approval' not in btns, (btns, shot(p, 'panel-stale-approval')))
+    check('panel out-of-order toggles: a stale approval status does not leak into the next render', 'Undo' not in btns, (btns, shot(p, 'panel-stale-approval')))
     p.context.close()
 
 
@@ -373,8 +387,8 @@ def panel_focus_keyboard(b):
       return window.__NEG_PASS; }'''
     p, errs = newpage(b, hook=hook)
     p.goto(PANEL + '?nogl=1&case=demo'); wait_verdict(p); p.wait_for_timeout(300)
-    # keyboard only: Tab to Approve
-    p.locator('#human').focus()
+    # keyboard only: Tab to Approve (assigned to an agent, so the panel opens in the AI agent view)
+    p.locator('body').focus()
     seen = []
     for _ in range(25):
         p.keyboard.press('Tab')
@@ -400,10 +414,10 @@ def panel_focus_keyboard(b):
     # Agent view by keyboard: switch, try the move, follow a key link, move back.
     p, errs = newpage(b)
     p.goto(PANEL + '?nogl=1&case=agentmoveallowed'); wait_verdict(p)
-    p.locator('#human').focus(); p.keyboard.press('Tab'); p.keyboard.press('Enter'); wait_verdict(p); p.wait_for_timeout(300)
+    opendet(p); p.locator('#human').focus(); p.keyboard.press('Tab'); p.keyboard.press('Enter'); wait_verdict(p); p.wait_for_timeout(300)
     check('keyboard: Enter on the agent toggle switches the view and keeps focus', p.evaluate('() => document.activeElement.id') == 'agent' and p.evaluate("() => document.getElementById('agent').getAttribute('aria-pressed')") == 'true')
     for _ in range(25):
-        p.keyboard.press('Tab')
+        p.keyboard.press('Shift+Tab')  # "See what Jira does" sits in the action row, above Details
         if p.evaluate('() => document.activeElement.id') == 'trybtn':
             break
     p.keyboard.press('Enter'); p.wait_for_timeout(1200)
@@ -418,7 +432,7 @@ def panel_focus_keyboard(b):
 
     # Move back when Ouch did not move it.
     p, errs = newpage(b, hook=r'''async (n, p) => { if (n === 'tryAgentMove' && p.action === 'move') return { ok: true, refused: false, moved: true, to: 'In Progress' }; if (n === 'tryAgentMove') return { ok: false, error: 'Ouch can only move it back if Ouch moved it.' }; return window.__NEG_PASS; }''')
-    p.goto(PANEL + '?nogl=1&case=demo'); wait_verdict(p); p.click('#agent'); wait_verdict(p)
+    p.goto(PANEL + '?nogl=1&case=demo'); wait_verdict(p); view(p, 'agent'); wait_verdict(p)
     p.click('#trybtn'); p.wait_for_timeout(800); p.click('#moveback'); p.wait_for_timeout(600)
     check('move back refused when someone else moved it: error shown', 'only move it back' in p.locator('#tryresult').inner_text(), p.locator('#tryresult').inner_text())
     p.context.close()
@@ -441,9 +455,9 @@ def panel_state(b):
     p.click('#approve'); p.wait_for_timeout(600)
     p.evaluate("() => { window.__reassigned = true; window.__ouchRealtime({ phase: 'verdict' }); }"); p.wait_for_timeout(600)
     btns = p.evaluate("() => [...document.querySelectorAll('#actions button')].map((b) => b.textContent)")
-    check('approve, then reassignment pushed live: Approve is offered again', 'Approve as a person' in btns, btns)
+    check('approve, then reassignment pushed live: Approve is offered again', 'Approve for this agent' in btns, btns)
     msg = p.locator('#actmsg').inner_text()
-    check('approve, then reassignment: the old "Approved by you" message does not linger', 'Approved by you' not in msg, msg)
+    check('approve, then reassignment: the old "Approved" message does not linger', 'Approved' not in msg, msg)
     p.context.close()
     # one node, no edges; empty strings
     one = r'''async (n, p, orig) => { if (n === 'assess') { const d = await orig(); d.graph = { nodes: [{ id: d.issueKey, type: 'work', label: 'Only me', hops: 0 }], edges: [] }; d.reasons = []; d.hitCounts = {}; d.verdict = 'pass'; d.score = 0; d.breach = null; return d; } return window.__NEG_PASS; }'''
@@ -451,12 +465,12 @@ def panel_state(b):
         p, errs = newpage(b, hook=one)
         p.goto(PANEL + '?case=demo' + gl); wait_verdict(p); p.wait_for_timeout(1200)
         txt = p.locator('#verdict').inner_text()
-        check(f'graph with 1 node ({"2D" if gl else "3D"}): renders, no errors, "1 node"', not errs and '1 node' in p.locator('#live').inner_text() and 'Safe to go' in txt, (errs, p.locator('#live').inner_text()))
+        check(f'graph with 1 node ({"2D" if gl else "3D"}): renders, no errors, "1 node"', not errs and '1 node' in p.locator('#live').inner_text() and txt.strip().splitlines()[0] == 'Go', (errs, p.locator('#live').inner_text()))
         p.context.close()
     # paused agent
     paused = r'''async (n, p, orig) => { if (n === 'assess') { const d = await orig(); if (p.actorKind === 'agent') { d.verdict = 'stop'; d.reasons = ['Ouch: this agent is paused by an admin', ...d.reasons]; } return d; } return window.__NEG_PASS; }'''
     p, errs = newpage(b, hook=paused)
-    p.goto(PANEL + '?nogl=1'); wait_verdict(p); p.click('#agent'); wait_verdict(p); p.wait_for_timeout(300)
+    p.goto(PANEL + '?nogl=1'); wait_verdict(p); view(p, 'agent'); wait_verdict(p); p.wait_for_timeout(300)
     check('paused agent: the pause is the first thing said', 'paused by an admin' in p.locator('#verdict').inner_text(), p.locator('#verdict').inner_text()[:200])
     p.context.close()
     # empty / zero
@@ -484,7 +498,7 @@ def panel_perf(b):
             check(f'perf {tag}: verdict rendered in < {limit:.0f} s ({took:.2f} s)', took < limit, took)
             check(f'perf {tag}: no main-thread task > 1 s (longest {longest} ms)', longest <= 1000, longest)
             if n == 250:
-                p.click('#agent'); t = time.time(); wait_verdict(p); p.wait_for_function("() => document.getElementById('agent').getAttribute('aria-pressed') === 'true' && !/Walking/.test(document.getElementById('live').textContent)", timeout=15000)
+                view(p, 'agent'); t = time.time(); wait_verdict(p); p.wait_for_function("() => document.getElementById('agent').getAttribute('aria-pressed') === 'true' && !/Walking/.test(document.getElementById('live').textContent)", timeout=15000)
                 check(f'perf {tag}: re-render on toggle < 3 s', time.time() - t < 3, time.time() - t)
             p.context.close()
 
@@ -496,7 +510,7 @@ def panel_contrast(b):
       if (n === 'approval') return { ok: false, error: 'You need permission to edit this work item to approve it.' };
       if (n === 'tryAgentMove') return window.__T === 'err' ? { ok: false, error: 'Ouch is not allowed to move this work item.' } : window.__T === 'ok' ? { ok: true, moved: true, to: 'In Progress' } : { ok: true, refused: true, message: 'Ouch stopped this: PAY-12 → PAY-11.' };
       return window.__NEG_PASS; }'''
-    sels = ['.verdict .vt b', '.verdict .score', '.verdict .muted', '.verdict .lead', '.verdict li', '.dele.bad', '.lane', '.actmsg.bad', '.refused b', '.tryerr', '.moved', '#live', '.actions button', '.keylink']
+    sels = ['.verdict .vt b', '.verdict .score', '.verdict .muted', '.verdict .lead', '.verdict li', '.dele.bad', '.lane', '.details .muted', '.details summary', '.actmsg.bad', '.refused b', '.tryerr', '.moved', '#live', '.head .name', '.actions button', '.actions .state', 'button.link', '.keylink']
     for theme in ('', '&theme=dark'):
         for v in ('stop', 'warn', 'pass'):
             for t in ('ref', 'err', 'ok'):
@@ -507,10 +521,12 @@ def panel_contrast(b):
                 p.goto(PANEL + '?nogl=1&case=demo' + theme); wait_verdict(p)
                 if p.locator('#approve').count():
                     p.click('#approve'); p.wait_for_timeout(200)
-                p.click('#agent'); wait_verdict(p); p.wait_for_timeout(200)
+                view(p, 'agent'); wait_verdict(p); p.wait_for_timeout(200)
                 if p.locator('#approve').count():
                     p.click('#approve'); p.wait_for_timeout(200)
-                p.click('#trybtn'); p.wait_for_timeout(300)
+                if p.locator('#trybtn').count():
+                    p.click('#trybtn'); p.wait_for_timeout(300)
+                opendet(p)
                 found = []
                 for s in sels:
                     found += p.evaluate(CONTRAST_JS, s)
@@ -536,12 +552,18 @@ XSS_ACT = r'''async (n, p, orig) => {
 }'''
 
 
+ADV = "() => { const d = document.getElementById('advanced'); if (d) d.open = true; }"
+
+
 def activity(b):
     p, errs = newpage(b, w=1000, hook=XSS_ACT)
     p.goto(ACT); p.wait_for_selector('#rows tr', timeout=8000); p.wait_for_timeout(500)
-    for i in range(min(4, p.locator('#rows button.link').count())):
-        p.locator('#rows button.link').nth(i).click()
+    p.evaluate(ADV)
+    for i in range(min(4, p.locator('#rows button.link.profile').count())):
+        p.locator('#rows button.link.profile').nth(i).click()
     opened = p.evaluate('() => window.__ouchOpened ?? null')
+    navigated = p.evaluate('() => window.__ouchNavigated ?? null')
+    check('activity XSS: hostile work item keys and account ids are plain text, not buttons', p.locator('#rows button.key, #rows button.who').count() == 0 and navigated is None, (p.locator('#rows button.key, #rows button.who').count(), navigated))
     if p.locator('#agentRows button').count():
         p.locator('#agentRows button').last.click(); p.wait_for_timeout(200)
     p.fill('#appId', '557058:abc'); p.click('#appForm button[type=submit]'); p.wait_for_timeout(200)
@@ -601,7 +623,8 @@ def activity(b):
 
     # Client-side settings validation
     p, errs = newpage(b, w=1000)
-    p.goto(ACT); p.wait_for_selector('#sReach option', state='attached', timeout=8000); p.wait_for_timeout(300)
+    p.goto(ACT); p.wait_for_selector('#sScope option', state='attached', timeout=8000); p.wait_for_timeout(300)
+    p.evaluate(ADV)
     for val in ('-1', '1.5', '1e308', '', '101', '  ', '0x10', '1,000'):
         p.evaluate("(v) => { const i = document.getElementById('sService'); i.type = 'text'; i.value = v; }", val)
         before = calls(p, 'saveSettings')
@@ -609,11 +632,11 @@ def activity(b):
         st = p.evaluate("() => [document.getElementById('sService').getAttribute('aria-invalid'), document.activeElement.id, document.getElementById('settingsMsg').textContent]")
         check(f'activity settings budget "{val}": refused on the page, field marked and focused', calls(p, 'saveSettings') == before and st[0] == 'true' and st[1] == 'sService', st)
     p.evaluate("() => { const i = document.getElementById('sService'); i.value = '5'; }")
-    p.evaluate("() => { const s = document.getElementById('sReach'); s.append(new Option('9', '9')); s.value = '9'; }")
+    p.evaluate("() => { const s = document.getElementById('sScope'); s.append(new Option('9:2', '9:2')); s.value = '9:2'; }")
     p.click('#settingsForm button[type=submit]'); p.wait_for_timeout(300)
     msg = p.locator('#settingsMsg').inner_text()
-    check('activity settings reach 9 (tampered select): the server refusal is shown', 'Reach' in msg and 'err' in p.evaluate("() => document.getElementById('settingsMsg').className"), msg)
-    p.evaluate("() => { document.getElementById('sReach').value = '1'; }")
+    check('activity settings reach 9 (tampered Scope select): the server refusal is shown', 'Reach' in msg and 'err' in p.evaluate("() => document.getElementById('settingsMsg').className"), msg)
+    p.evaluate("() => { document.getElementById('sScope').value = '1:2'; }")
     p.fill('#sProject', 'pay; drop table')
     p.click('#settingsForm button[type=submit]'); p.wait_for_timeout(300)
     check('activity settings hostile project key refused', 'project key' in p.locator('#settingsMsg').inner_text(), p.locator('#settingsMsg').inner_text())
@@ -629,6 +652,7 @@ def activity(b):
     # Full list
     p, errs = newpage(b, w=1000)
     p.goto(ACT + '?case=fullapps'); p.wait_for_timeout(1200)
+    p.evaluate(ADV)
     p.fill('#appId', '557058:new-app'); p.select_option('#appKind', 'agent'); p.click('#appForm button[type=submit]'); p.wait_for_timeout(200)
     check('activity full AI-agents list: refused on the page, no call', 'full' in p.locator('#appMsg').inner_text() and calls(p, 'setAppAccount') == 0, p.locator('#appMsg').inner_text())
     p.context.close()
@@ -637,7 +661,8 @@ def activity(b):
     slow = r'''async (n, p) => { if (['setPause', 'saveSettings', 'setAppAccount'].includes(n)) await window.sleep(500); return window.__NEG_PASS; }'''
     p, errs = newpage(b, w=1000, hook=slow)
     p.goto(ACT); p.wait_for_selector('#agentRows button', timeout=8000); p.wait_for_timeout(300)
-    p.locator('#agentRows button').first.dblclick(); p.wait_for_timeout(1500)
+    p.evaluate(ADV)
+    p.locator('#agentRows button[data-account]').first.dblclick(); p.wait_for_timeout(1500)
     check('activity double-click Pause/Resume: one invoke', calls(p, 'setPause') == 1, calls(p, 'setPause'))
     p.locator('#settingsForm button[type=submit]').dblclick(); p.wait_for_timeout(1500)
     check('activity double-click Save settings: one invoke', calls(p, 'saveSettings') == 1, calls(p, 'saveSettings'))
@@ -658,14 +683,16 @@ def activity(b):
     # Keyboard: every control reachable by Tab; focus kept after an action
     p, errs = newpage(b, w=1000)
     p.goto(ACT); p.wait_for_selector('#agentRows button', timeout=8000)
-    total = p.evaluate("() => { const l = [...document.querySelectorAll('button, select, input, a[href]')].filter((e) => !e.disabled && e.offsetParent); l.forEach((e, i) => e.dataset.negi = i); return l.length; }")
+    # Everything in view; the closed Advanced settings counts as its summary (opened, its controls are reached too).
+    p.evaluate(ADV)
+    total = p.evaluate("() => { const l = [...document.querySelectorAll('button, select, input, a[href], summary')].filter((e) => !e.disabled && e.offsetParent && !e.parentElement.closest('details:not([open])')); l.forEach((e, i) => e.dataset.negi = i); return l.length; }")
     seen = set()
     for _ in range(total + 30):
         p.keyboard.press('Tab')
         seen.add(p.evaluate("() => { const e = document.activeElement; return e === document.body ? 'BODY' : (e.dataset.negi ?? 'x') + e.outerHTML.slice(0, 40); }"))
     seen.discard('BODY')
     check(f'activity keyboard: Tab reaches every control ({len(seen)}/{total})', len(seen) >= total, (len(seen), total))
-    p.locator('#agentRows button').first.focus(); p.keyboard.press('Enter'); p.wait_for_timeout(800)
+    p.locator('#agentRows button[data-account]').first.focus(); p.keyboard.press('Enter'); p.wait_for_timeout(800)
     a = p.evaluate("() => document.activeElement === document.body ? 'BODY' : document.activeElement.outerHTML.slice(0, 60)")
     check('activity keyboard: focus after Pause/Resume is not lost to body', a != 'BODY', a)
     p.context.close()
@@ -677,6 +704,7 @@ def activity(b):
             real = XSS_ACT.replace('const HX = window.HX;', "const HX = 'Aleksandra Wiśniewska-Kowalczyk (bartholomew.fitzgerald@northwind-holdings.example)'.slice(0, 80); const URL = %s.slice(0, 200);" % json.dumps(LONG)).replace('reason: HX', 'reason: URL').replace('issueKey: HX', "issueKey: 'PAYMENTSPL-123456789'").replace("r.projects = [{ scope: HX, reach: HX, guardHops: HX, denyTypes: [HX], hubCap: true, maxServiceChanges: HX, maxHighRisk: HX, updatedAtMs: 1 }]", "r.projects = [{ scope: 'PAYMENTSPL', reach: 3, guardHops: 4, denyTypes: ['decision', 'customer', 'incident', 'goal'], hubCap: true, maxServiceChanges: 100, maxHighRisk: 500, updatedAtMs: 1 }]")
             p, errs = newpage(b, w=w, hook=real)
             p.goto(ACT + theme); p.wait_for_timeout(1500)
+            p.evaluate(ADV); p.wait_for_timeout(100)
             ov = p.evaluate(OVERFLOW_JS)
             nm = f'activity-{w}{"-dark" if theme else ""}'
             check(f'activity layout {w}px{" dark" if theme else ""} worst data: no horizontal scroll', not ov, (ov, shot(p, nm + '-overflow') if ov else ''))
@@ -689,6 +717,7 @@ def activity(b):
     for theme in ('', '?theme=dark'):
         p, errs = newpage(b, w=1000, hook=hook)
         p.goto(ACT + theme); p.wait_for_selector('#agentRows button', timeout=8000)
+        p.evaluate(ADV)
         p.fill('#pauseId', '557058:x'); p.click('#pauseForm button[type=submit]')
         p.fill('#appId', '557058:x'); p.click('#appForm button[type=submit]'); p.wait_for_timeout(400)
         found = []

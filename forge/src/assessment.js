@@ -308,8 +308,13 @@ export function laneMayOpen(out) {
 
 const countOf = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
-/** The comment the assignment trigger posts on an agent's item that is not a pass: counts only, no keys or names. */
-export function verdictComment(result, actor, clearance) {
+const COMMENT_KEY_RE = /^[A-Z][A-Z0-9_]{0,9}-\d{1,9}$/;
+
+/**
+ * The comment the assignment trigger posts on an agent's item that is not a pass: counts only, no names and no keys
+ * of other items. issueKey (the item commented on) is linked (/browse/KEY), so the reader lands on its Ouch panel.
+ */
+export function verdictComment(result, actor, clearance, issueKey = null) {
   // No labels of linked items here: readers of this comment may not be allowed to see them.
   const title = result.verdict === 'stop' ? 'Ouch stopped this change' : 'Ouch: check before you ship';
   const high = ['customer', 'incident', 'decision', 'goal'].map((t) => (result.counts[t] ? `${result.counts[t]} ${t}` : null)).filter(Boolean);
@@ -324,14 +329,18 @@ export function verdictComment(result, actor, clearance) {
       ? `Clearance anchored on ${clearance.anchors.length} open work item(s) assigned to the agent.`
       : 'No assignment found for the agent, so every change is outside clearance.',
     high.length ? `Within the blast radius: ${high.join(', ')}.` : 'No customer, incident, decision or goal in the blast radius.',
-    'Open the Ouch panel on this work item for the paths and who to hand it to.',
+    // The item's own key only, linked to it: the panel there shows the paths, who to hand it to, and Approve.
+    COMMENT_KEY_RE.test(String(issueKey ?? ''))
+      ? [{ type: 'text', text: 'Open the Ouch panel on ' }, { type: 'text', text: issueKey, marks: [{ type: 'link', attrs: { href: `/browse/${issueKey}` } }] }, { type: 'text', text: ' for the paths and who to hand it to, or approve it there.' }]
+      : 'Open the Ouch panel on this work item for the paths and who to hand it to, or approve it there.',
     'Posted automatically by Ouch when this work item was assigned to an AI agent.',
   ];
+  const para = (t) => ({ type: 'paragraph', content: typeof t === 'string' ? [{ type: 'text', text: t }] : t });
   return {
     type: 'doc', version: 1,
     content: [
       { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: title }] },
-      { type: 'bulletList', content: lines.map((t) => ({ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] })) },
+      { type: 'bulletList', content: lines.map((t) => ({ type: 'listItem', content: [para(t)] })) },
     ],
   };
 }

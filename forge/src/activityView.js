@@ -39,3 +39,30 @@ export function toCsv(rows) {
   for (const r of rows) lines.push(CSV_COLUMNS.map(([, get]) => csvCell(get(r))).join(','));
   return `${lines.join('\r\n')}\r\n`;
 }
+
+// ---------- the page's words ----------
+//
+// The page speaks the panel's words: a verdict is Go, Check or Stop, and a workflow move is Stopped, Went through or
+// Approved. Display only: the stored outcomes (pass, warn, stop; blocked, allowed, overridden), the CSV export and
+// the rows the resolver returns keep their values.
+
+export const VERDICT_WORD = { pass: 'Go', warn: 'Check', stop: 'Stop' };
+const MOVE_WORD = [
+  [/^Validator: overridden, approved by /, 'Approved by '],
+  [/^Validator: overridden/, 'Approved'],
+  [/^Validator: blocked/, 'Stopped'],
+  [/^Validator: allowed/, 'Went through'],
+];
+
+/** A row's "What happened" in the page's words (row: one row of the activity reply). */
+export function displayWhat(r) {
+  const what = String(r?.what ?? '');
+  if (r?.kind === 'validator') {
+    for (const [re, word] of MOVE_WORD) if (re.test(what)) return what.replace(re, word);
+    return what;
+  }
+  if (r?.kind === 'check' && VERDICT_WORD[r.outcome]) {
+    return what.replace(new RegExp(`: ${r.outcome}( \\(|$)`), (m, tail) => `: ${VERDICT_WORD[r.outcome]}${tail}`);
+  }
+  return what;
+}

@@ -1,0 +1,162 @@
+# Ouch for Jira: Privacy & Security tab answers
+
+Answers for the Marketplace **Privacy & Security** tab, based on `forge/manifest.yml` and `forge/src` as of 17 Dec 2026 (app version 6.0.0). The form's exact question wording was not available offline, so the answers are grouped by topic. Items marked **UNVERIFIED** or **ACTION** need attention before you submit.
+
+---
+
+## 1. Data storage
+
+**Does the app store data?** Yes, end-user data and app configuration.
+
+**Where?** Only in Atlassian-hosted Forge storage: Forge SQL (`sql: main`, MySQL-compatible), one database per installation. Ouch has no external servers or databases, and stores nothing in the browser beyond the session.
+
+**What is stored?** (All tables are created in `forge/src/migrations.js`, plus `reviewer_picks` in `forge/src/teamwork.js`.)
+
+| Table | Contents | Personal data |
+|---|---|---|
+| `verdicts` | Risk check log: issue key, actor kind, score, verdict, reasons JSON, account ID checked, entry point, delegation chain | accountId. Reasons can include issue summaries. |
+| `agent_verdicts` | Cached agent verdict for the workflow validator: issue key, agent accountId, verdict, score, reason (keys only), reached nodes, handoff, inputs hash, breach | accountId (app accounts) |
+| `validator_decisions` | Each workflow validator decision, with approver, simulator and mover classification | accountId |
+| `approvals` | A person's approval of an agent's item: issue key, agent ID, approver, time, revoked by and when | accountId |
+| `agent_pause_events` | Kill switch history | accountId |
+| `lanes`, `lane_events` | Which agent works on which part of the graph, collisions | accountId |
+| `agent_changes` | Daily change budget per agent | accountId |
+| `clearance_settings` | Admin policy per project, `updated_by` | accountId |
+| `app_accounts` | Admin list of which app accounts are AI agents | accountId |
+| `reviewer_picks` | Cached reviewer suggestion: `person` JSON = accountId, **display name**, recent item keys, **team names** | accountId, display name, team names |
+| `__migrations` | Schema version | none |
+
+**Data written into Jira (stored by Jira, not by the app):**
+- Issue property `ouchVerdict` (verdict, score, agentVerdict, agentScore, breach, decision, updatedAt; indexed for JQL).
+- Label `ouch-approved`.
+- Comments: an automatic counts-only comment on assignment to an agent, posted as the app; "Ask to review" with an @mention, posted as the user.
+- On request, a demo project `PAY` with 14 issues, links, labels, issue property `ouch`, and project properties `ouch-demo` and `ouch-demo-complete`.
+
+**Does the app store data outside the Atlassian product?** No. Forge SQL is Atlassian-hosted.
+
+## 2. Data residency
+
+- Forge SQL is persistent Forge-hosted storage, and Atlassian lists all of these as "data residency-enabled". Forge pins and migrates the data with the host product. Source: https://developer.atlassian.com/platform/forge/data-residency/ (updated 28 Sep 2026).
+- Supported locations follow Forge: Global, Australia, Canada, EU, Germany, India, Japan, Singapore, South Korea, Switzerland, UK, USA.
+- Ouch has no remote storage, so it declares no `inScopeEUD` remotes.
+- Answer "Yes, the app supports data residency (Forge-hosted storage only)".
+
+## 3. Encryption
+
+- **At rest:** provided by the platform. Atlassian's Forge SOC 2 page says Forge app storage is encrypted at rest with AES-256 (https://developer.atlassian.com/platform/forge/forge-and-soc2/). Ouch adds no encryption of its own.
+- **In transit:** every call goes through Forge's `requestJira` / `requestTeamworkGraph` over Atlassian's TLS. There are no other network calls.
+- **UNVERIFIED:** the Forge SQL page itself does not mention encryption. The AES-256 statement comes from the general Forge SOC 2 page, found by search and not opened in full.
+
+## 4. Data egress
+
+- **None.** The manifest has no `permissions.external.fetch`, no `remotes`, no web triggers, and no Connect modules.
+- The content security policy only allows `unsafe-inline` styles. It does not allow external scripts, images or fonts.
+- Teamwork Graph calls (`api.asUser().requestTeamworkGraph`) go to Atlassian's API, not out of the platform.
+- Realtime (`publishGlobal`) sends a data-free ping (`{ phase: 'verdict' | 'lanes' }`) on the channel `ouch-issue-<KEY>`.
+- **Note for the form:** the Rovo agent and the MCP server return Ouch's answers to Rovo (Atlassian) or to an MCP client that a site admin chose to enable. Ouch does not initiate that egress. The customer enables and controls it.
+
+## 5. Third parties / sub-processors
+
+None. Ouch uses no analytics, no error-tracking service and no AI provider of its own. Verdicts come from fixed rules (`engine/risk.js`).
+
+## 6. Scope justifications
+
+Each justification is at least 250 characters, to meet the form's minimum. Paste them as written.
+
+### `read:jira-work`
+Ouch reads work items to compute the blast radius of a change: issue fields (summary, status, labels, links, parent, subtasks, assignee, reporter, creator, updated), changelogs, issue and project properties, statuses, issue link types and JQL search. It also reads `/mypermissions` to confirm that a user is a Jira admin before it shows the agent activity page. The panel, Rovo actions and MCP tools read as the signed-in user, so Ouch never shows an item the user cannot open. Only the assignment trigger and the workflow validator read as the app, because no user is present.
+
+### `write:jira-work`
+Ouch writes only what a feature the user started, or the app's own event handling, needs.
+
+- It stores its verdict in the issue property `ouchVerdict`, which powers JQL (`ouchAgentVerdict = stop`) and the issue badge.
+- It adds or removes the `ouch-approved` label when a person clicks "Approve for this agent" or "Undo approval".
+- It posts one counts-only comment when a work item is assigned to an AI agent and the check is not a pass.
+- It posts an "Ask to review" comment with an @mention, as the user.
+- For "See what Jira does", it performs one In Progress transition as the app, and moves the item back only if the app made the last move.
+- When an admin clicks "Load demo data", it creates and links the 14 demo issues in the project PAY, which Ouch created. With "Recreate" it deletes them again.
+
+### `manage:jira-project`
+Used only by the "Ouch: get started" admin page when a Jira admin clicks "Load demo data". The call runs as that admin, so Jira's own permission check applies. The page creates the demo project PAY ("Payments (Ouch demo)") and writes its project properties `ouch-demo` and `ouch-demo-complete`. Those properties mark the project as Ouch's, so Ouch refuses to write into any PAY project it did not create. No other code path uses project management APIs, and the risk checks, panel, validator and Rovo/MCP tools never need it.
+
+**UNVERIFIED:** whether `POST /rest/api/3/project` and project property writes need this scope, `manage:jira-configuration`, or both. ACTION: deploy the listing copy without `manage:jira-project`, click Load demo data, and drop the scope if it still works.
+
+### `manage:jira-configuration`
+Used only to create the demo project PAY when a Jira admin clicks "Load demo data" on the "Ouch: get started" page. Jira's create-project API is an administration action. The call runs as the signed-in admin (`asUser`), so a non-admin cannot create anything. Ouch does not change workflows, schemes, custom fields or global settings. Admins add Ouch's workflow validator themselves in the workflow editor. Without the demo, Ouch would not need this scope. It is kept so that a new customer can see the app working in one click.
+
+### `storage:app`
+Ouch stores its audit trail and configuration in Atlassian-hosted Forge storage (Forge SQL): risk checks, workflow validator decisions with the approving person, approvals, agent pause events, agent lanes, the daily change budget, clearance settings per project, and the admin's list of which app accounts are AI agents. Nothing is stored outside Atlassian. The workflow validator needs this data to honour approvals, pauses and budgets, and admins see it on the "Ouch: agents" page.
+
+**UNVERIFIED:** whether Forge SQL itself requires `storage:app`. The Forge SQL page does not say. Keep the scope unless `forge lint` and a test deploy show it is unused.
+
+### `read:jira-user`
+The workflow validator decides by who makes a transition. People are never blocked, and AI agents (app accounts) are checked. To tell them apart it calls `GET /rest/api/3/user?accountId=` as the app and reads `accountType` (`atlassian` or `app`). The admin-only "Ouch: agents" page uses the same endpoint, as the signed-in admin, to show display names next to account IDs in the audit trail. Ouch does not read or store email addresses.
+
+### `read:graph:user:atlassian`, `read:graph:issue:jira`, `read:graph:team:atlassian` (Teamwork Graph, Preview)
+When a change is risky, the issue panel suggests who should review it. It asks Teamwork Graph, as the signed-in user (`api.asUser().requestTeamworkGraph`, the queries `atlassianUserWorkItems` and `atlassianUserInTeams`), which of the people related to the reached work items were assigned to or updated them in the last 30 days, and which teams those people are in. At most 5 people are queried per check, with a 2-second timeout. The answer is cached in Forge SQL. If the scopes are not granted, or the call fails, Ouch falls back to the person it picked from Jira data, so these scopes are optional for the app to work.
+
+**UNVERIFIED:** whether the Marketplace accepts apps that use Teamwork Graph, a Preview capability. Forge allows Preview in production ("What's coming", 28 Aug 2026), but Marketplace eligibility was not confirmed. ACTION: if the reviewer objects, remove the three scopes from the listing copy. The Jira fallback keeps the feature working.
+
+## 7. Personal data handling
+
+- **Personal data stored:** Atlassian account IDs in all audit tables. Display names and team names in `reviewer_picks.person`. Work item summaries can appear in `verdicts.reasons`.
+- **Not stored:** email addresses, avatars, IP addresses, tokens or credentials.
+- **Purpose:** the audit trail (who checked, who approved, who paused) and the workflow validator's decisions.
+- **Access:** only Jira admins, through "Ouch: agents", with an `ADMINISTER` check on every resolver call. The panel shows approvals for the open item to people who can open it.
+- **Logs:** account IDs and issue keys appear in Forge logs from validator decisions and errors. `index.js` line 70 logs up to 300 characters of Jira error bodies, which can echo field values. ACTION: log only the status and Jira's `errorMessages` before submitting. Atlassian's security requirements say not to log user-generated content.
+- **GDPR role:** Ouch acts on the customer's instructions, so it is a processor, and the customer is the controller. A DPA is needed only for processor apps. Because data never leaves Atlassian's platform, Atlassian's standard customer agreement and DPA cover the hosting. **UNVERIFIED:** whether the Marketplace expects a vendor DPA from a Forge-only app. Answer "no DPA" unless the form insists.
+
+### Personal data reporting API: status
+
+- Atlassian's user privacy guidelines for Forge (https://developer.atlassian.com/platform/forge/user-privacy-guidelines/, updated 30 Oct 2024) say "All apps storing personal data must report user personal data, using the Personal data reporting API".
+  - The report goes every 7 days, or at the returned `Cycle-Period`.
+  - Each call takes at most 90 accounts, needs the scope `report:personal-data`, and runs from a scheduled trigger.
+  - Data for `closed` accounts must be erased and `updated` data refreshed.
+  - Data must also be erased on uninstall.
+- Atlassian staff have said several times (2018, 2021, 2022) that an **accountId alone is not personal data**. A developer community thread from 13–14 Aug 2026 summarises this (community.developer.atlassian.com/t/102147). No staff member has restated it since 2022.
+- **Ouch today:**
+  - Most tables store bare accountIds, which on Atlassian's stated position need no reporting.
+  - `reviewer_picks.person` stores **display names** and team names. Those are personal data, so Ouch **must report** today.
+  - Ouch does **not** implement reporting yet. There is no `report:personal-data` scope and no scheduled trigger.
+- **ACTION (choose one before submitting; this is the likeliest rejection reason):**
+  1. **Preferred (about 1 h):** stop storing names in `reviewer_picks`. Cache `{ accountId, recentItems }` only and look up names when the panel renders. Team names are org data, but drop them too or look them up live. Ouch then stores only accountIds and issue data, and the answer becomes "stores Atlassian account IDs only; no reportable personal data".
+  2. **Belt and braces (about 3–4 h):** also implement reporting.
+     - Add a weekly `scheduledTrigger` that collects distinct account IDs from all tables and calls `privacy.reportPersonalData` in batches of 90.
+     - On `closed`, replace the account ID with a placeholder such as `closed-account` in audit rows (or delete them), and delete `reviewer_picks` rows.
+     - Add the `report:personal-data` scope.
+     - This also covers the open question of whether a closed account's ID must be erased.
+
+## 8. Retention and deletion
+
+- **While installed:** rows are kept indefinitely. There is no prune job, and the activity page reads up to 90 days. ACTION (recommended): a scheduled prune of `verdicts`, `validator_decisions`, `lane_events` and `agent_changes` older than 180 days, and of `reviewer_picks` past their TTL. This also keeps the database under Forge SQL's 1 GiB per installation.
+- **On uninstall:** Forge soft-deletes the hosted data, keeps it 28 days for recovery, then deletes it. Source: Forge storage reference / hosted storage data lifecycle (found by search). **UNVERIFIED for Forge SQL specifically:** the Forge SQL page (updated 25 Nov 2026) does not state this.
+- **On request:** the customer's admin can delete per-project settings and app account entries in the app. Full deletion means uninstalling. ACTION (optional): add a "Delete all Ouch data" button for admins.
+- **Data in Jira** (comments, labels, properties, the demo project) remains after uninstall. It is customer Jira data, and an admin can delete it.
+
+## 9. Authentication and authorisation (the form may ask for "security controls")
+
+- **asUser for every user-initiated path:** panel, panel actions, Rovo actions, MCP tools, Teamwork Graph, admin pages.
+- **asApp only where no user exists:** the trigger and walker, the workflow validator and the issue badge. Also for "See what Jira does", which deliberately moves the item as the app.
+- **Resolver checks:**
+  - The issue key comes from `context.extension`, never from the payload.
+  - Keys must match `^[A-Z][A-Z0-9_]{0,9}-\d{1,9}$`, and account IDs are validated before they go into JQL.
+  - The admin resolvers check the module key and Jira admin permission on every call.
+  - Approvals are accepted only from `accountType: atlassian` (a person).
+- **SQL:** every query uses bound parameters. The only inlined value is a numeric limit that Ouch clamps itself.
+- **ACTION, known gap (confused deputy):** `tryAgentMove` ("See what Jira does") checks that the user can view the item and is a person. It does **not** check `TRANSITION_ISSUES` before the app account moves the item. A view-only user could therefore make the app move it to In Progress and back. Marketplace security requirements say "you must verify the expected permissions" before acting as the app. Fix: call `/rest/api/3/mypermissions?issueKey=…&permissions=TRANSITION_ISSUES` as the user first. This is about 30 minutes of work, plus one test. Fix it before submitting.
+- **Realtime:** global channels are not signed. Pings carry no data, so this is low risk. Optional fix: `signRealtimeToken`.
+
+## 10. Vulnerability handling
+
+- Reports go to SUPPORT_EMAIL_TODO (subject "SECURITY") or through Atlassian's Marketplace security program. Acknowledged within 1 business day; see `SUPPORT.md`.
+- Fixes follow Atlassian's Marketplace security bug fix policy timeframes, by severity. **UNVERIFIED:** current day counts. Check https://developer.atlassian.com/platform/marketplace/security-bug-fix-policy/ before quoting numbers.
+- Dependencies: `npm ci` from a lockfile. CI runs 175 tests on every push. ACTION (optional): enable Dependabot or `npm audit` in CI.
+- No secrets in the app. Forge handles all authentication.
+
+## 11. Runs on Atlassian
+
+- Ouch uses Forge functions, Forge SQL, Forge events, Forge realtime and Atlassian APIs only. It has no remotes, no egress and no Connect modules.
+- The README records that `forge eligibility` reported version 6.0.0, including the Teamwork Graph scopes, as eligible.
+- The badge is "automatically detected and applied". It cannot be applied for (https://developer.atlassian.com/platform/marketplace/runs-on-atlassian/).
+- ACTION: re-run `forge eligibility -e production` on the **listing copy** (new app ID) after deploying it to production, and save the output.
+- Answer "Runs on Atlassian: eligible (per `forge eligibility`); badge pending listing". Do not claim the badge until the listing is live.

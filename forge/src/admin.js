@@ -1,4 +1,4 @@
-// The Jira admin page "Ouch demo data": loads the demo project PAY on the signed-in admin's own site.
+// The Jira admin page "Ouch: get started": loads the demo project PAY on the signed-in admin's own site.
 // No Forge imports here, so the tests can run it against test/fakeJira.js.
 import { seedDemo } from './seed.js';
 

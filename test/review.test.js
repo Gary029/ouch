@@ -108,6 +108,13 @@ test('#6 the automatic comment gives counts only: no keys, handoff names or dele
   for (const name of ['Budi', 'Sarah', 'Agent A', 'Agent B', A.accountId, B.accountId]) assert.equal(text.includes(name), false, name);
   assert.ok(text.includes('Overlaps 2 items with another AI agent’s lane.'));
   assert.ok(text.includes('Delegation: this AI agent acts for 1 other AI agent; its clearance is the overlap of theirs.'));
+  // With the item's own key: that key only, linked to the item, where the panel's Approve is.
+  const linked = JSON.stringify(verdictComment(result, out.actor, delegated, 'PAY-12'));
+  assert.deepEqual([...new Set(linked.match(/[A-Z]+-\d+/g))], ['PAY-12'], linked);
+  assert.ok(linked.includes('{"type":"text","text":"PAY-12","marks":[{"type":"link","attrs":{"href":"/browse/PAY-12"}}]}'), linked);
+  assert.ok(linked.includes('or approve it there.'));
+  // A key that is not a work item key is never put in a link.
+  assert.equal(/href/.test(JSON.stringify(verdictComment(result, out.actor, delegated, 'javascript:x'))), false);
 });
 
 test('#7 the lanes block lists only the holding lane’s nodes the caller’s graph holds', () => {
@@ -281,7 +288,7 @@ test('tryAgentMove: PAY-12 is refused with the decision path, recorded as a simu
   const { asApp } = appJira(f);
   const rec = [];
   const r = await tryAgentMove({ payload: { action: 'move' }, context: panel('PAY-12') }, asPerson(f), { asApp, selfAccountId: async () => OUCH.accountId, recordSimulated: async (x) => rec.push(x) });
-  assert.deepEqual(r, { ok: true, refused: true, message: 'Ouch stopped this: PAY-12 → PAY-11 (a decision outside the agent\'s clearance). A person can approve it in the Ouch panel on this work item. Hand it to the person the Ouch panel names on this work item.' });
+  assert.deepEqual(r, { ok: true, refused: true, message: 'Ouch stopped this: PAY-12 → PAY-11 (a decision outside the agent\'s clearance). Approve it in the Ouch panel on PAY-12. Hand it to the person the Ouch panel names on this work item.' });
   assert.equal(f.issues.get('PAY-12').fields.status.name, 'To Do', 'not moved');
   assert.deepEqual(rec, [{ issueKey: 'PAY-12', transitionTo: '21', actorId: OUCH.accountId, decision: 'blocked', message: r.message, simulatedBy: PERSON.accountId }]);
 });

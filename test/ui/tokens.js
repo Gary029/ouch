@@ -13,4 +13,5 @@ export function darkTokens() {
   '--ds-icon-warning': '#fea362', '--ds-background-input': '#22272b', '--ds-border-input': '#738496', '--ds-background-neutral-hovered': '#a6c5e229',
   }).forEach(([k, v]) => s.setProperty(k, v));
   document.documentElement.style.colorScheme = 'dark';
+  document.documentElement.dataset.colorMode = 'dark';
 }

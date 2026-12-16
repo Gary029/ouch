@@ -7,7 +7,7 @@ import { agentClearance, validKey, validAccountId } from './graphSource.js';
 import { resolveActor, clearanceFor, runAssessment, summary, serialiseGraph, sharedNodeIds, checkChangeVia, contextPackVia, explainPathWith, verdictComment, laneMayOpen } from './assessment.js';
 import { loadDemo } from './admin.js';
 import { withRetry, VALIDATOR_RETRY } from './retry.js';
-import { askReview, approval, tryAgentMove } from './panelActions.js';
+import { askReview, approval, tryAgentMove, agentPause } from './panelActions.js';
 import { validateTransition, stopReason, verdictInputs, knownAgentFrom } from './validator.js';
 import { settingsReader, projectOf } from './settings.js';
 import { MIGRATIONS, runMigrations, once } from './migrations.js';
@@ -15,6 +15,7 @@ import { laneDesk } from './lanes.js';
 import { handoffSentence } from './handoff.js';
 import { applyPick, resolveReviewer, pickCache, REVIEWER_PICKS_MIGRATION } from './teamwork.js';
 import { listActivity, setPause, getSettings, saveSettings, removeSettings, pausedFrom, PAUSED_MESSAGE, getAppAccounts, setAppAccount, appListsFrom } from './activity.js';
+import { writeVerdictProperty } from './verdictProperty.js';
 
 // Re-exported for modules that reuse Ouch's checks (for example a workflow validator).
 export { agentClearance, validKey, resolveActor, clearanceFor, runAssessment };
@@ -126,6 +127,13 @@ const approvalStore = {
   async add({ issueKey, agentId, approvedBy, atMs }) {
     await migrate();
     await sql.prepare('INSERT INTO approvals (issue_key, agent_id, approved_by, at_ms) VALUES (?, ?, ?, ?)').bindParams(issueKey, agentId, approvedBy, atMs).execute();
+  },
+  async liveKeys(keys) {
+    const list = [...new Set(keys)].slice(0, 50);
+    if (!list.length) return [];
+    await migrate();
+    const { rows } = await sql.prepare(`SELECT DISTINCT issue_key FROM approvals WHERE revoked_at_ms IS NULL AND issue_key IN (${list.map(() => '?').join(', ')})`).bindParams(...list).execute();
+    return (rows || []).map((r) => r.issue_key);
   },
   async revoke({ issueKey, by, atMs }) {
     await migrate();
@@ -324,6 +332,8 @@ resolver.define('askReview', (req) => askReview(req, asUser, { settingsFor: newS
 resolver.define('approval', (req) => approval(req, asUser, { approvals: approvalStore }));
 // "Try an AI agent move": moves the item as Ouch's own app account so the workflow guard checks it as an agent's.
 resolver.define('tryAgentMove', (req) => tryAgentMove(req, asUser, { asApp: rawAsApp, selfAccountId, recordSimulated }));
+// The kill switch for the item's assigned AI agent, for Jira admins: the same pause events as the activity page.
+resolver.define('agentPause', (req) => agentPause(req, asUser, { readPauseEvents, recordPause }));
 
 export const resolverHandler = resolver.getDefinitions();
 
@@ -405,6 +415,7 @@ async function deleteAppAccount(accountId) {
 const activityDeps = {
   jira: asUser, readActivity, readPauseEvents, recordPause, readSettings, saveSettings: writeSettings, deleteSettings,
   readAppAccounts, saveAppAccount, deleteAppAccount,
+  approvedKeys: (keys) => approvalStore.liveKeys(keys),
   log: (...a) => console.error(...a),
 };
 const activityResolver = new Resolver();
@@ -438,7 +449,7 @@ export async function walker(event) {
     await desk.start({ issueKey: key, agentId: agentAccountId, nodes: extras.laneNodes, via: 'trigger' }).catch((e) => console.warn('lane not opened', e.message));
   }
   if (comment && result.verdict !== 'pass') {
-    await jira(`/rest/api/3/issue/${encodeURIComponent(key)}/comment`, { method: 'POST', body: { body: verdictComment(result, actor, clearance) } });
+    await jira(`/rest/api/3/issue/${encodeURIComponent(key)}/comment`, { method: 'POST', body: { body: verdictComment(result, actor, clearance, key) } });
   }
   // Cached for the workflow validator. Saved after the comment: the comment updates the item, and the
   // validator reuses a verdict only if the item has not been updated since it was recorded. The verdict before
@@ -452,9 +463,14 @@ export async function walker(event) {
     await saveAgentVerdict({ issueKey: key, accountId: agentAccountId, verdict: rawResult.verdict, score: rawResult.score, reason, handoff, nodes: extras.laneNodes, inputsHash: verdictInputs(clearance), breach: !!rawResult.breach, atMs: Date.now() })
       .catch((e) => console.warn('agent verdict not cached', e.message));
   }
+  // Mirrored into the item's "ouch" property for JQL and the issue badge, only when it changed. Never throws.
+  const approved = await approvalStore.list(key).then((rows) => rows.some((r) => r.revokedAtMs == null), () => undefined);
+  await writeVerdictProperty(propertyClient, key, { actorKind: actor.kind, result, approved, agentAssigned: event.body?.agentAssigned });
   // Tell open panels to re-check. Only a signal: each panel re-reads with its own user's permissions.
   await publishGlobal(`ouch-issue-${key}`, { phase: 'verdict' });
 }
+// The verdict property's Jira client: as the app, Response-like, no throw on a refusal (verdictProperty.js).
+const propertyClient = { requestJira: (path, init) => withRetry(() => api.asApp().requestJira(assumeTrustedRoute(path), init)) };
 
 // ---------- triggers ----------
 
@@ -464,11 +480,16 @@ export async function onChange(event) {
   const assignee = event.issue.fields?.assignee;
   // Lanes end when the item is done or goes to someone else (lanes.js). Never stops the walk.
   await releaseOnChange(event, key, assignee).catch((e) => console.warn('lanes not released', e.message));
-  const assignedToAgent = event.eventType === 'avi:jira:assigned:issue' && assignee?.accountType === 'app';
+  const created = event.eventType === 'avi:jira:created:issue';
+  const assignedToAgent = (event.eventType === 'avi:jira:assigned:issue' || created) && assignee?.accountType === 'app';
   if (event.eventType === 'avi:jira:assigned:issue' && !assignedToAgent) return;
-  await new Queue({ key: 'ouch-walks' }).push([{
-    body: { issueKey: key, actorKind: assignedToAgent ? 'agent' : 'human', comment: assignedToAgent, ...(assignedToAgent ? { agentAccountId: assignee.accountId } : {}) },
-  }]);
+  // Whether the item is with an AI agent now (undefined when the event has no assignee field): a person's walk
+  // clears the agent's verdict from the "ouch" property once the item is no longer with an agent.
+  const agentAssigned = event.issue.fields && 'assignee' in event.issue.fields ? assignee?.accountType === 'app' : undefined;
+  const human = { body: { issueKey: key, actorKind: 'human', comment: false, agentAssigned } };
+  const agent = { body: { issueKey: key, actorKind: 'agent', comment: true, agentAccountId: assignee?.accountId } };
+  // An item created already assigned to an agent fires no assigned event: its creation starts the agent's work.
+  await new Queue({ key: 'ouch-walks' }).push(created && assignedToAgent ? [human, agent] : [assignedToAgent ? agent : human]);
 }
 
 async function releaseOnChange(event, key, assignee) {

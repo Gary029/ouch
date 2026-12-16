@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeJira } from './fakeJira.js';
 import { seedDemo } from '../forge/src/seed.js';
-import { askReview, approval, tryAgentMove, transitionError, reviewerOf, reviewComment, OVERRIDE_LABEL, PANEL_MODULE } from '../forge/src/panelActions.js';
+import { askReview, approval, tryAgentMove, agentPause, transitionError, reviewerOf, reviewComment, OVERRIDE_LABEL, PANEL_MODULE } from '../forge/src/panelActions.js';
 import { validateTransition } from '../forge/src/validator.js';
 import { memApprovals } from './memStores.js';
 
@@ -170,4 +170,54 @@ test('a consent error is rethrown so Forge can ask the user for access', async (
   await assert.rejects(approval({ payload: { action: 'approve' }, context: ctx('PAY-12') }, consent, deps), { name: 'NEEDS_AUTHENTICATION_ERR' });
   await assert.rejects(approval({ payload: { action: 'status' }, context: ctx('PAY-12') }, consent, deps), { name: 'NEEDS_AUTHENTICATION_ERR' });
   await assert.rejects(askReview({ payload: {}, context: ctx('PAY-12') }, consent), { name: 'NEEDS_AUTHENTICATION_ERR' });
+});
+
+// agentPause: the panel's kill switch, for Jira admins only (the same ADMINISTER check as the activity page).
+function pauseSite(s, { admin }) {
+  const events = [];
+  const jira = async (path, opts) => {
+    if (path.startsWith('/rest/api/3/mypermissions')) return { permissions: { ADMINISTER: { havePermission: admin } } };
+    return s.jira(path, opts);
+  };
+  const deps = {
+    readPauseEvents: async (id) => events.filter((e) => e.account_id === id).map((e, i) => ({ id: i + 1, ...e })),
+    recordPause: async ({ accountId, action, by, atMs }) => { events.push({ account_id: accountId, action, by_account: by, at_ms: atMs }); },
+    now: () => 5000,
+  };
+  return { jira, deps, events };
+}
+
+test('agentPause: a non-admin sees the state but cannot pause or resume, and nothing is recorded', async () => {
+  const s = await site();
+  const key = s.keys.pay301;
+  s.setAssignee(key, { accountId: 'bot', displayName: 'Coding agent', accountType: 'app' });
+  const { jira, deps, events } = pauseSite(s, { admin: false });
+  const st = await agentPause({ payload: { action: 'status' }, context: ctx(key, { accountId: 'me' }) }, jira, deps);
+  assert.deepEqual(st, { ok: true, admin: false, assignedToAgent: true, paused: false });
+  for (const action of ['pause', 'resume']) {
+    const r = await agentPause({ payload: { action, accountId: 'bot' }, context: ctx(key, { accountId: 'me' }) }, jira, deps);
+    assert.equal(r.ok, false);
+    assert.match(r.error, /Only Jira admins/);
+  }
+  assert.deepEqual(events, []);
+});
+
+test('agentPause: an admin pauses and resumes the assigned agent; the account comes from the assignee, never the payload', async () => {
+  const s = await site();
+  const key = s.keys.pay301;
+  s.setAssignee(key, { accountId: 'bot', displayName: 'Coding agent', accountType: 'app' });
+  const { jira, deps, events } = pauseSite(s, { admin: true });
+  const c = ctx(key, { accountId: 'admin-1' });
+  const r = await agentPause({ payload: { action: 'pause', accountId: 'someone-else' }, context: c }, jira, deps);
+  assert.deepEqual(r, { ok: true, paused: true, changed: true });
+  assert.deepEqual(events, [{ account_id: 'bot', action: 'pause', by_account: 'admin-1', at_ms: 5000 }]);
+  assert.deepEqual(await agentPause({ payload: { action: 'status' }, context: c }, jira, deps), { ok: true, admin: true, assignedToAgent: true, paused: true });
+  assert.equal((await agentPause({ payload: { action: 'pause' }, context: c }, jira, deps)).changed, false);
+  assert.equal((await agentPause({ payload: { action: 'resume' }, context: c }, jira, deps)).paused, false);
+  assert.equal(events.length, 2);
+  // No agent assigned: nothing to pause. Outside the panel: refused.
+  s.setAssignee(key, { accountId: 'me', displayName: 'Me', accountType: 'atlassian' });
+  assert.equal((await agentPause({ payload: { action: 'pause' }, context: c }, jira, deps)).ok, false);
+  assert.equal((await agentPause({ payload: { action: 'pause' }, context: { ...c, moduleKey: 'ouch-activity' } }, jira, deps)).ok, false);
+  assert.equal(events.length, 2);
 });

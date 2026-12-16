@@ -25,6 +25,8 @@ const tables = CASE === 'empty' ? { checks: [], decisions: [], pauses: [], lanes
     { id: 1, issue_key: 'PAY-12', actor_id: CODE, decision: 'blocked', score: 55, verdict: 'stop', message: 'Ouch stopped this: PAY-12 → PAY-11 Decision: retries max 3.', approved_by: null, ts: s(4) },
     { id: 2, issue_key: 'PAY-12', actor_id: CODE, decision: 'overridden', score: 55, verdict: 'stop', message: '', approved_by: ADMIN, ts: s(2) },
     { id: 3, issue_key: 'PAY-12', actor_id: OUCH_APP, decision: 'blocked', score: 55, verdict: 'stop', source: 'simulated', simulated_by: ADMIN, message: 'Ouch stopped this: PAY-12 → PAY-11 Decision: retries max 3.', approved_by: null, ts: s(3) },
+    // Needs attention: a stopped agent move no one has approved yet.
+    { id: 4, issue_key: 'PAY-7', actor_id: TRIAGE, decision: 'blocked', score: 61, verdict: 'stop', message: 'Ouch stopped this: PAY-7 → PAY-3 → PAY-1 (a customer outside the agent\'s clearance). Approve it in the Ouch panel on PAY-7.', approved_by: null, ts: s(8) },
   ],
   pauses: [{ id: 1, account_id: TRIAGE, action: 'pause', by_account: ADMIN, at_ms: ms(1) }],
   lanes: [
@@ -40,7 +42,7 @@ const jira = async (path) => {
   if (path.startsWith('/rest/api/3/mypermissions')) return { permissions: { ADMINISTER: { havePermission: CASE !== 'notadmin' } } };
   const m = /^\/rest\/api\/3\/issue\/([\w-]+)\?fields=assignee$/.exec(path);
   if (m) {
-    const owner = { 'PAY-12': CODE, 'PAY-13': CODE, 'PAY-5': TRIAGE }[m[1]];
+    const owner = { 'PAY-12': CODE, 'PAY-13': CODE, 'PAY-5': TRIAGE, 'PAY-7': TRIAGE }[m[1]];
     return { fields: { assignee: owner ? { accountId: owner, displayName: names[owner], accountType: 'app' } : null } };
   }
   const u = /^\/rest\/api\/3\/user\?accountId=(.+)$/.exec(path);
@@ -81,4 +83,4 @@ export async function invoke(name, payload = {}) {
   return H[name]({ payload, context }, deps);
 }
 export const view = { theme: { enable: async () => {} } };
-export const router = { open: async (to) => { window.__ouchOpened = to; } };
+export const router = { open: async (to) => { window.__ouchOpened = to; }, navigate: async (to) => { window.__ouchNavigated = to; } };

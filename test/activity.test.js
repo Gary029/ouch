@@ -1,4 +1,4 @@
-// The "Ouch agent activity" admin page (forge/src/activity.js): access checks, rows and filters, the summary line,
+// The "Ouch: agents" admin page (forge/src/activity.js): access checks, rows and filters, the summary line,
 // pagination, CSV export, the override approver, and the per-agent kill switch in the validator and in checks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,8 +11,9 @@ import { memApprovals } from './memStores.js';
 import {
   ACTIVITY_MODULE, PAUSED_MESSAGE, listActivity, setPause, getSettings, saveSettings, removeSettings, parseQuery,
   toRows, filterRows, summarize, describeRow, pauseState, pausedFrom, paginate, csvCell, toCsv, oneLine, ROW_CAP, PAGE_SIZE,
-  rovoMcpPeople, personThroughLabel, getAppAccounts, setAppAccount, appListsFrom, MAX_APP_ACCOUNTS,
+  rovoMcpPeople, personThroughLabel, getAppAccounts, setAppAccount, appListsFrom, MAX_APP_ACCOUNTS, needsAttention, ATTENTION_MAX,
 } from '../forge/src/activity.js';
+import { stopMessage, approveHint, APPROVE_HINT } from '../forge/src/validator.js';
 
 const BOT = { accountId: '557058:0d1e2f3a-aaaa-bbbb-cccc-1234567890ab', displayName: 'Coding agent', accountType: 'app' };
 const BOT2 = { accountId: '557058:ffffffff-0000-0000-0000-000000000000', displayName: 'Docs agent', accountType: 'app' };
@@ -76,7 +77,7 @@ const sec = (ms) => ms / 1000;
 // ---------- manifest and access ----------
 
 test('manifest: the activity page is a second admin page with its own resolver function, not the get-started page', () => {
-  const block = /- key: ouch-activity\s*\n\s*resource: activity\s*\n\s*resolver:\s*\n\s*function: activity-resolver\s*\n\s*title: Ouch agent activity\s*\n/.exec(manifest);
+  const block = /- key: ouch-activity\s*\n\s*resource: activity\s*\n\s*resolver:\s*\n\s*function: activity-resolver\s*\n\s*title: 'Ouch: agents'\s*\n/.exec(manifest);
   assert.ok(block, 'ouch-activity admin page');
   assert.doesNotMatch(manifest.slice(block.index, block.index + block[0].length + 40), /useAsGetStarted/);
   assert.match(manifest, /- key: activity-resolver\s*\n\s*handler: index\.activityResolverHandler/);
@@ -91,7 +92,7 @@ test('every handler refuses any other module, and touches neither Jira nor the t
     for (const fn of [listActivity, setPause, getSettings, saveSettings, removeSettings]) {
       const r = await fn({ payload: { accountId: BOT.accountId, paused: true, scope: '*', reach: 1, guardHops: 2, denyTypes: [] }, context }, deps);
       assert.equal(r.ok, false);
-      assert.match(r.error, /Ouch agent activity page/);
+      assert.match(r.error, /Ouch: agents page/);
     }
     assert.equal(j.calls.length, 0);
     assert.equal(t.reads, 0);
@@ -141,12 +142,48 @@ function sampleTables() {
   });
 }
 
+test('Needs attention: the latest stop per work item, cleared by a later decision or a live approval', async () => {
+  const t = sampleTables();
+  // PAY-12 was stopped, then approved: nothing to do. A new stop on PAY-7 needs a person.
+  t.decisions.push({ id: 4, issue_key: 'PAY-7', actor_id: BOT.accountId, decision: 'blocked', verdict: 'stop', source: 'computed', score: 61, approved_by: null, message: stopMessage('PAY-7 → PAY-3 (an incident outside the agent\'s clearance)', '', 'PAY-7'), ts: sec(T0 - 5 * 60_000) });
+  t.decisions.push({ id: 5, issue_key: 'PAY-9', actor_id: BOT2.accountId, decision: 'blocked', verdict: 'stop', source: 'computed', score: 40, approved_by: null, message: 'Ouch stopped this: PAY-9.', ts: sec(T0 - 9 * 60_000) });
+  const j = adminJira({ assignees: { 'PAY-12': BOT, 'PAY-13': BOT2, 'PAY-5': null, 'PAY-7': BOT, 'PAY-9': BOT2 } });
+  const r = await listActivity(req({ agent: BOT2.accountId }), t.deps(j.jira));
+  assert.deepEqual(r.attention.map((x) => x.issueKey), ['PAY-7', 'PAY-9'], 'every agent, whatever the filter; PAY-12 was approved');
+  assert.equal(r.attention[0].actor, 'Coding agent');
+  assert.equal(r.attention[0].reason, 'Ouch stopped this: PAY-7 → PAY-3 (an incident outside the agent\'s clearance).', 'the approve hint is left out');
+  assert.equal(r.attention[0].outcome, 'blocked', 'stored values unchanged');
+  // A live approval (approvals table) clears it before the agent tries again.
+  const deps = { ...t.deps(j.jira), approvedKeys: async (keys) => keys.filter((k) => k === 'PAY-9') };
+  assert.deepEqual((await listActivity(req(), deps)).attention.map((x) => x.issueKey), ['PAY-7']);
+  // Approvals that cannot be read: the list stays (fail visible, not hidden).
+  const broken = { ...t.deps(j.jira), approvedKeys: async () => { throw new Error('sql down'); } };
+  assert.deepEqual((await listActivity(req(), broken)).attention.map((x) => x.issueKey), ['PAY-7', 'PAY-9']);
+  // One entry per work item, at most ATTENTION_MAX.
+  const many = toRows({ decisions: Array.from({ length: 30 }, (_, i) => ({ id: i + 1, issue_key: `PAY-${100 + (i % 25)}`, actor_id: BOT.accountId, decision: 'blocked', ts: sec(T0 - i * 1000) })) });
+  const list = needsAttention(many);
+  assert.equal(list.length, ATTENTION_MAX);
+  assert.equal(new Set(list.map((x) => x.issueKey)).size, list.length);
+});
+
+test('the refusal names the work item, and the page strips the hint in every stored wording', () => {
+  assert.equal(approveHint('PAY-12'), 'Approve it in the Ouch panel on PAY-12.');
+  assert.equal(approveHint('<b>'), APPROVE_HINT);
+  assert.equal(APPROVE_HINT, 'Approve it in the Ouch panel on this work item.');
+  const msg = stopMessage('PAY-12 → PAY-11 (a decision outside the agent\'s clearance)', 'Hand it to the person the Ouch panel names on this work item.', 'PAY-12');
+  assert.equal(msg, 'Ouch stopped this: PAY-12 → PAY-11 (a decision outside the agent\'s clearance). Approve it in the Ouch panel on PAY-12. Hand it to the person the Ouch panel names on this work item.');
+  for (const m of [msg, 'Ouch stopped this: x. A person can approve it in the Ouch panel on this work item.', 'Ouch stopped this: x. Approve it in the Ouch panel on this work item.']) {
+    const [row] = toRows({ decisions: [{ id: 1, issue_key: 'PAY-12', actor_id: BOT.accountId, decision: 'blocked', message: m, ts: sec(T0) }] });
+    assert.doesNotMatch(row.reason, /Approve it|approve it/i, row.reason);
+  }
+});
+
 test('the page lists the last 7 days newest first, with the summary line, names and the one-line reason', async () => {
   const t = sampleTables();
   const j = adminJira({ assignees: { 'PAY-12': BOT, 'PAY-13': BOT2, 'PAY-5': null } });
   const r = await listActivity(req(), t.deps(j.jira));
   assert.equal(r.ok, true);
-  assert.equal(r.summary, 'Last 7 days: 2 agent checks, 1 blocked, 1 overridden by a person.');
+  assert.equal(r.summary, 'Last 7 days: 2 agent checks, 1 stopped, 1 approved by a person.');
   assert.equal(r.total, 7, 'the 20-day-old check is outside the period');
   assert.deepEqual(r.rows.map((x) => x.what), [
     'Paused by a person',
@@ -257,10 +294,10 @@ test('filters: blocked and overridden only, per agent, and a longer period', asy
   const deps = t.deps(adminJira({ assignees: { 'PAY-12': BOT } }).jira);
   const blocked = await listActivity(req({ blockedOnly: true }), deps);
   assert.deepEqual(blocked.rows.map((x) => x.outcome), ['overridden', 'blocked']);
-  assert.equal(blocked.summary, 'Last 7 days: 2 agent checks, 1 blocked, 1 overridden by a person.', 'the summary is for the period, not the toggle');
+  assert.equal(blocked.summary, 'Last 7 days: 2 agent checks, 1 stopped, 1 approved by a person.', 'the summary is for the period, not the toggle');
   const one = await listActivity(req({ agent: BOT2.accountId }), deps);
   assert.ok(one.rows.every((x) => x.actorId === BOT2.accountId));
-  assert.equal(one.summary, 'Last 7 days: 1 agent check, 0 blocked, 0 overridden by a person.');
+  assert.equal(one.summary, 'Last 7 days: 1 agent check, 0 stopped, 0 approved by a person.');
   const month = await listActivity(req({ days: 30 }), deps);
   assert.equal(month.total, 8);
   assert.match(month.summary, /^Last 30 days: 3 agent checks/);
@@ -276,7 +313,7 @@ test('an empty period returns no rows and a zero summary', async () => {
   assert.deepEqual(r.rows, []);
   assert.equal(r.total, 0);
   assert.equal(r.pages, 1);
-  assert.equal(r.summary, 'Last 7 days: 0 agent checks, 0 blocked, 0 overridden by a person.');
+  assert.equal(r.summary, 'Last 7 days: 0 agent checks, 0 stopped, 0 approved by a person.');
 });
 
 test('pagination: 50 rows a page, clamped, and the export asks for all rows', async () => {
@@ -541,7 +578,7 @@ test('oneLine picks the pause, then the clearance breach, then the first reason'
   assert.equal(oneLine(null), '');
   assert.equal(oneLine([`${'x'.repeat(300)}`]).length, 200);
   assert.deepEqual(filterRows(toRows({ checks: [{ id: 1, actor_kind: 'agent', actor_id: 'a', verdict: 'stop', ts: 1 }] }), { blockedOnly: true }), []);
-  assert.equal(summarize([], 90), 'Last 90 days: 0 agent checks, 0 blocked, 0 overridden by a person.');
+  assert.equal(summarize([], 90), 'Last 90 days: 0 agent checks, 0 stopped, 0 approved by a person.');
 });
 
 // ---------- which apps are AI agents ----------

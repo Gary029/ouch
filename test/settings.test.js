@@ -9,8 +9,26 @@ import { clearanceFor, checkChangeVia, contextPackVia, summary, runAssessment, r
 import { validateTransition } from '../forge/src/validator.js';
 import {
   validateSettings, validProjectKey, validScope, projectOf, settingsReader, describeSettings, builtInFor,
-  BUILT_IN, STRICTEST, PROTECTABLE_TYPES, DEFAULT_SCOPE,
+  BUILT_IN, STRICTEST, PROTECTABLE_TYPES, DEFAULT_SCOPE, SCOPE_PRESETS, scopeOf, REACH_RANGE, GUARD_RANGE,
 } from '../forge/src/settings.js';
+
+test('Scope presets: Standard is the built-in clearance, Tight is narrower and Wide wider, all in range', () => {
+  assert.deepEqual({ ...SCOPE_PRESETS.standard }, { reach: BUILT_IN.reach, guardHops: BUILT_IN.guardHops });
+  assert.deepEqual({ ...SCOPE_PRESETS.standard }, { reach: defaultClearance(null).reach, guardHops: defaultClearance(null).guardHops });
+  assert.ok(SCOPE_PRESETS.tight.reach < SCOPE_PRESETS.standard.reach && SCOPE_PRESETS.tight.guardHops > SCOPE_PRESETS.standard.guardHops);
+  assert.ok(SCOPE_PRESETS.wide.reach > SCOPE_PRESETS.standard.reach && SCOPE_PRESETS.wide.guardHops < SCOPE_PRESETS.standard.guardHops);
+  for (const p of Object.values(SCOPE_PRESETS)) {
+    assert.ok(p.reach >= REACH_RANGE[0] && p.reach <= REACH_RANGE[1] && p.guardHops >= GUARD_RANGE[0] && p.guardHops <= GUARD_RANGE[1]);
+    assert.doesNotThrow(() => validateSettings({ ...p, denyTypes: [] }));
+  }
+  assert.equal(scopeOf(BUILT_IN), 'standard');
+  assert.equal(scopeOf({ reach: 0, guardHops: 3 }), 'tight');
+  assert.equal(scopeOf({ reach: 2, guardHops: 1 }), 'wide');
+  assert.equal(scopeOf({ reach: 3, guardHops: 4 }), 'custom');
+  assert.equal(scopeOf(null), 'custom');
+  // The page no longer sends the hub cap: a save without it keeps it off.
+  assert.equal(validateSettings({ ...SCOPE_PRESETS.tight, denyTypes: ['decision'] }).hubCap, false);
+});
 
 const AGENT = '557058:0d1e2f3a-aaaa-bbbb-cccc-1234567890ab';
 const ME = '712020:11111111-2222-3333-4444-555555555555';

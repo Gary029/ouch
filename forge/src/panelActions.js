@@ -12,6 +12,7 @@ import { resolveActor, clearanceFor, runAssessment } from './assessment.js';
 import { OVERRIDE_LABEL, ANY_AGENT, honouredApproval, changelogTail, lastAssigneeChangeMs } from './validator.js';
 import { reviewerOf } from './handoff.js';
 import { projectOf } from './settings.js';
+import { isJiraAdmin, pauseState } from './activity.js';
 
 export const PANEL_MODULE = 'ouch-panel';
 export { OVERRIDE_LABEL };
@@ -239,5 +240,42 @@ export async function tryAgentMove({ payload, context } = {}, jira, { asApp, sel
     console.error('tryAgentMove failed', key, action, e?.message);
     const s = statusOf(e);
     return { ok: false, error: s === 404 ? 'Ouch cannot open this work item, or you cannot see it.' : 'Could not try the move. Try again.' };
+  }
+}
+
+/**
+ * Resolver "agentPause": the panel's kill switch for the AI agent assigned the work item, the same pause the
+ * agent activity page sets (activity.js setPause: an agent_pause_events row with who and when). payload
+ * { action: 'status' | 'pause' | 'resume' }.
+ *   status  -> { ok, admin, assignedToAgent, paused }   admin: the signed-in user holds Jira's ADMINISTER permission
+ *   pause / resume  Jira admins only (the same isJiraAdmin check as the activity page, fail closed); the agent is
+ *           the item's assignee when it is an app account, never an account id from the browser.
+ *           -> { ok: true, paused, changed } | { ok: false, error }
+ * deps: readPauseEvents(accountId) -> events, recordPause({ accountId, action, by, atMs }), now().
+ */
+export async function agentPause({ payload, context } = {}, jira, { readPauseEvents, recordPause, now = Date.now } = {}) {
+  const key = panelKey(context);
+  if (!key) return { ok: false, error: 'Ouch can only pause an agent from the work item panel.' };
+  const action = payload?.action ?? 'status';
+  if (!['status', 'pause', 'resume'].includes(action)) return { ok: false, error: 'Unknown action.' };
+  if (!readPauseEvents || !recordPause) return { ok: false, error: 'Pausing an agent is not available right now.' };
+  try {
+    const issue = await jira(`/rest/api/3/issue/${encodeURIComponent(key)}?fields=assignee`);
+    const a = issue?.fields?.assignee;
+    const agentId = a?.accountType === 'app' && a.accountId ? String(a.accountId) : null;
+    const admin = await isJiraAdmin(jira);
+    const state = async () => (agentId ? pauseState(await readPauseEvents(agentId)).get(agentId)?.paused === true : false);
+    if (action === 'status') return { ok: true, admin, assignedToAgent: !!agentId, paused: await state() };
+    if (!admin || !context?.accountId) return { ok: false, error: 'Only Jira admins can pause or resume an AI agent.' };
+    if (!agentId) return { ok: false, error: 'No AI agent is assigned to this work item.' };
+    const want = action === 'pause';
+    if ((await state()) === want) return { ok: true, paused: want, changed: false };
+    await recordPause({ accountId: agentId, action: want ? 'pause' : 'resume', by: context.accountId, atMs: now() });
+    return { ok: true, paused: want, changed: true };
+  } catch (e) {
+    if (e?.name === NEEDS_AUTH) throw e;
+    console.error('agentPause failed', key, action, e?.message);
+    const s = statusOf(e);
+    return { ok: false, error: s === 404 ? 'Ouch cannot open this work item, or you cannot see it.' : action === 'status' ? 'Could not read whether the agent is paused.' : 'Could not change the agent. Try again.' };
   }
 }

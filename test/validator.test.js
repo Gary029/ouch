@@ -77,7 +77,7 @@ function store({ now = () => T0 } = {}) {
 const run = (f, s, key, extra = {}, user = BOT) => validateTransition({ issue: { key, id: '1' }, transition: { from: { id: '1' }, to: { id: '31' } }, ...(user ? { user: { accountId: user.accountId } } : {}) }, f.jira, { ...s.deps, ...extra });
 /** The inputs hash the validator computes for an agent's verdict on key (the agent is the item's assignee). */
 const hashFor = async (f, key, agent = BOT) => verdictInputs(await clearanceFor(f.jira, 'trigger', { issueKey: key, agentAccountId: agent.accountId }));
-const STOP_MSG = 'Ouch stopped this: PAY-12 → PAY-11 (a decision outside the agent\'s clearance). A person can approve it in the Ouch panel on this work item. Hand it to the person the Ouch panel names on this work item.';
+const STOP_MSG = 'Ouch stopped this: PAY-12 → PAY-11 (a decision outside the agent\'s clearance). Approve it in the Ouch panel on PAY-12. Hand it to the person the Ouch panel names on this work item.';
 const walked = (f) => f.calls.some((c) => c === 'POST /rest/api/3/search/jql');
 
 test('a work item assigned to a person always passes, even with a stop-level graph', async () => {
@@ -347,7 +347,7 @@ test('a failing assessment blocks the agent item and says why and how to approve
   const r = await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } } }, broken, { ...s.deps, log: (m) => logs.push(m) });
   assert.equal(r.result, false);
   assert.equal(r.source, 'error');
-  assert.equal(r.errorMessage, 'Ouch couldn\'t check this change (the check failed), so an AI agent\'s work item is held. A person can approve it in the Ouch panel on this work item.');
+  assert.equal(r.errorMessage, 'Ouch couldn\'t check this change (the check failed), so an AI agent\'s work item is held. Approve it in the Ouch panel on PAY-12.');
   assert.ok(logs.some((l) => /assessment of PAY-12 failed: Ouch cannot open PAY-12/.test(l)), 'the detail is logged, not shown');
   assert.equal(s.decisions[0].source, 'error');
 });
@@ -409,7 +409,7 @@ test('a pause state that cannot be read holds an agent’s move, on every target
     const r = await validateTransition({ issue: { key: 'PAY-6' }, transition: { to: { id: to } }, user: { accountId: BOT.accountId } }, f.jira, { ...store().deps, pausedFor: async () => { throw new Error('sql down'); } });
     assert.equal(r.result, false, to);
     assert.equal(r.source, 'pause-unreadable');
-    assert.equal(r.errorMessage, 'Ouch couldn\'t read whether this AI agent is paused, so its move is held. Try again shortly; a Jira admin can check the Ouch agent activity page (Apps).');
+    assert.equal(r.errorMessage, 'Ouch couldn\'t read whether this AI agent is paused, so its move is held. Try again shortly; a Jira admin can check the Ouch: agents page (Jira settings, Apps).');
   }
 });
 
@@ -540,7 +540,7 @@ test('an agent with no assigned work is refused on every demo item, even where t
     if (key !== 'PAY-12') {
       assert.equal(r.verdict, undefined);
       assert.equal(s.decisions[0].verdict, 'warn', `${key}: the engine's verdict is a warn`);
-      assert.equal(r.errorMessage, `Ouch stopped this: ${key} is outside the AI agent's clearance (the AI agent holds no open assigned work). A person can approve it in the Ouch panel on this work item.`);
+      assert.equal(r.errorMessage, `Ouch stopped this: ${key} is outside the AI agent's clearance (the AI agent holds no open assigned work). Approve it in the Ouch panel on ${key}.`);
     }
     assert.equal(s.verdicts[0].breach, true, 'cached with its breach');
   }
@@ -556,7 +556,7 @@ test('a warn-level breach for an assigned agent is refused, cached as a breach, 
   const r = await run(f, s, 'PAY-5', { knownAgent }, BOT);
   assert.equal(r.result, false);
   assert.equal(s.decisions[0].verdict, 'warn', 'the engine only warns');
-  assert.equal(r.errorMessage, 'Ouch stopped this: PAY-5 → PAY-3 → PAY-7 (an incident outside the agent\'s clearance). A person can approve it in the Ouch panel on this work item.');
+  assert.equal(r.errorMessage, 'Ouch stopped this: PAY-5 → PAY-3 → PAY-7 (an incident outside the agent\'s clearance). Approve it in the Ouch panel on PAY-5.');
   // The cached warn-with-breach refuses again without a walk.
   const again = await run(f, s, 'PAY-5', { knownAgent }, BOT);
   assert.equal(again.source, 'cache');

@@ -317,7 +317,7 @@ test('budget: counts distinct agent changes per service and high-risk items per 
   const over = overBudget({ rows, issueKey: 'PAY-5', agentId: B.accountId, nodes, settings, label: (id) => (id === 'PAY-3' ? 'PAY-3 Payments API' : id) });
   assert.equal(over.kind, 'service');
   assert.equal(over.service, 'PAY-3');
-  assert.equal(over.message, 'Ouch: daily budget for PAY-3 Payments API reached (2 agent changes today, UTC). A person can approve it in the Ouch panel on this work item.');
+  assert.equal(over.message, 'Ouch: daily budget for PAY-3 Payments API reached (2 agent changes today, UTC). Approve it in the Ouch panel on PAY-5.');
   // An item already counted today moves on freely.
   assert.equal(overBudget({ rows, issueKey: 'PAY-4', agentId: B.accountId, nodes, settings }), null);
   // High-risk items per agent: 4 reached (max per item) + 2 more > 5.
@@ -350,7 +350,7 @@ test('budget: the validator blocks the change over the per-service budget, count
   const second = await move(f, 'PAY-4', IN_PROGRESS, deps());
   assert.equal(second.result, false);
   assert.equal(second.source, 'budget');
-  assert.match(second.errorMessage, /^Ouch: daily budget for PAY-\d+ reached \(1 agent change today, UTC\)\. A person can approve it in the Ouch panel on this work item\.$/);
+  assert.match(second.errorMessage, /^Ouch: daily budget for PAY-\d+ reached \(1 agent change today, UTC\)\. Approve it in the Ouch panel on PAY-4\.$/);
   assert.equal(budget.rows.length, 1, 'a blocked move is not counted');
   // A person approves: let through and counted (with the radius recorded for the item).
   const verdicts = [];
@@ -583,8 +583,8 @@ test('activity: lane opened, collision and lane released are rows, and collision
     ['lane', 'collision', 'Collision with Agent A on PAY-2', 'Overlaps PAY-3, PAY-4, PAY-7 and 1 more with the lane held on PAY-2'],
     ['lane', 'lane opened', 'Lane opened on assignment', ''],
   ]);
-  assert.equal(summarize(rows, 7), 'Last 7 days: 0 agent checks, 0 blocked, 0 overridden by a person, 1 lane collision.');
-  assert.equal(summarize([], 7), 'Last 7 days: 0 agent checks, 0 blocked, 0 overridden by a person.', 'unchanged without collisions');
+  assert.equal(summarize(rows, 7), 'Last 7 days: 0 agent checks, 0 stopped, 0 approved by a person, 1 lane collision.');
+  assert.equal(summarize([], 7), 'Last 7 days: 0 agent checks, 0 stopped, 0 approved by a person.', 'unchanged without collisions');
 });
 
 // ---------- SQL migrations ----------

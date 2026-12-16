@@ -1,4 +1,4 @@
-// The Jira admin page "Ouch agent activity": what Ouch decided about AI agents (and the people who checked
+// The Jira admin page "Ouch: agents": what Ouch decided about AI agents (and the people who checked
 // changes through Rovo or MCP), the per-agent kill switch, and the per-project clearance settings.
 // No Forge imports: Jira and the Forge SQL tables are injected, so tests run it in memory.
 //
@@ -48,7 +48,7 @@ export async function isJiraAdmin(jira) {
 }
 
 async function guard(req, jira) {
-  if (req?.context?.moduleKey !== ACTIVITY_MODULE) throw new Refused('This can only be used from the Ouch agent activity page.');
+  if (req?.context?.moduleKey !== ACTIVITY_MODULE) throw new Refused('This can only be used from the Ouch: agents page.');
   if (!req.context.accountId) throw new Refused('Sign in to Jira to use this page.');
   if (!(await isJiraAdmin(jira))) throw new Refused('Only Jira admins can use this page.');
   return req.context.accountId;
@@ -94,7 +94,8 @@ export function oneLine(reasons) {
   return cut(pick);
 }
 
-const HINT_RE = /\s*(A person can review and add the label [\w-]+ to let it through|A person can approve it in the Ouch panel on this work item)\.?/;
+// The approval hint at the end of a refusal (validator.approveHint), in every wording stored so far.
+const HINT_RE = /\s*(A person can review and add the label [\w-]+ to let it through|A person can approve it in the Ouch panel on this work item|Approve it in the Ouch panel on (?:this work item|[A-Z][A-Z0-9_]{0,9}-\d{1,9}))\.?/;
 const decisionReason = (d) => {
   if (d.decision === 'overridden') return 'A person approved it in the Ouch panel';
   if (d.decision === 'blocked') return cut(String(d.message ?? '').replace(HINT_RE, ''));
@@ -175,13 +176,38 @@ export function filterRows(rows, { blockedOnly = false, agent = null } = {}) {
 
 const period = (days) => (days === 1 ? 'Last 24 hours' : `Last ${days} days`);
 
-/** "Last 7 days: 12 agent checks, 3 blocked, 1 overridden by a person." */
+/**
+ * "Last 7 days: 12 agent checks, 3 stopped, 1 approved by a person." The page's words: a blocked validator decision
+ * reads "stopped" and an overridden one "approved" (the stored outcomes stay blocked and overridden).
+ */
 export function summarize(rows, days) {
   const checks = rows.filter((r) => r.kind === 'check' && r.actorKind === 'agent').length;
   const blocked = rows.filter((r) => r.kind === 'validator' && r.outcome === 'blocked').length;
   const overridden = rows.filter((r) => r.kind === 'validator' && r.outcome === 'overridden').length;
   const collisions = rows.filter((r) => r.kind === 'lane' && r.outcome === 'collision').length;
-  return `${period(days)}: ${plural(checks, 'agent check')}, ${blocked} blocked, ${overridden} overridden by a person${collisions ? `, ${plural(collisions, 'lane collision')}` : ''}.`;
+  return `${period(days)}: ${plural(checks, 'agent check')}, ${blocked} stopped, ${overridden} approved by a person${collisions ? `, ${plural(collisions, 'lane collision')}` : ''}.`;
+}
+
+/** Most work items in the page's "Needs attention" list. */
+export const ATTENTION_MAX = 20;
+
+/**
+ * "Needs attention": work items whose latest workflow-validator decision in the period is a stop (blocked), newest
+ * first, one per work item. A later decision on the same item (it went through, or a person's approval let it
+ * through) clears it; so does an approval recorded since (approved: Set of work item keys with a live approval).
+ * rows: toRows(...) output, newest first.
+ */
+export function needsAttention(rows, { approved = new Set(), limit = ATTENTION_MAX } = {}) {
+  const latest = new Map();
+  for (const r of rows) {
+    if (r.kind !== 'validator' || !r.issueKey) continue;
+    const cur = latest.get(r.issueKey);
+    if (!cur || (r.atMs ?? 0) > (cur.atMs ?? 0)) latest.set(r.issueKey, r);
+  }
+  return [...latest.values()]
+    .filter((r) => r.outcome === 'blocked' && !approved.has(r.issueKey))
+    .sort((a, b) => (b.atMs ?? 0) - (a.atMs ?? 0) || b.id.localeCompare(a.id))
+    .slice(0, limit);
 }
 
 const VIA = { mcp: 'through MCP', rovo: 'through Rovo', trigger: 'on assignment', panel: 'in the panel', validator: 'on a move to In Progress' };
@@ -253,7 +279,7 @@ export function describeRow(r, names = new Map(), people = new Map()) {
   return {
     atMs: r.atMs, issueKey: r.issueKey, actor, actorKind: r.actorKind, actorId: r.actorId, kind: r.kind, outcome: r.outcome,
     what, score: r.score, reason: r.reason, approvedBy: r.approvedBy, by: r.by, ...(r.chain ? { chain: r.chain } : {}),
-    ...(caller ? { person: true } : {}),
+    ...(caller ? { person: true } : {}), ...(r.simulated ? { simulated: true } : {}),
   };
 }
 
@@ -334,6 +360,7 @@ export async function resolveTypes(jira, ids, types, names) {
  *   jira(path, opts)                      Jira as the signed-in admin
  *   readActivity({ sinceMs, limit })  ->  { checks, decisions, pauses, lanes }  (rows since sinceMs, newest first, at most limit each)
  *   readPauseEvents()                 ->  every pause event (for the current state)
+ *   approvedKeys(keys)                ->  (optional) the keys among these with a live approval (approvals table)
  *   now() -> ms
  */
 export function listActivity(req, deps) {
@@ -351,11 +378,23 @@ export function listActivity(req, deps) {
     const forAgent = filterRows(all, { agent: q.agent });
     const shown = filterRows(forAgent, { blockedOnly: q.blockedOnly });
     const pageOut = q.all ? { rows: shown.slice(0, ROW_CAP), page: 1, pages: 1, total: shown.length } : paginate(shown, q.page, PAGE_SIZE);
+    // Needs attention: stopped agent moves no one has approved yet (the whole period, every agent).
+    let attention = needsAttention(all, { limit: ATTENTION_MAX * 2 });
+    if (deps.approvedKeys && attention.length) {
+      try {
+        const approved = new Set(await deps.approvedKeys(attention.map((r) => r.issueKey)));
+        attention = attention.filter((r) => !approved.has(r.issueKey));
+      } catch (e) {
+        if (e?.name === NEEDS_AUTH) throw e;
+        (deps.log ?? console.error)('activity page: approvals not read', e?.message);
+      }
+    }
+    attention = attention.slice(0, ATTENTION_MAX);
 
     // Names for the rows on this page, plus the agents in the filter list.
     const agentIds = [...new Set([...all.filter((r) => r.actorKind === 'agent' && r.actorId).map((r) => r.actorId), ...paused.map((p) => p.accountId)])];
     const types = new Map();
-    const names = await resolveNames(deps.jira, [...pageOut.rows, ...agentIds.map((id) => all.find((r) => r.actorId === id && r.issueKey)).filter(Boolean)], types);
+    const names = await resolveNames(deps.jira, [...attention, ...pageOut.rows, ...agentIds.map((id) => all.find((r) => r.actorId === id && r.issueKey)).filter(Boolean)], types);
     // Accounts seen through Rovo or MCP, or with no row of an agent's own (a pause only): ask Jira whether they are people.
     const throughIds = new Set(all.filter((r) => r.actorId && throughOf(r)).map((r) => r.actorId));
     const ownRows = new Set(all.filter((r) => r.actorId && agentEvidence(r)).map((r) => r.actorId));
@@ -371,6 +410,7 @@ export function listActivity(req, deps) {
       days: q.days, blockedOnly: q.blockedOnly, agent: q.agent,
       summary: summarize(forAgent, q.days),
       rows: pageOut.rows.map((r) => describeRow(r, names, people)),
+      attention: attention.map((r) => describeRow(r, names, people)),
       page: pageOut.page, pages: pageOut.pages, total: pageOut.total, pageSize: PAGE_SIZE, truncated,
       agents: agentIds.map((id) => ({ accountId: id, ...entry(id), paused: state.get(id)?.paused === true })),
       paused: paused.map((p) => ({ ...p, ...entry(p.accountId) })),

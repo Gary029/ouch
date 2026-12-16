@@ -24,6 +24,27 @@ export const BUILT_IN = Object.freeze({
   reach: 1, guardHops: 2, denyTypes: Object.freeze([...PROTECTABLE_TYPES]), hubCap: false, maxServiceChanges: 5, maxHighRisk: 20,
 });
 /**
+ * The admin page offers reach and guard distance as one choice, "Scope" (validateSettings still takes any values in
+ * range, so rows saved with other values keep working and show as Custom):
+ *   tight     reach 0, guard 3: an agent may change only the work items it was given; a protected item (decision,
+ *             customer, incident, goal) up to 3 hops away puts a change outside its scope.
+ *   standard  reach 1, guard 2: the built-in defaults (BUILT_IN), so the demo numbers never move. The work items it
+ *             was given and their direct links; a protected item up to 2 hops away puts a change outside its scope.
+ *   wide      reach 2, guard 1: up to 2 hops from its work items; only a protected item directly linked to the change
+ *             puts it outside its scope.
+ */
+export const SCOPE_PRESETS = Object.freeze({
+  tight: Object.freeze({ reach: 0, guardHops: 3 }),
+  standard: Object.freeze({ reach: 1, guardHops: 2 }),
+  wide: Object.freeze({ reach: 2, guardHops: 1 }),
+});
+/** 'tight' | 'standard' | 'wide' for settings that match a preset, else 'custom'. */
+export function scopeOf(s) {
+  const hit = Object.entries(SCOPE_PRESETS).find(([, p]) => p.reach === s?.reach && p.guardHops === s?.guardHops);
+  return hit ? hit[0] : 'custom';
+}
+
+/**
  * Used when the saved settings cannot be read: the tightest values, so a storage fault never widens a clearance
  * or a budget. The hub cap is off: it only ever lowers a score.
  */
