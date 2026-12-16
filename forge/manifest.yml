@@ -12,6 +12,14 @@ modules:
       title: Ouch
       icon: resource:panel;icon.svg
 
+  jira:adminPage:
+    - key: ouch-admin
+      resource: admin
+      resolver:
+        function: admin-resolver
+      title: Ouch demo data
+      useAsGetStarted: true
+
   action:
     - key: check-change
       name: Check a change
@@ -107,16 +115,6 @@ modules:
       queue: ouch-walks
       function: walker
 
-  webtrigger:
-    - key: ouch-probe
-      function: probe
-      response:
-        type: dynamic
-    - key: ouch-seed
-      function: seed
-      response:
-        type: dynamic
-
   sql:
     - key: main
       engine: mysql
@@ -124,6 +122,8 @@ modules:
   function:
     - key: resolver
       handler: index.resolverHandler
+    - key: admin-resolver
+      handler: index.adminResolverHandler
     - key: act-check
       handler: index.checkChange
     - key: act-context
@@ -135,14 +135,12 @@ modules:
     - key: walker
       handler: index.walker
       timeoutSeconds: 300
-    - key: probe
-      handler: index.probe
-    - key: seed
-      handler: index.seed
 
 resources:
   - key: panel
     path: static/panel/build
+  - key: admin
+    path: static/admin/build
   - key: prompts
     path: prompts
 
@@ -153,9 +151,6 @@ permissions:
     - manage:jira-project
     - manage:jira-configuration
     - storage:app
-    - read:graph:issue:jira
-    - read:graph:user:atlassian
-    - read:graph:team:atlassian
   content:
     styles:
       - unsafe-inline

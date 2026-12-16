@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ouch demo data</title>
+<style>
+:root{--ink:var(--ds-text,#172b4d);--sub:var(--ds-text-subtle,#44546f);--bg:var(--ds-surface,#fff);--red:var(--ds-text-danger,#ae2e24);--teal:var(--ds-text-success,#216e4e);--brand:var(--ds-background-brand-bold,#0c66e4);--onbrand:var(--ds-text-inverse,#fff)}
+*{box-sizing:border-box}
+body{margin:0;padding:16px 0;font:14px/1.45 var(--ds-font-family-body,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);color:var(--ink);background:var(--bg);max-width:640px}
+h1{font-size:20px;font-weight:600;margin:0 0 8px}
+p{margin:0 0 12px;overflow-wrap:anywhere}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+button{font:inherit;font-weight:600;border:0;border-radius:4px;padding:6px 12px;min-height:32px;background:var(--brand);color:var(--onbrand);cursor:pointer}
+button:disabled{background:var(--ds-background-disabled,#091e4208);color:var(--ds-text-disabled,#091e424f);cursor:not-allowed}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ds-border-focused,#388bff);outline-offset:2px}
+label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.sub{color:var(--sub);font-size:12px}
+#result:empty{display:none}
+#result.ok{color:var(--teal)}
+#result.err{color:var(--red)}
+</style>
+</head>
+<body>
+<h1>Ouch demo data</h1>
+<p>Creates the project PAY with 14 linked work items, labelled ouch-demo. Fictional data, safe to delete.</p>
+<div class="row">
+  <button id="load" type="button">Load demo data</button>
+  <label><input id="reset" type="checkbox"> Recreate (delete the demo work items and load them again)</label>
+</div>
+<p id="result" role="status" aria-live="polite"></p>
+<p class="sub">Runs as you. Creating a project needs Jira admin permission. Ouch will not write into a PAY project it did not create.</p>
+<script src="main.js"></script>
+</body>
+</html>

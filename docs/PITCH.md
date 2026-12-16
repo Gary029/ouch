@@ -2,7 +2,7 @@
 
 Category: Apps for Software Teams
 
-Bonus tracks: Rovo agents (Rovo agent, skill and actions), MCP (`rovo:mcp` server exposing the same actions). Teamwork Graph: not claimed. The app requests three `read:graph` scopes and has an echo probe, but the blast radius is read from the Jira REST API.
+Bonus tracks: Rovo agents (Rovo agent, skill and actions), MCP (`rovo:mcp` server exposing the same actions). Teamwork Graph: not claimed. The blast radius is read from the Jira REST API.
 
 ## Name
 
@@ -36,9 +36,9 @@ In the demo project, PAY-12 (retry backoff) is a warn for a human at risk 43. Sw
 
 - Engine (plain JavaScript, no dependencies, about 470 lines): a bounded, typed, directed walk. Impact moves from a change to code, to its service, to services that depend on it, then to customers, goals and incidents. People, teams, agents, decisions, pages and other work items are shown when reached, but impact never travels through them. Raw points map to 0..100 with diminishing returns. No AI decides a verdict.
 - Graph source: reads Jira as the user (as the app for the background trigger), breadth-first over issue links, parents and subtasks (up to 6 levels, 80 issues). Labels such as `ouch-type-decision` set a node's type. An issue property holds decision versions and incident paths. An assignee with account type `app` is an agent.
-- Forge app: Custom UI issue panel with three.js (2D SVG fallback), three Forge actions shared by a Rovo agent, a Rovo skill and a `rovo:mcp` server, a trigger that pushes to a queue, a consumer that walks the graph and comments, Realtime to tell open panels to re-check, Forge SQL to log verdicts, and key-protected web triggers for a probe and the demo seed.
+- Forge app: Custom UI issue panel with three.js (2D SVG fallback), three Forge actions shared by a Rovo agent, a Rovo skill and a `rovo:mcp` server, a trigger that pushes to a queue, a consumer that walks the graph and comments, Realtime to tell open panels to re-check, Forge SQL to log verdicts, and a Jira admin page that loads the demo project in one click, running as the signed-in admin.
 - Blind replay: a generator builds a synthetic org from a hidden causal model. Ouch scores every change without the labels. We froze the engine before scoring a held-out seed (self-attested: nothing was committed at freeze time), then ran 40 fresh seeds that anyone can rerun.
-- Tests and CI: 45 tests, 16 of them negative cases. GitHub Actions runs them on every push; a deploy workflow ships to Forge when the secrets are set.
+- Tests and CI: 58 tests, 16 of them negative cases. GitHub Actions runs them on every push; a deploy workflow ships to Forge when the secrets are set.
 
 ## Challenges we ran into
 

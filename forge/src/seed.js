@@ -1,20 +1,74 @@
 // Writes the labelled demo workspace into a Jira project, using Ouch's own conventions.
-// Idempotent: issues carry the label ouch-demo; pass reset to delete and recreate them.
+// Writes only into a project Ouch created: the project carries the property ouch-demo = { createdBy: 'ouch' }.
+// Idempotent: a completion marker (project property ouch-demo-complete) is written last, with the created keys;
+// pass reset to delete those issues and recreate them.
 import demo from './demoWorkspace.js';
 
 const ACTORS = new Set(['person', 'agent', 'team']);
+export const DEMO_PROJECT_NAME = 'Payments (Ouch demo)';
+const OWNER_PROP = 'ouch-demo';
+const DONE_PROP = 'ouch-demo-complete';
+const POOL = 5;
 
-export async function seedDemo(jira, { projectKey, reset = false, lead } = {}) {
-  const project = await pickProject(jira, projectKey, lead);
-  const existing = await jira(`/rest/api/3/search/jql`, {
-    method: 'POST',
-    body: { jql: `project = "${project.key}" AND labels = ouch-demo`, fields: ['summary', 'labels'], maxResults: 100 },
-  });
-  const found = existing.issues || [];
-  if (found.length && !reset) {
-    return { project: project.key, created: 0, existing: found.length, note: 'already seeded; pass reset=1 to recreate' };
+export class NotOurProjectError extends Error {
+  constructor(key) {
+    super(`A project with key ${key} already exists and was not created by Ouch. Ouch will not write into it.`);
+    this.code = 'NOT_OUR_PROJECT';
   }
-  for (const iss of found) await jira(`/rest/api/3/issue/${iss.key}?deleteSubtasks=true`, { method: 'DELETE' });
+}
+
+const status = (e) => Number(/\((\d{3})\)/.exec(String(e?.message))?.[1] || 0);
+
+// Runs fn over items with at most n calls in flight: concurrent enough for the 25 s UI resolver limit,
+// gentle enough for Jira's rate limits.
+export async function pool(items, n, fn) {
+  const out = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+  return out;
+}
+
+async function getProp(jira, key, prop) {
+  try {
+    return (await jira(`/rest/api/3/project/${encodeURIComponent(key)}/properties/${prop}`)).value ?? null;
+  } catch (e) {
+    if (status(e) === 404) return null;
+    throw e;
+  }
+}
+const setProp = (jira, key, prop, value) =>
+  jira(`/rest/api/3/project/${encodeURIComponent(key)}/properties/${prop}`, { method: 'PUT', body: value });
+
+export async function seedDemo(jira, { projectKey = 'PAY', reset = false, lead } = {}) {
+  const project = await ownProject(jira, projectKey, lead);
+  const done = await getProp(jira, project.key, DONE_PROP);
+  let stale = done?.keys ? Object.values(done.keys) : null;
+  if (!stale) {
+    // No marker: fall back to the label search, still scoped to this project.
+    const existing = await jira(`/rest/api/3/search/jql`, {
+      method: 'POST',
+      body: { jql: `project = "${project.key}" AND labels = ouch-demo`, fields: ['labels'], maxResults: 100 },
+    });
+    stale = (existing.issues || []).map((i) => i.key);
+  }
+  if (!reset && done?.keys) return { project: project.key, created: 0, existing: stale.length, keys: done.keys };
+  if (!reset && stale.length) return { project: project.key, created: 0, existing: stale.length, incomplete: true };
+
+  // Remove the marker first, so a run that fails part way reads as incomplete.
+  if (done) await jira(`/rest/api/3/project/${encodeURIComponent(project.key)}/properties/${DONE_PROP}`, { method: 'DELETE' });
+  await pool(stale, POOL, async (k) => {
+    try {
+      await jira(`/rest/api/3/issue/${encodeURIComponent(k)}`, { method: 'DELETE' });
+    } catch (e) {
+      if (status(e) !== 404) throw e; // already gone
+    }
+  });
 
   const issueType = pickIssueType(project);
   const artifacts = demo.nodes.filter((n) => !ACTORS.has(n.type));
@@ -41,7 +95,7 @@ export async function seedDemo(jira, { projectKey, reset = false, lead } = {}) {
 
   const props = new Map([...keyOf.keys()].map((id) => [id, {}]));
   for (const n of artifacts) if (n.attrs?.version) props.get(n.id).version = n.attrs.version;
-  let links = 0;
+  const linkCalls = [];
   for (const e of demo.edges) {
     const a = demo.nodes.find((n) => n.id === e.from);
     const b = demo.nodes.find((n) => n.id === e.to);
@@ -49,20 +103,20 @@ export async function seedDemo(jira, { projectKey, reset = false, lead } = {}) {
     else if (ACTORS.has(b.type) && !ACTORS.has(a.type)) addPerson(props.get(a.id), b);
     else if (!ACTORS.has(a.type) && !ACTORS.has(b.type)) {
       if (e.type === 'built_on') props.get(e.from).builtOn = { key: keyOf.get(e.to), version: e.attrs.version };
-      {
-        await jira(`/rest/api/3/issueLink`, {
-          method: 'POST',
-          body: { type: { name: 'Relates' }, inwardIssue: { key: keyOf.get(e.from) }, outwardIssue: { key: keyOf.get(e.to) } },
-        });
-        links++;
-      }
+      linkCalls.push(() => jira(`/rest/api/3/issueLink`, {
+        method: 'POST',
+        body: { type: { name: 'Relates' }, inwardIssue: { key: keyOf.get(e.from) }, outwardIssue: { key: keyOf.get(e.to) } },
+      }));
     }
   }
+  await pool(linkCalls, POOL, (call) => call());
+  const links = linkCalls.length;
   for (const inc of demo.incidents) props.get(inc.id).path = inc.path.map((id) => keyOf.get(id));
-  for (const [id, p] of props) {
-    if (Object.keys(p).length) await jira(`/rest/api/3/issue/${keyOf.get(id)}/properties/ouch`, { method: 'PUT', body: p });
-  }
-  return { project: project.key, created: keyOf.size, links, keys: Object.fromEntries(keyOf) };
+  await pool([...props].filter(([, p]) => Object.keys(p).length), POOL,
+    ([id, p]) => jira(`/rest/api/3/issue/${keyOf.get(id)}/properties/ouch`, { method: 'PUT', body: p }));
+  const keys = Object.fromEntries(keyOf);
+  await setProp(jira, project.key, DONE_PROP, { keys });
+  return { project: project.key, created: keyOf.size, links, keys };
 }
 
 function addPerson(p, actor) {
@@ -70,27 +124,40 @@ function addPerson(p, actor) {
   if (!p.people.some((x) => x.id === actor.id)) p.people.push({ id: actor.id, label: actor.label, type: actor.type });
 }
 
-async function pickProject(jira, wanted, lead) {
-  if (wanted) {
-    try {
-      return await jira(`/rest/api/3/project/${encodeURIComponent(wanted)}`);
-    } catch (e) {
-      if (!lead || !/404/.test(e.message)) throw e;
-      await jira(`/rest/api/3/project`, {
-        method: 'POST',
-        body: {
-          key: wanted, name: 'Payments (Ouch demo)', projectTypeKey: 'software',
-          projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic', leadAccountId: lead,
-          description: 'Fictional demo data for Ouch.',
-        },
-      });
-      return jira(`/rest/api/3/project/${encodeURIComponent(wanted)}`);
-    }
+// The project to write into, only if Ouch created it. Creates it (with the caller as lead) when it does not exist.
+async function ownProject(jira, key, lead) {
+  const path = `/rest/api/3/project/${encodeURIComponent(key)}`;
+  let project;
+  try {
+    project = await jira(path);
+  } catch (e) {
+    if (status(e) !== 404) throw e;
   }
-  const list = await jira(`/rest/api/3/project/search?maxResults=50&typeKey=software`);
-  const first = (list.values || [])[0] || ((await jira(`/rest/api/3/project/search?maxResults=50`)).values || [])[0];
-  if (!first) throw new Error('no Jira project found to seed into');
-  return jira(`/rest/api/3/project/${first.key}`);
+  if (project) {
+    const owner = await getProp(jira, key, OWNER_PROP);
+    if (owner?.createdBy === 'ouch') return project;
+    // Projects made by the old seed web trigger have no property yet; they carry the exact demo name.
+    if (project.name !== DEMO_PROJECT_NAME) throw new NotOurProjectError(key);
+    await setProp(jira, key, OWNER_PROP, { createdBy: 'ouch' });
+    return project;
+  }
+  if (!lead) throw new Error('no project lead given to create the demo project');
+  try {
+    await jira(`/rest/api/3/project`, {
+      method: 'POST',
+      body: {
+        key, name: DEMO_PROJECT_NAME, projectTypeKey: 'software',
+        projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic', leadAccountId: lead,
+        description: 'Fictional demo data for Ouch.',
+      },
+    });
+  } catch (e) {
+    // 400: the key is taken, by a project this user cannot see or one that is not ours.
+    if (status(e) === 400) throw new NotOurProjectError(key);
+    throw e;
+  }
+  await setProp(jira, key, OWNER_PROP, { createdBy: 'ouch' });
+  return jira(path);
 }
 
 function pickIssueType(project) {

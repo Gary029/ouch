@@ -2,7 +2,7 @@
 
 Length: 2:45 at most. Narration: about 300 words. Every number on screen comes from the engine run on the demo project (PAY-12 human 43 warn, agent 55 stop; breach path PAY-12 -> PAY-11) or from [replay-results.md](replay-results.md). No industry statistics are used.
 
-Before recording: seed the demo project, leave PAY-12 unassigned, confirm the coding agent (app account) is assignable in PAY, confirm a site admin has enabled external MCP exposure for Ouch, open the Ouch panel once so the first load is warm, and set up Claude Code with the Ouch MCP server and the `ouch-mcp` skill.
+Before recording: load the demo project (Jira settings > Apps > Manage apps > Ouch > Get started > Load demo data), leave PAY-12 unassigned, confirm the coding agent (app account) is assignable in PAY, confirm a site admin has enabled external MCP exposure for Ouch, open the Ouch panel once so the first load is warm, and set up Claude Code with the Ouch MCP server and the `ouch-mcp` skill.
 
 | Time | On screen | Narration |
 |---|---|---|

@@ -5,8 +5,8 @@ import { publishGlobal } from '@forge/realtime';
 import { sql, migrationRunner } from '@forge/sql';
 import { assess, walk, pathTo, staleOnDecision, soleOwnership, nextExpert, WEIGHTS } from './engine/index.js';
 import { buildGraph, defaultClearance, conduitsFor } from './graphSource.js';
-import { seedDemo } from './seed.js';
-import { createHash, timingSafeEqual } from 'crypto';
+import { loadDemo } from './admin.js';
+import { withRetry } from './retry.js';
 
 const KEY_RE = /^[A-Z][A-Z0-9_]{0,9}-\d{1,9}$/;
 export function validKey(k) {
@@ -18,16 +18,16 @@ export function validKey(k) {
 // ---------- platform helpers ----------
 
 // Reads as the signed-in user wherever a person or their agent asked (panel, Rovo, MCP), so Ouch never
-// shows a work item the caller cannot open. The app identity is used only for background work (triggers, seed).
+// shows a work item the caller cannot open. The app identity is used only for the assignment trigger's walker.
 const asUser = (path, opts) => request(api.asUser(), path, opts);
 const jira = (path, opts) => request(api.asApp(), path, opts);
 
 async function request(client, path, { method = 'GET', body } = {}) {
-  const res = await client.requestJira(assumeTrustedRoute(path), {
+  const res = await withRetry(() => client.requestJira(assumeTrustedRoute(path), {
     method,
     headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-  });
+  }));
   if (res.status === 204) return {};
   const text = await res.text();
   if (!res.ok) {
@@ -128,15 +128,22 @@ resolver.define('assess', async ({ payload, context }) => {
   await recordVerdict(key, actorKind, out.result);
   return { issueKey: key, graph: serialiseGraph(out.graph, out.result), ...summary(key, out), singlePoints: out.extras.singlePoints, breakdown: out.result.breakdown };
 });
-resolver.define('probeUser', async () => probeTeamworkGraph('asUser'));
 
 export const resolverHandler = resolver.getDefinitions();
+
+// ---------- Jira admin page: load the demo project ----------
+
+// A separate resolver function, so the panel cannot reach loadDemo. loadDemo also checks the module key.
+// Runs as the signed-in admin: Jira decides whether they may create the project.
+const adminResolver = new Resolver();
+adminResolver.define('loadDemo', (req) => loadDemo(req, asUser));
+export const adminResolverHandler = adminResolver.getDefinitions();
 
 // ---------- async walk with live shockwave ----------
 
 export async function walker(event) {
   const { issueKey, actorKind, comment } = event.body || {};
-  if (!issueKey) return; // probe pings
+  if (!issueKey) return;
   const key = validKey(issueKey);
   const kind = actorKind === 'agent' ? 'agent' : 'human';
   const { result } = await runAssessment(key, kind, jira);
@@ -217,46 +224,4 @@ export async function explainPath(payload) {
   const id = graph.nodes.has(target) ? target : [...graph.nodes.values()].find((n) => n.label.toLowerCase().includes(target.toLowerCase()))?.id;
   if (!id || !w.dist.has(id)) return { workItem: key, target, reachable: false };
   return { workItem: key, target: graph.node(id).label, hops: w.dist.get(id), path: pathTo(w, id).map((x) => graph.node(x).label) };
-}
-
-// ---------- web triggers: probe and seed (protected by OUCH_KEY) ----------
-
-const json = (statusCode, data) => ({ statusCode, headers: { 'Content-Type': ['application/json'] }, body: JSON.stringify(data, null, 2) });
-const sha = (v) => createHash('sha256').update(String(v)).digest();
-const authorised = (req) => !!process.env.OUCH_KEY && timingSafeEqual(sha((req.headers?.['x-ouch-key'] || [])[0] ?? ''), sha(process.env.OUCH_KEY));
-const q = (req, k) => (req.queryParameters?.[k] || [])[0];
-
-async function probeTeamworkGraph(as) {
-  try {
-    const client = as === 'asUser' ? api.asUser() : api.asApp();
-    if (typeof client.requestTeamworkGraph !== 'function') return { ok: false, detail: 'requestTeamworkGraph not in this @forge/api' };
-    const r = await client.requestTeamworkGraph('query ouch_echo { echo(myString: "ouch") }');
-    const body = await r.json();
-    return { ok: r.ok && body?.data?.echo === 'ouch', status: r.status, body };
-  } catch (e) {
-    return { ok: false, detail: e.message };
-  }
-}
-
-export async function probe(req) {
-  if (!authorised(req)) return json(401, { error: 'missing or wrong x-ouch-key' });
-  const checks = {};
-  const run = async (name, fn) => {
-    try { checks[name] = { ok: true, detail: await fn() }; } catch (e) { checks[name] = { ok: false, detail: e.message }; }
-  };
-  await run('jira', async () => (await jira('/rest/api/3/project/search?maxResults=5')).values?.map((p) => p.key));
-  await run('sql', async () => { await migrations.run(); migrated = true; return (await sql.prepare('SELECT COUNT(*) AS n FROM verdicts').execute()).rows; });
-  await run('queue', async () => { await new Queue({ key: 'ouch-walks' }).push([{ body: { probe: true } }]); return 'pushed'; });
-  await run('realtime', async () => publishGlobal('ouch-probe', { ping: Date.now() }));
-  checks.teamworkGraphAsApp = await probeTeamworkGraph('asApp');
-  return json(200, { checks });
-}
-
-export async function seed(req) {
-  if (!authorised(req)) return json(401, { error: 'missing or wrong x-ouch-key' });
-  try {
-    return json(200, await seedDemo(jira, { projectKey: q(req, 'project'), reset: q(req, 'reset') === '1', lead: q(req, 'lead') }));
-  } catch (e) {
-    return json(500, { error: e.message });
-  }
 }

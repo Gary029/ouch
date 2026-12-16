@@ -1,6 +1,15 @@
 // A small in-memory Jira Cloud REST fake: enough of the API for seed.js and graphSource.js.
-export function fakeJira({ accountTypeOf = {} } = {}) {
-  const project = { key: 'PAY', id: '10000', issueTypes: [{ id: '1', name: 'Task', subtask: false }, { id: '2', name: 'Sub-task', subtask: true }] };
+// project: 'legacy' (PAY made by the old seed: demo name, no owner property; the default), 'ouch' (owner property set),
+// 'foreign' (someone else's PAY), 'hidden' (a PAY the caller cannot see: GET 404, create 400) or 'none'.
+export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy' } = {}) {
+  const fail = (status) => { throw new Error(`Jira request failed (${status})`); };
+  const project = {
+    key: 'PAY', id: '10000', name: kind === 'foreign' ? 'Payments' : 'Payments (Ouch demo)',
+    issueTypes: [{ id: '1', name: 'Task', subtask: false }, { id: '2', name: 'Sub-task', subtask: true }],
+  };
+  let exists = kind !== 'none' && kind !== 'hidden';
+  const projectProps = kind === 'ouch' ? { 'ouch-demo': { createdBy: 'ouch' } } : {};
+  const created = [];
   const issues = new Map();
   let seq = 0;
   const calls = [];
@@ -8,8 +17,21 @@ export function fakeJira({ accountTypeOf = {} } = {}) {
     calls.push(`${method} ${path.split('?')[0]}`);
     const p = path.split('?')[0];
     let m;
-    if (method === 'GET' && p === '/rest/api/3/project/search') return { values: [{ key: project.key }] };
-    if (method === 'GET' && p === `/rest/api/3/project/${project.key}`) return project;
+    if (method === 'GET' && p === '/rest/api/3/project/search') return exists ? { values: [{ key: project.key }] } : { values: [] };
+    if (method === 'GET' && p === `/rest/api/3/project/${project.key}`) return exists ? structuredClone(project) : fail(404);
+    if (method === 'POST' && p === '/rest/api/3/project') {
+      if (exists || kind === 'hidden' || body.key !== project.key) fail(400);
+      created.push(body);
+      exists = true;
+      project.name = body.name;
+      return { id: project.id, key: project.key };
+    }
+    if ((m = /^\/rest\/api\/3\/project\/PAY\/properties\/([\w-]+)$/.exec(p))) {
+      if (!exists) fail(404);
+      if (method === 'GET') return m[1] in projectProps ? { key: m[1], value: structuredClone(projectProps[m[1]]) } : fail(404);
+      if (method === 'PUT') { projectProps[m[1]] = body; return {}; }
+      if (method === 'DELETE') { delete projectProps[m[1]]; return {}; }
+    }
     if (method === 'POST' && p === '/rest/api/3/search/jql') {
       const label = /labels = ([\w-]+)/.exec(body.jql)?.[1];
       return { issues: [...issues.values()].filter((i) => i.fields.labels.includes(label)).map((i) => ({ key: i.key })) };
@@ -36,12 +58,12 @@ export function fakeJira({ accountTypeOf = {} } = {}) {
       return {};
     }
     if ((m = /^\/rest\/api\/3\/issue\/([\w-]+)$/.exec(p))) {
+      if (!issues.has(m[1])) fail(404);
       if (method === 'DELETE') { issues.delete(m[1]); return {}; }
       const i = issues.get(m[1]);
-      if (!i) throw new Error(`404 ${m[1]}`);
       return structuredClone(i);
     }
     throw new Error(`fake jira: unhandled ${method} ${path}`);
   };
-  return { jira, issues, calls, setAssignee(key, assignee) { issues.get(key).fields.assignee = assignee; } };
+  return { jira, issues, calls, created, projectProps, writes: () => calls.filter((c) => !c.startsWith('GET ') && !c.startsWith('POST /rest/api/3/search/jql')), setAssignee(key, assignee) { issues.get(key).fields.assignee = assignee; } };
 }

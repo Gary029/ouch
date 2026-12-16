@@ -1,6 +1,9 @@
 import { invoke, view, realtime } from '@forge/bridge';
 import { mount3d, webglAvailable } from './view3d.js';
 
+// Let the --ds tokens follow the user's Jira theme (light or dark).
+view.theme?.enable?.().catch?.(() => {});
+
 const $ = (id) => document.getElementById(id);
 const HIGH = new Set(['customer', 'incident', 'decision', 'goal']);
 const TITLE = { stop: 'Stopped', warn: 'Check before you ship', pass: 'Safe to go' };

@@ -18,7 +18,7 @@ Ouch is an Atlassian Forge app for Jira, built for Codegeist 2026 (Apps for Soft
 | Ouch is not a good incident predictor: mean AUC 0.553 on 40 fresh seeds (coin flip 0.500), warn-or-stop precision 21.1% against a 20.0% base rate. | [docs/replay-results.md](docs/replay-results.md) |
 | No AI decides a verdict. The score is fixed rules over the graph. | [engine/risk.js](engine/risk.js) |
 | The same check is reachable from the Jira panel, a Rovo agent and skill, an MCP server, and a trigger on assignment to an agent. | [forge/manifest.yml](forge/manifest.yml) |
-| 45 tests pass, 16 of them negative cases (bad input, cycles, missing permissions, caps). | `npm test`, [test/](test/) |
+| 58 tests pass, 16 of them negative cases (bad input, cycles, missing permissions, caps). | `npm test`, [test/](test/) |
 
 Ouch does not predict incidents. We tested that and it doesn't work well: see [What we measured](#what-we-measured).
 
@@ -27,7 +27,7 @@ Ouch does not predict incidents. We tested that and it doesn't work well: see [W
 In Jira:
 
 1. Install Ouch on your site: INSTALL_LINK_TODO
-2. Open the demo work item "PAY-301 retry backoff" (key PAY-12 on our demo site; on your own site, ask us to seed it, or seed it yourself as in [Build from source](#build-from-source)). The Ouch panel sits under the issue.
+2. Load the demo data. On your own site, go to Jira settings > Apps > Manage apps > Ouch > Get started and click **Load demo data**. It creates the project PAY with 14 linked work items, labelled ouch-demo. You need Jira admin permission. If your site already has a PAY project that Ouch did not create, Ouch refuses to write into it. Then open the demo work item "PAY-301 retry backoff" (key PAY-12 in a new project). The Ouch panel sits under the issue.
 3. The panel opens as **Human**: risk 43, warn. The 3D view sends a shockwave out from PAY-12, one shell per hop. Reasons list the decision at 1 hop, the past incident INC-212 at 3 hops and the customer tickets at 4 hops.
 4. Click **Agent**: risk 55, stop. The wave stops at the decision PAY-11, the clearance shell turns red and the breach path glows.
 5. Assign PAY-12 to an app user (an AI agent). The trigger runs the check as an agent, posts a comment ("Ouch stopped this change", risk and counts only) and any open panel on PAY-12 reloads itself.
@@ -38,7 +38,7 @@ Without Jira (Node 20 or later, no dependencies at the root):
 npm test && npm run replay
 ```
 
-`npm test` runs 45 tests. `npm run replay` regenerates the synthetic org, scores 40 changes on the tuning seed, the held-out seed and 40 fresh seeds, and rewrites [docs/replay-results.md](docs/replay-results.md).
+`npm test` runs 58 tests. `npm run replay` regenerates the synthetic org, scores 40 changes on the tuning seed, the held-out seed and 40 fresh seeds, and rewrites [docs/replay-results.md](docs/replay-results.md).
 
 ## How it works
 
@@ -88,19 +88,21 @@ The panel shows reasons with hop counts, the score split (graph + incident path 
 | `consumer` + `@forge/events` queue | The walk runs off the trigger path, in a 300 s function. |
 | `@forge/realtime` | After a background check, tells open panels on that issue to re-check. |
 | Forge SQL | Logs each verdict (issue key, actor kind, score, verdict, reasons). |
-| `webtrigger` | `ouch-probe` (capability check) and `ouch-seed` (writes the demo project). Both need a key. |
-| Teamwork Graph | Not used for the blast radius yet. The manifest requests `read:graph:issue:jira`, `read:graph:user:atlassian` and `read:graph:team:atlassian`, and the code has only an echo probe (`requestTeamworkGraph`). The graph is read from the Jira REST API. |
+| `jira:adminPage` (Custom UI, `useAsGetStarted`) | `Ouch demo data`: one button that creates the demo project PAY on your site, or recreates its work items. Runs as the signed-in admin. |
+| Teamwork Graph | Not used. The graph is read from the Jira REST API. |
 
 ## Security model
 
 - Reads made for a person or their agent (panel, Rovo, MCP) go through `api.asUser()`, so Ouch never shows a work item the caller cannot open. Items it cannot read are skipped.
-- `api.asApp()` is used only for background work: the trigger's walker, the seed and the probe.
+- `api.asApp()` is used only for the assignment trigger's walker.
+- The admin page runs as the signed-in user, so Jira decides whether they may create the demo project. Its resolver is a separate function from the panel's, and it also refuses any call whose module is not the admin page. It returns only the project key, the created count and the key range; errors reach the browser as a short generic message.
+- The admin page writes only into a PAY project that Ouch created, marked with the project property `ouch-demo`. If PAY exists and is not Ouch's, it stops before any write. Recreate deletes only the work items Ouch listed in its completion marker (project property `ouch-demo-complete`).
 - The panel checks only the issue it is open on, taken from the Forge context, never a key sent by the browser. Every key from Rovo, MCP or the queue must match `^[A-Z][A-Z0-9_]{0,9}-\d{1,9}$`.
-- The web triggers compare the `x-ouch-key` header with `OUCH_KEY` using SHA-256 and `timingSafeEqual`. Without `OUCH_KEY` set, they refuse every call.
+- No web triggers, no remote back ends and no external egress. Version 5.0.0 is eligible for Runs on Atlassian: `forge eligibility` reports it eligible after deploy.
 - The realtime message carries no issue data, only `{ phase: 'verdict' }`; each panel then re-reads with its own user's permissions.
 - The automatic comment has the risk score and counts by type, never labels of linked items, since readers of the comment may not be allowed to see them.
 - The graph read is bounded (6 link levels, 80 issues) and the walk is bounded (4 hops, 200 nodes per hop).
-- `manage:jira-project` and `manage:jira-configuration` are in the scopes because the seed can create the demo project. `write:jira-work` is for the comment, the seed and issue properties.
+- `manage:jira-project` and `manage:jira-configuration` are in the scopes because the admin page can create the demo project. `write:jira-work` is for the comment, the demo work items and issue properties.
 
 ## What we measured
 
@@ -142,7 +144,7 @@ Full protocol, the tuning and held-out seeds, the design log and every change: [
 Engine and tests (no Atlassian account needed, no dependencies at the root):
 
 ```sh
-npm test          # syncs engine/ into forge/src, then runs 45 tests
+npm test          # syncs engine/ into forge/src, then runs 58 tests
 npm run replay    # synthetic blind replay, rewrites docs/replay-results.md
 ```
 
@@ -153,20 +155,13 @@ npm install -g @forge/cli@14.2.0
 forge login
 cd forge
 npm ci
-npm run build     # sync engine, bundle the panel with esbuild
+npm run build     # sync engine, bundle the panel and the admin page with esbuild
 forge register    # once, to get your own app id
-forge variables set -e development --encrypt OUCH_KEY <a long random value>
 forge deploy -e development
 forge install -e development --site <your-site>.atlassian.net --product jira
 ```
 
-To load the demo project, get the `ouch-seed` web trigger URL:
-
-```sh
-forge webtrigger create -f ouch-seed -s <your-site>.atlassian.net -p jira -e development
-```
-
-Call that URL with the header `x-ouch-key: <OUCH_KEY>` and the query `project=PAY&lead=<your accountId>`. In a new project the keys start at PAY-1, and "PAY-301 retry backoff" is PAY-12. Add `reset=1` to delete and recreate the demo issues.
+To load the demo project, go to Jira settings > Apps > Manage apps > Ouch > Get started and click **Load demo data**. Ouch refuses an existing PAY project it did not create. In a new project the keys start at PAY-1, and "PAY-301 retry backoff" is PAY-12. Tick **Recreate** to delete and recreate the demo work items.
 
 CI runs `npm test` on every push and pull request. The deploy workflow tests, then deploys to Forge when secrets are set: [docs/CICD.md](docs/CICD.md).
 

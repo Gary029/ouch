@@ -75,6 +75,6 @@ export async function invoke(name, payload) {
   await new Promise((r) => setTimeout(r, 50));
   return fixture(payload.actorKind);
 }
-export const view = { getContext: async () => ({ extension: { issue: { key: 'PAY-301' } } }) };
+export const view = { theme: { enable: async () => {} }, getContext: async () => ({ extension: { issue: { key: 'PAY-301' } } }) };
 // The test fires window.__ouchRealtime({ phase: 'verdict' }) to simulate a realtime push from the walker.
 export const realtime = { subscribeGlobal: async (channel, cb) => { window.__ouchRealtime = cb; } };
