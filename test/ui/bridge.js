@@ -1,0 +1,80 @@
+// Fake @forge/bridge for the panel UI harness: runs the real engine on the demo workspace, or a stress case.
+// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error
+import { Graph, assess } from '../../engine/index.js';
+import demo from '../../data/demo-workspace.json';
+
+const CASE = new URLSearchParams(location.search).get('case') || 'demo';
+const EPI = 'pay301';
+
+function real(kind) {
+  const g = Graph.fromJSON(demo);
+  const labelled = [...g.nodes.values()].some((n) => n.type === 'code' || n.type === 'service');
+  const conduits = labelled ? ['code', 'service'] : ['code', 'service', 'work'];
+  const clearance = kind === 'agent' ? { anchors: [EPI], reach: 1, denyTypes: ['decision', 'customer', 'incident', 'goal'], guardHops: 2 } : null;
+  const r = assess(g, { epicenters: [EPI], actor: { kind, clearance }, maxHops: 4, conduits }, { incidents: demo.incidents });
+  const dist = Object.fromEntries(r.hits.map((h) => [h.id, h.hops]));
+  return {
+    issueKey: EPI,
+    graph: { nodes: [...g.nodes.values()].map((n) => ({ id: n.id, type: n.type, label: n.label, hops: dist[n.id] ?? null })), edges: g.edges.map((e) => ({ from: e.from, to: e.to, type: e.type })) },
+    verdict: r.verdict, score: r.score, reasons: r.reasons, handTo: r.verdict === 'pass' ? null : 'Dewi Lestari', hitCounts: r.counts,
+    breach: r.breach ? { reason: r.breach.reason, path: r.breach.path } : null, stale: [], breakdown: r.breakdown,
+  };
+}
+
+const TYPES = ['work', 'code', 'service', 'customer', 'incident', 'decision', 'goal', 'person'];
+function big(kind, n) {
+  const d = real(kind);
+  const nodes = [{ id: 'PAYMENTS-301', type: 'work', label: d.graph.nodes.find((x) => x.id === EPI).label, hops: 0 }];
+  const edges = [];
+  for (let i = 1; i < n; i++) {
+    const hop = 1 + (i % 4);
+    const t = TYPES[i % TYPES.length];
+    nodes.push({ id: 'N' + i, type: t, label: `${t} ${i}: Settlement reconciliation service for EU merchants`, hops: hop });
+    edges.push({ from: i < 5 ? 'PAYMENTS-301' : 'N' + (i - 4), to: 'N' + i, type: 'rel' });
+  }
+  return {
+    ...d, issueKey: 'PAYMENTS-301', graph: { nodes, edges }, verdict: 'stop', score: 100,
+    breach: kind === 'agent' ? { reason: 'x', path: ['PAYMENTS-301', 'N1', 'N5'] } : null,
+    hitCounts: { work: 9999, code: 12840, service: 1, customer: 1284, incident: 0 },
+    reasons: Array.from({ length: 12 }, (_, i) => `Reaches customer N${i}: Settlement reconciliation service for EU merchants through 3 hops`),
+  };
+}
+
+function fixture(kind) {
+  if (CASE === 'demo') return real(kind);
+  if (CASE === 'worst') {
+    const d = real(kind);
+    const long = 'Migrate the legacy payment-settlement reconciliation pipeline for EU/UK merchants to the new ledger service without downtime during the Q4 freeze';
+    d.graph.nodes = d.graph.nodes.map((n, i) => (i % 3 === 0 ? { ...n, label: long } : i % 3 === 1 ? { ...n, label: 'Pengelolaan klaim BPJS Kesehatan 日本語の決済システム移行 تحويل نظام الدفع' } : n));
+    d.reasons = [...d.reasons,
+      'Touches https://bitbucket.example.com/projects/PAYMENTS/repos/settlement-reconciliation-service/browse/src/main/java/com/example/payments/settlement/ReconciliationJobScheduler.java',
+      'Outside clearance: PAYMENTSPLATFORM-123456789 → CUSTOMERSUCCESS-987654321 → INCIDENTMANAGEMENT-111111111'];
+    d.handTo = 'Aleksandra Wiśniewska-Kowalczyk (bartholomew.fitzgerald@northwind-industries-holdings.example.com)';
+    d.hitCounts = { ...d.hitCounts, customer: 1, incident: 1284 };
+    d.stale = [1];
+    return d;
+  }
+  if (CASE === 'zero') {
+    const d = real(kind);
+    const ep = d.graph.nodes.find((n) => n.id === EPI);
+    return { ...d, graph: { nodes: [{ ...ep, hops: 0 }], edges: [] }, verdict: 'pass', score: 0, reasons: [], hitCounts: {}, breach: null, handTo: null };
+  }
+  if (CASE === 'eighty') return big(kind, 80);
+  if (CASE === 'missing') {
+    const d = real(kind);
+    return { issueKey: d.issueKey, graph: { nodes: d.graph.nodes.map(({ label, ...n }, i) => (i % 4 ? { ...n, label } : n)), edges: d.graph.edges }, verdict: d.verdict, score: d.score };
+  }
+  if (CASE === 'warnbreach') return { ...real('agent'), verdict: 'warn', score: 30 };
+  if (CASE === 'stopnobreach') return { ...real('human'), verdict: 'stop', score: 88, breach: null };
+  if (CASE === 'unknown') return { ...real(kind), verdict: 'review' };
+  if (CASE === 'error') throw new Error('Ouch cannot open PAYMENTS-301: it does not exist or you cannot see it');
+  return real(kind);
+}
+
+export async function invoke(name, payload) {
+  await new Promise((r) => setTimeout(r, 50));
+  return fixture(payload.actorKind);
+}
+export const view = { getContext: async () => ({ extension: { issue: { key: 'PAY-301' } } }) };
+// The test fires window.__ouchRealtime({ phase: 'verdict' }) to simulate a realtime push from the walker.
+export const realtime = { subscribeGlobal: async (channel, cb) => { window.__ouchRealtime = cb; } };

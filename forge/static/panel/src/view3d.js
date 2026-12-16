@@ -1,10 +1,13 @@
 // 3D blast radius: the epicenter at the centre, each hop on its own shell, a shockwave sphere that
 // expands outward and lights each shell as it arrives. For an agent outside its clearance, the
-// clearance shell turns red when the wave hits a denied node, the wave freezes, and the breach path glows.
+// breach path turns into a solid red line when the wave reaches the denied node. When the verdict
+// is stop, the clearance ring turns red and the panel shows the Stopped stamp (via onStop).
+// Colours come from the Atlassian design tokens, so the stage follows Jira's light and dark themes.
 import * as THREE from 'three';
 
 const HIGH = new Set(['customer', 'incident', 'decision', 'goal']);
-const COL = { hi: 0xe2483d, lo: 0x2ab3a3, ep: 0xffffff, idle: 0x5a6470, wave: 0xe2483d, fence: 0x2ab3a3, stop: 0xff3b30 };
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const LABEL_H = 18;
 
 export function webglAvailable() {
   try {
@@ -28,19 +31,45 @@ function shellPoints(n, r) {
   return pts;
 }
 
-export function mount3d(host, labelsHost) {
+/** Resolve a CSS colour expression (design tokens included) to a THREE.Color. */
+function cssColor(el, expr) {
+  const probe = document.createElement('span');
+  probe.style.display = 'none';
+  probe.style.color = expr;
+  el.appendChild(probe);
+  const rgb = getComputedStyle(probe).color.match(/[\d.]+/g) || [0, 0, 0];
+  probe.remove();
+  return new THREE.Color().setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
+}
+
+function palette(el) {
+  const P = {
+    bg: cssColor(el, 'var(--ds-surface-sunken, #f7f8f9)'),
+    ink: cssColor(el, 'var(--ds-text, #172b4d)'),
+    sub: cssColor(el, 'var(--ds-text-subtlest, #626f86)'),
+    hi: cssColor(el, 'var(--ds-icon-danger, #c9372c)'),
+    lo: cssColor(el, 'var(--ds-icon-success, #22a06b)'),
+  };
+  P.idle = P.sub.clone().lerp(P.bg, 0.3);
+  P.dark = P.bg.getHSL({}).l < 0.5;
+  return P;
+}
+
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+
+export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
+  const stage = host.closest('.stage') || host;
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-  renderer.setClearColor(0x14181c);
   host.innerHTML = '';
   host.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(0x14181c, 9, 22);
+  scene.fog = new THREE.Fog(0xffffff, 9, 22);
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
   camera.position.set(0, 3.2, 11);
   camera.lookAt(0, 0, 0);
-  scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+  scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.4);
   sun.position.set(4, 8, 6);
   scene.add(sun);
   const world = new THREE.Group();
@@ -51,7 +80,11 @@ export function mount3d(host, labelsHost) {
   let drag = null;
   let rotY = 0.4;
   let rotX = 0.12;
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let reduce = motion.matches;
+  motion.addEventListener?.('change', (e) => {
+    reduce = e.matches;
+    if (reduce && state) settle();
+  });
 
   const size = () => {
     const w = host.clientWidth || 600;
@@ -63,167 +96,237 @@ export function mount3d(host, labelsHost) {
   new ResizeObserver(size).observe(host);
   size();
 
-  renderer.domElement.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, ry: rotY, rx: rotX }; });
-  addEventListener('pointerup', () => { drag = null; });
+  const endDrag = () => {
+    drag = null;
+    stage.classList.remove('dragging');
+  };
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    drag = { x: e.clientX, y: e.clientY, ry: rotY, rx: rotX };
+    stage.classList.add('dragging');
+  });
+  addEventListener('pointerup', endDrag);
+  addEventListener('pointercancel', endDrag);
   addEventListener('pointermove', (e) => {
     if (!drag) return;
     rotY = drag.ry + (e.clientX - drag.x) * 0.008;
-    rotX = Math.max(-0.6, Math.min(0.8, drag.rx + (e.clientY - drag.y) * 0.006));
+    rotX = clamp(drag.rx + (e.clientY - drag.y) * 0.006, -0.6, 0.8);
+  });
+  stage.addEventListener('keydown', (e) => {
+    const step = { ArrowLeft: [-0.2, 0], ArrowRight: [0.2, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    rotY += step[0];
+    rotX = clamp(rotX + step[1], -0.6, 0.8);
   });
 
   function clear() {
-    while (world.children.length) {
-      const o = world.children.pop();
-      o.geometry?.dispose?.();
-      o.material?.dispose?.();
+    for (const o of [...world.children]) {
+      world.remove(o);
+      o.traverse((c) => {
+        c.geometry?.dispose?.();
+        c.material?.dispose?.();
+      });
     }
     labelsHost.innerHTML = '';
+    stage.dataset.lit = '0';
   }
 
   function show(data) {
     clear();
+    const P = palette(stage);
+    renderer.setClearColor(P.bg);
+    scene.fog.color.copy(P.bg);
     const nodes = data.graph.nodes;
-    const maxHop = Math.max(1, ...nodes.map((n) => n.hops ?? 0));
+    const key = data.issueKey;
+    const hopOf = (n) => (n.id === key ? 0 : n.hops ?? null);
+    const maxHop = Math.max(1, ...nodes.map((n) => hopOf(n) ?? 0));
     const SHELL = 4.2 / maxHop;
     const groups = {};
-    for (const n of nodes) {
-      const k = n.id === data.issueKey ? 0 : n.hops == null ? maxHop + 1 : n.hops;
-      (groups[k] ||= []).push(n);
-    }
+    for (const n of nodes) (groups[hopOf(n) ?? maxHop + 1] ||= []).push(n);
     const pos = {};
     for (const [k, list] of Object.entries(groups)) {
-      list.sort((a, b) => a.type.localeCompare(b.type) || a.id.localeCompare(b.id));
-      const pts = Number(k) === 0 ? [new THREE.Vector3()] : shellPoints(list.length, Number(k) * SHELL);
+      list.sort((a, b) => (a.type ?? '').localeCompare(b.type ?? '') || String(a.id).localeCompare(String(b.id)));
+      const pts = Number(k) === 0 ? list.map(() => new THREE.Vector3()) : shellPoints(list.length, Number(k) * SHELL);
       list.forEach((n, i) => (pos[n.id] = pts[i]));
     }
 
     const meshes = {};
     for (const n of nodes) {
-      const r = n.id === data.issueKey ? 0.26 : HIGH.has(n.type) ? 0.18 : 0.12;
-      const m = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), new THREE.MeshStandardMaterial({ color: COL.idle, roughness: 0.45, emissive: 0x000000 }));
+      const r = n.id === key ? 0.26 : HIGH.has(n.type) ? 0.18 : 0.12;
+      const m = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), new THREE.MeshStandardMaterial({ color: P.idle, roughness: 0.7, metalness: 0 }));
       m.position.copy(pos[n.id]);
-      m.userData = n;
+      m.userData = { n, pop: 0 };
       world.add(m);
       meshes[n.id] = m;
     }
-    const edgeObjs = data.graph.edges.map((e) => {
-      const g = new THREE.BufferGeometry().setFromPoints([pos[e.from], pos[e.to]]);
-      const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0x8a96a3, transparent: true, opacity: 0.18 }));
-      l.userData = e;
-      world.add(l);
-      return l;
-    });
+    const edgeObjs = data.graph.edges
+      .filter((e) => pos[e.from] && pos[e.to])
+      .map((e) => {
+        const g = new THREE.BufferGeometry().setFromPoints([pos[e.from], pos[e.to]]);
+        const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: P.sub, transparent: true, opacity: 0.25 }));
+        l.userData = e;
+        world.add(l);
+        return l;
+      });
 
     const wave = new THREE.Mesh(
       new THREE.SphereGeometry(1, 40, 24),
-      new THREE.MeshBasicMaterial({ color: COL.wave, transparent: true, opacity: 0.16, wireframe: true }),
+      new THREE.MeshBasicMaterial({ color: P.hi, transparent: true, opacity: P.dark ? 0.22 : 0.3, wireframe: true, depthWrite: false }),
     );
     wave.scale.setScalar(0.01);
     world.add(wave);
 
+    // The agent's clearance boundary: two thin rings (equator and meridian) just outside the first shell.
     let fence = null;
-    const breach = data.breach;
+    const breach = data.breach?.path?.length ? data.breach : null;
     if (breach) {
-      fence = new THREE.Mesh(
-        new THREE.SphereGeometry(SHELL * 1.0 + 0.35, 40, 24),
-        new THREE.MeshBasicMaterial({ color: COL.fence, transparent: true, opacity: 0.1, depthWrite: false }),
-      );
+      fence = new THREE.Group();
+      const R = SHELL + 0.35;
+      for (const tilt of [Math.PI / 2, 0]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(R, 0.016, 6, 128), new THREE.MeshBasicMaterial({ color: P.lo, transparent: true, opacity: 0.7 }));
+        ring.rotation.x = tilt;
+        ring.scale.y = tilt ? 1 : 0.75; // match the flattened shells
+        fence.add(ring);
+      }
       world.add(fence);
     }
 
     // labels for the nodes that matter
-    const labelled = nodes.filter((n) => n.id === data.issueKey || (n.hops != null && HIGH.has(n.type)) || breach?.path?.includes(n.id));
+    const labelled = nodes.filter((n) => n.id === key || (n.hops != null && HIGH.has(n.type)) || breach?.path.includes(n.id));
     const labels = labelled.map((n) => {
       const d = document.createElement('div');
       d.className = 'lbl';
-      d.textContent = n.label.length > 34 ? n.label.slice(0, 33) + '…' : n.label;
+      const name = String(n.label ?? n.id);
+      d.textContent = name.length > 34 ? name.slice(0, 33) + '…' : name;
+      d.style.opacity = '0';
       labelsHost.appendChild(d);
-      return { n, d };
+      return { n, d, w: d.offsetWidth, h: d.offsetHeight || LABEL_H };
     });
 
-    const stopHop = breach ? Math.max(1, breach.path.length - 1) : Infinity;
-    state = { data, meshes, edgeObjs, wave, fence, labels, pos, SHELL, maxHop, stopHop, t0: performance.now(), lit: new Set(), stopped: false };
-    if (reduce) {
-      for (const n of nodes) light(n);
-      finish();
-    }
+    const reachedMax = Math.max(0, ...nodes.map((n) => hopOf(n) ?? 0));
+    const stopHop = breach ? Math.max(1, breach.path.length - 1) : data.verdict === 'stop' ? reachedMax : Infinity;
+    state = { data, P, hopOf, meshes, edgeObjs, wave, fence, labels, pos, SHELL, maxHop, stopHop, t0: performance.now(), lit: new Set(), stopped: false };
+    if (reduce) settle();
     cancelAnimationFrame(raf);
     loop();
   }
 
+  /** Jump to the end state: light every reached node, no wave, no pop. */
+  function settle() {
+    for (const n of state.data.graph.nodes) if (state.hopOf(n) != null) light(n);
+    state.wave.visible = false;
+    finish();
+  }
+
   function light(n) {
-    const { meshes, data, lit } = state;
+    const { meshes, data, lit, P } = state;
     if (lit.has(n.id)) return;
     lit.add(n.id);
+    stage.dataset.lit = String(lit.size);
     const m = meshes[n.id];
-    const c = n.id === data.issueKey ? COL.ep : HIGH.has(n.type) ? COL.hi : COL.lo;
-    m.material.color.setHex(c);
-    m.material.emissive.setHex(c);
-    m.material.emissiveIntensity = 0.35;
-    m.userData.pop = performance.now();
+    m.material.color.copy(n.id === data.issueKey ? P.ink : HIGH.has(n.type) ? P.hi : P.lo);
+    m.userData.pop = reduce ? 0 : performance.now();
     for (const l of state.edgeObjs) {
-      if (lit.has(l.userData.from) && lit.has(l.userData.to)) l.material.opacity = 0.55, l.material.color.setHex(0xe2483d);
+      if (lit.has(l.userData.from) && lit.has(l.userData.to)) {
+        l.material.opacity = 0.75;
+        l.material.color.copy(P.hi);
+      }
     }
   }
 
   function finish() {
-    const { data, fence } = state;
-    if (data.breach) {
-      state.stopped = true;
-      const stamp = document.createElement('div');
-      stamp.className = 'stamp';
-      stamp.textContent = 'Stopped';
-      labelsHost.appendChild(stamp);
-      if (fence) fence.material.color.setHex(COL.stop), (fence.material.opacity = 0.2);
-      const p = data.breach.path;
-      for (let i = 0; i < p.length - 1; i++) {
-        const g = new THREE.BufferGeometry().setFromPoints([state.pos[p[i]], state.pos[p[i + 1]]]);
-        const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(state.pos[p[i]], state.pos[p[i + 1]]), 1, 0.05, 8), new THREE.MeshBasicMaterial({ color: COL.stop }));
-        g.dispose();
-        tube.userData.breach = true;
-        world.add(tube);
-      }
+    if (state.stopped) return;
+    state.stopped = true;
+    const { data, fence, P, pos } = state;
+    if (data.verdict === 'stop') {
+      if (fence) for (const ring of fence.children) ring.material.color.copy(P.hi), (ring.material.opacity = 0.9);
+      onStop();
+    }
+    const p = data.breach?.path || [];
+    for (let i = 0; i < p.length - 1; i++) {
+      if (!pos[p[i]] || !pos[p[i + 1]]) continue;
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(pos[p[i]], pos[p[i + 1]]), 1, 0.045, 8), new THREE.MeshBasicMaterial({ color: P.hi }));
+      tube.userData.breach = true;
+      world.add(tube);
     }
   }
 
   const v = new THREE.Vector3();
+  function placeLabels() {
+    const w = renderer.domElement.clientWidth;
+    const h = renderer.domElement.clientHeight;
+    const items = state.labels.map((L) => {
+      v.copy(state.pos[L.n.id]).applyMatrix4(world.matrixWorld).project(camera);
+      return { L, sx: (v.x * 0.5 + 0.5) * w, sy: (-v.y * 0.5 + 0.5) * h, vis: v.z < 1 };
+    });
+    // Epicentre first so it keeps its spot, then top to bottom; later labels move out of the way.
+    items.sort((a, b) => (b.L.n.id === state.data.issueKey) - (a.L.n.id === state.data.issueKey) || a.sy - b.sy);
+    const placed = [];
+    const stamp = stage.parentElement?.querySelector('.stamp');
+    if (stamp) {
+      const a = stamp.getBoundingClientRect(), b = stage.getBoundingClientRect();
+      placed.push({ x: a.left - b.left, y: a.top - b.top, w: a.width, h: a.height });
+    }
+    const hits = (x, y, lw, lh) => placed.find((p) => x < p.x + p.w + 2 && p.x < x + lw + 2 && y < p.y + p.h && p.y < y + lh);
+    for (const { L, sx, sy, vis } of items) {
+      if (!vis) {
+        L.d.style.opacity = '0';
+        continue;
+      }
+      const { w: lw, h: lh } = L;
+      const right = clamp(sx + 10, 0, Math.max(0, w - lw));
+      const left = clamp(sx - 10 - lw, 0, Math.max(0, w - lw));
+      let x = sx + 10 + lw > w ? left : right;
+      let y = clamp(sy - lh / 2, 0, h - lh);
+      for (let tries = 0; tries < 10; tries++) {
+        const hit = hits(x, y, lw, lh);
+        if (!hit) break;
+        const other = x === right ? left : right;
+        if (!hits(other, y, lw, lh)) {
+          x = other;
+          break;
+        }
+        const down = hit.y + hit.h + 1;
+        y = down + lh <= h ? down : clamp(hit.y - lh - 1, 0, h - lh);
+      }
+      placed.push({ x, y, w: lw, h: lh });
+      L.d.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+      L.d.style.opacity = state.lit.has(L.n.id) ? '1' : '0.35';
+    }
+  }
+
   function loop() {
     raf = requestAnimationFrame(loop);
     if (!drag && !reduce) rotY += 0.0018;
     world.rotation.set(rotX, rotY, 0);
+    world.updateMatrixWorld();
     if (state) {
-      const { data, wave, SHELL, maxHop, stopHop } = state;
-      const elapsed = (performance.now() - state.t0) / 1000;
-      const speed = 1.15; // shells per second
-      let front = elapsed * speed;
-      if (front >= stopHop + 0.15 && data.breach && !state.stopped) finish();
+      const { data, wave, SHELL, maxHop, stopHop, hopOf } = state;
+      const now = performance.now();
       if (!reduce) {
-        const r = Math.min(front, maxHop + 0.4) * SHELL;
-        wave.scale.setScalar(Math.max(0.01, r));
-        wave.material.opacity = 0.16 * (1 - Math.min(1, front / (maxHop + 1)) * 0.6);
+        const front = ((now - state.t0) / 1000) * 1.15; // shells per second
+        if (wave.visible) {
+          wave.scale.setScalar(Math.max(0.01, Math.min(front, maxHop + 0.4) * SHELL));
+          wave.material.opacity = (state.P.dark ? 0.22 : 0.3) * (1 - Math.min(1, front / (maxHop + 1)) * 0.6);
+          if (front > maxHop + 0.4) wave.visible = false;
+        }
         for (const n of data.graph.nodes) {
-          const hop = n.id === data.issueKey ? 0 : n.hops;
+          const hop = hopOf(n);
           if (hop != null && hop <= front) light(n);
         }
-        if (front > maxHop + 0.4) wave.visible = false;
+        if (front >= stopHop + 0.15) finish();
       }
-      const now = performance.now();
       for (const m of Object.values(state.meshes)) {
         const p = m.userData.pop;
-        const s = p ? 1 + 0.6 * Math.max(0, 1 - (now - p) / 400) : 1;
-        m.scale.setScalar(s);
+        m.scale.setScalar(p && !reduce ? 1 + 0.45 * Math.max(0, 1 - (now - p) / 350) : 1);
       }
-      if (state.fence && state.stopped) state.fence.material.opacity = 0.14 + 0.08 * Math.sin(now / 180);
-      const w = renderer.domElement.clientWidth;
-      const h = renderer.domElement.clientHeight;
-      for (const { n, d } of state.labels) {
-        v.copy(state.pos[n.id]).applyMatrix4(world.matrixWorld).project(camera);
-        d.style.transform = `translate(${(v.x * 0.5 + 0.5) * w + 10}px, ${(-v.y * 0.5 + 0.5) * h - 8}px)`;
-        d.style.opacity = state.lit.has(n.id) ? (v.z < 1 ? 1 : 0) : 0.25;
+      if (state.fence && state.stopped && data.verdict === 'stop' && !reduce) {
+        for (const ring of state.fence.children) ring.material.opacity = 0.75 + 0.2 * Math.sin(now / 220);
       }
+      placeLabels();
     }
     renderer.render(scene, camera);
   }
 
-  return { show, replay: () => state && show(state.data) };
+  return { show, replay: () => state && show(state.data), clear };
 }
