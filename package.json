@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "ouch",
   "version": "0.1.0",
   "private": true,
@@ -6,6 +6,7 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
+    "pretest": "node forge/scripts/sync.mjs",
     "test": "node --test test/*.test.js"
   },
   "engines": { "node": ">=20" }

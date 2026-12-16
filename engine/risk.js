@@ -5,7 +5,7 @@ export const WEIGHTS = {
   customer: 20, incident: 18, decision: 14, goal: 12, service: 8,
   work: 4, person: 3, team: 3, page: 3, agent: 3, code: 0,
 };
-export const CLOSENESS = [0, 1, 0.6, 0.35];
+export const CLOSENESS = [0, 1, 0.6, 0.35, 0.2];
 export const THRESHOLDS = { warn: 35, stop: 75 };
 export const INCIDENT_BONUS = 18;
 export const BREACH_PENALTY = 25;

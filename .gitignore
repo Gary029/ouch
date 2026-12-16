@@ -3,3 +3,7 @@ node_modules/
 *.log
 .forge/
 dist/
+forge/node_modules/
+forge/src/engine/
+forge/src/demoWorkspace.js
+forge/static/panel/build/main.js

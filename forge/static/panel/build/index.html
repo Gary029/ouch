@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ouch</title>
+<style>
+:root{--ink:var(--ds-text,#172b4d);--sub:var(--ds-text-subtle,#44546f);--bg:var(--ds-surface,#fff);--line:var(--ds-border,#091e4224);--red:var(--ds-text-danger,#ae2e24);--redbg:var(--ds-background-danger,#ffeceb);--amber:var(--ds-text-warning,#a54800);--amberbg:var(--ds-background-warning,#fff7d6);--teal:var(--ds-text-success,#216e4e);--tealbg:var(--ds-background-success,#dcfff1);--btn:var(--ds-background-neutral,#091e420f)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+.bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+button{font:inherit;font-weight:600;border:0;border-radius:4px;padding:6px 10px;background:var(--btn);color:var(--ink);cursor:pointer;min-height:32px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:focus-visible{outline:2px solid #388bff;outline-offset:2px}
+.live{margin-left:auto;font-size:12px;color:var(--sub)}
+.verdict{border-radius:6px;padding:10px 12px;margin-bottom:8px}
+.verdict.stop{background:var(--redbg)}.verdict.warn{background:var(--amberbg)}.verdict.pass{background:var(--tealbg)}
+.vt{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline}
+.vt b{font-size:16px}
+.stop .vt b{color:var(--red)}.warn .vt b{color:var(--amber)}.pass .vt b{color:var(--teal)}
+ul{margin:6px 0 0;padding-left:18px}
+li{margin:2px 0}
+.hand{margin-top:6px;font-weight:600}
+svg{width:100%;display:block}
+svg line{stroke:var(--sub);stroke-opacity:.25;stroke-width:1}
+svg line.on{stroke:var(--red);stroke-opacity:.6;stroke-width:1.6}
+svg circle.ring{fill:none;stroke:var(--line);stroke-dasharray:3 4}
+svg .n circle{fill:var(--sub);fill-opacity:.3;transition:fill .35s,fill-opacity .35s}
+svg .n.hi circle{fill:var(--red);fill-opacity:1}
+svg .n.lo circle{fill:var(--teal);fill-opacity:1}
+svg .n.ep circle{fill:var(--ink);fill-opacity:1}
+svg .n text{font-size:11px;fill:var(--ink);opacity:.5;paint-order:stroke;stroke:var(--bg);stroke-width:3px}
+svg .n.hi text,svg .n.lo text,svg .n.ep text{opacity:1}
+.stage{position:relative;border-radius:8px;overflow:hidden;background:#14181c;touch-action:none;cursor:grab}
+.stage canvas{display:block;width:100%}
+#labels{position:absolute;inset:0;pointer-events:none}
+.lbl{position:absolute;left:0;top:0;font-size:11px;font-weight:600;color:#f1f2f4;background:#14181ccc;padding:1px 5px;border-radius:3px;white-space:nowrap;transition:opacity .3s}
+.stamp{position:absolute;left:22px;top:22px;font-size:28px;font-weight:800;letter-spacing:.02em;color:#ff3b30;border:3px solid #ff3b30;border-radius:6px;padding:2px 12px;transform:rotate(-6deg);animation:stamp .35s ease-out}
+@keyframes stamp{from{transform:rotate(-6deg) scale(2.2);opacity:0}to{transform:rotate(-6deg) scale(1);opacity:1}}
+@media(prefers-reduced-motion:reduce){.stamp{animation:none}}
+.replay{position:absolute;right:8px;bottom:8px;background:#ffffff22;color:#fff}
+.muted{color:var(--sub);font-size:12px}
+.err{color:var(--red)}
+@media(prefers-reduced-motion:reduce){svg *{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="bar" role="group" aria-label="Who is making the change">
+  <button id="human" aria-pressed="true" type="button">Change by a person</button>
+  <button id="agent" aria-pressed="false" type="button">Change by an AI agent</button>
+  <span class="live" id="live">Checking the graph...</span>
+</div>
+<div id="verdict"></div>
+<div id="stage" class="stage" role="img" aria-label="3D blast radius of this work item. Drag to rotate."><div id="gl"></div><div id="labels"></div><button id="replay" class="replay" type="button">Replay</button></div>
+<svg id="g" role="img" aria-label="Blast radius of this work item" hidden></svg>
+<p class="muted" id="foot"></p>
+<script src="main.js"></script>
+</body>
+</html>

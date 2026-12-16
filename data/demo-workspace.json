@@ -27,6 +27,7 @@
     { "from": "pr418", "to": "retry", "type": "changes" },
     { "from": "retry", "to": "payments-api", "type": "part_of" },
     { "from": "pr418", "to": "pay301", "type": "implements" },
+    { "from": "pay301", "to": "retry", "type": "changes" },
     { "from": "payments-api", "to": "checkout", "type": "depends_on" },
     { "from": "payments-api", "to": "notify", "type": "depends_on" },
     { "from": "payments-api", "to": "inc212", "type": "caused" },

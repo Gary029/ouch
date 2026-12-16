@@ -1,0 +1,156 @@
+app:
+  id: ari:cloud:ecosystem::app/REPLACE_AFTER_REGISTER
+  runtime:
+    name: nodejs22.x
+
+modules:
+  jira:issuePanel:
+    - key: ouch-panel
+      resource: panel
+      resolver:
+        function: resolver
+      title: Ouch
+      icon: resource:panel;icon.svg
+
+  action:
+    - key: check-change
+      name: Check a change
+      function: act-check
+      actionVerb: GET
+      description: >-
+        Before changing a Jira work item, a Confluence decision or code linked to it, check who and what
+        the change will hit. Returns a risk score, a verdict (pass, warn or stop), the reasons with the
+        graph path behind each one, and the human to hand risky changes to.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item the change belongs to, for example PAY-301
+        actorKind:
+          title: Actor kind
+          type: string
+          required: false
+          description: human or agent. Agents are checked against their clearance.
+    - key: context-pack
+      name: Get a context pack
+      function: act-context
+      actionVerb: GET
+      description: >-
+        Get the cited context an agent needs before working on a Jira work item: the decisions it is built
+        on (with version), owners, only experts, linked incidents and customer impact.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The Jira work item to build the context pack for
+    - key: explain-path
+      name: Explain a blast radius path
+      function: act-explain
+      actionVerb: GET
+      description: Explain, step by step, why a change to a work item reaches a given node in the graph.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: true
+          description: The work item at the epicenter
+        target:
+          title: Target
+          type: string
+          required: true
+          description: The node id or Jira key the change reaches
+
+  rovo:agent:
+    - key: ouch-agent
+      name: Ouch
+      description: Checks who and what a change will hit before a human or an AI agent makes it.
+      prompt: resource:prompts;agent.md
+      conversationStarters:
+        - Who will say ouch if I change this work item?
+        - Is this change inside my clearance?
+        - Give me the context pack for this work item
+      actions:
+        - check-change
+        - context-pack
+        - explain-path
+
+  rovo:mcp:
+    - key: ouch-mcp
+      name: Ouch change check
+      tools:
+        - check-change
+        - context-pack
+        - explain-path
+
+  trigger:
+    - key: ouch-on-issue-change
+      function: on-change
+      events:
+        - avi:jira:assigned:issue
+        - avi:jira:updated:issue
+
+  consumer:
+    - key: ouch-walker
+      queue: ouch-walks
+      function: walker
+
+  webtrigger:
+    - key: ouch-probe
+      function: probe
+      response:
+        type: dynamic
+    - key: ouch-seed
+      function: seed
+      response:
+        type: dynamic
+
+  sql:
+    - key: main
+      engine: mysql
+
+  function:
+    - key: resolver
+      handler: index.resolverHandler
+    - key: act-check
+      handler: index.checkChange
+    - key: act-context
+      handler: index.contextPack
+    - key: act-explain
+      handler: index.explainPath
+    - key: on-change
+      handler: index.onChange
+    - key: walker
+      handler: index.walker
+      timeoutSeconds: 300
+    - key: probe
+      handler: index.probe
+      timeoutSeconds: 120
+    - key: seed
+      handler: index.seed
+      timeoutSeconds: 300
+
+resources:
+  - key: panel
+    path: static/panel/build
+  - key: prompts
+    path: prompts
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - manage:jira-project
+    - read:confluence-content.all
+    - write:confluence-content
+    - read:confluence-space.summary
+    - storage:app
+    - read:graph:issue:jira
+    - read:graph:page:confluence
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
+  content:
+    styles:
+      - unsafe-inline

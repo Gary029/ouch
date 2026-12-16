@@ -1,0 +1,25 @@
+{
+  "name": "ouch-forge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ouch Forge app",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "sync": "node scripts/sync.mjs",
+    "build:ui": "esbuild static/panel/src/main.js --bundle --minify --format=iife --target=es2020 --outfile=static/panel/build/main.js",
+    "build": "npm run sync && npm run build:ui"
+  },
+  "dependencies": {
+    "@forge/api": "^8.6.1",
+    "@forge/events": "^3.0.13",
+    "@forge/realtime": "^1.0.3",
+    "@forge/resolver": "^2.0.2",
+    "@forge/sql": "^4.0.13"
+  },
+  "devDependencies": {
+    "@forge/bridge": "^7.5.1",
+    "esbuild": "^0.28.2",
+    "three": "^0.187.0"
+  }
+}
