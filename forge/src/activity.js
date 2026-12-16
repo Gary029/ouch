@@ -98,7 +98,7 @@ export function oneLine(reasons) {
 const HINT_RE = /\s*(A person can review and add the label [\w-]+ to let it through|A person can approve it in the Ouch panel on this work item|Approve it in the Ouch panel on (?:this work item|[A-Z][A-Z0-9_]{0,9}-\d{1,9}))\.?/;
 const decisionReason = (d) => {
   if (d.decision === 'overridden') return 'A person approved it in the Ouch panel';
-  if (d.decision === 'blocked') return cut(String(d.message ?? '').replace(HINT_RE, ''));
+  if (d.decision === 'blocked' || d.decision === 'would-block') return cut(String(d.message ?? '').replace(HINT_RE, ''));
   return d.verdict ? `Ouch verdict ${d.verdict}` : '';
 };
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -132,6 +132,8 @@ export function toRows({ checks = [], decisions = [], pauses = [], lanes = [] } 
     });
   }
   for (const d of decisions) {
+    // The workflow guard's marker for the panel's simulated move (no actor): the simulated row stands for it.
+    if (d.actor_id == null && d.source === 'guard-check') continue;
     rows.push({
       id: `v${d.id}`, kind: 'validator', atMs: tsMs(d.ts), issueKey: d.issue_key ?? null,
       actorKind: 'agent', actorId: d.actor_id ?? null, via: 'validator',
@@ -184,8 +186,9 @@ export function summarize(rows, days) {
   const checks = rows.filter((r) => r.kind === 'check' && r.actorKind === 'agent').length;
   const blocked = rows.filter((r) => r.kind === 'validator' && r.outcome === 'blocked').length;
   const overridden = rows.filter((r) => r.kind === 'validator' && r.outcome === 'overridden').length;
+  const wouldBlock = rows.filter((r) => r.kind === 'validator' && r.outcome === 'would-block').length;
   const collisions = rows.filter((r) => r.kind === 'lane' && r.outcome === 'collision').length;
-  return `${period(days)}: ${plural(checks, 'agent check')}, ${blocked} stopped, ${overridden} approved by a person${collisions ? `, ${plural(collisions, 'lane collision')}` : ''}.`;
+  return `${period(days)}: ${plural(checks, 'agent check')}, ${blocked} stopped, ${overridden} approved by a person${wouldBlock ? `, ${wouldBlock} would have been stopped (observe only)` : ''}${collisions ? `, ${plural(collisions, 'lane collision')}` : ''}.`;
 }
 
 /** Most work items in the page's "Needs attention" list. */
@@ -446,9 +449,10 @@ const settingsRow = (r) => ({
   hubCap: r.hub_cap == null ? BUILT_IN.hubCap : Number(r.hub_cap) === 1 || r.hub_cap === true,
   maxServiceChanges: num(r.max_service_changes) ?? BUILT_IN.maxServiceChanges,
   maxHighRisk: num(r.max_high_risk) ?? BUILT_IN.maxHighRisk,
+  enforce: r.enforce == null ? true : Number(r.enforce) !== 0,
   updatedBy: r.updated_by ?? null, updatedAtMs: num(r.updated_at_ms),
 });
-const LATER_FIELDS = ['hubCap', 'maxServiceChanges', 'maxHighRisk'];
+const LATER_FIELDS = ['hubCap', 'maxServiceChanges', 'maxHighRisk', 'enforce'];
 
 /**
  * The saved settings and what the page needs to edit them.
@@ -472,9 +476,9 @@ export function getSettings(req, deps) {
 
 /**
  * Saves settings for one scope. payload { scope: '*' | project key, reach, guardHops, denyTypes, hubCap?,
- * maxServiceChanges?, maxHighRisk? }. A field the payload leaves out keeps its saved value for that scope (a page
+ * maxServiceChanges?, maxHighRisk?, enforce? }. A field the payload leaves out keeps its saved value for that scope (a page
  * that does not know a field yet never resets it), else its built-in value.
- * deps: jira, saveSettings({ scope, reach, guardHops, denyTypes, hubCap, maxServiceChanges, maxHighRisk, by, atMs }),
+ * deps: jira, saveSettings({ scope, reach, guardHops, denyTypes, hubCap, maxServiceChanges, maxHighRisk, enforce, by, atMs }),
  * readSettings, now
  */
 export function saveSettings(req, deps) {

@@ -1,16 +1,22 @@
 // 3D impact view: the work item at the centre, each hop on its own shell. When the view opens, a light pulse
 // travels along the edges hop by hop from the origin (ease-out, about 1.2 s, once) and lights each node as it
-// arrives. For an AI agent outside its clearance the breach path is drawn and the breached node turns red; when the
-// verdict is stop the panel shows the Stopped stamp (via onStop) as the pulse ends.
-// Look: light and clean. Satin spheres with soft contact shadows on an invisible floor, thin lines, two hues at
-// most (Atlassian blue for the origin and the pulse, amber for another AI agent's lane) plus red for the breached
-// node only. Colours come from the Atlassian design tokens, so the stage follows Jira's light and dark themes.
-// Cost: a handful of draw calls whatever the graph size (nodes, shadows and edges are one draw call each).
+// arrives. Then the story path is drawn: for an AI agent outside its clearance the breach path, else the path the
+// panel names (opts.path, for example to the nearest decision a Check names). When the verdict is stop the panel
+// shows the Stopped stamp (via onStop) as the pulse ends.
+// The story reads in two seconds: the origin (blue), one thick coloured path to the node that matters (red for an
+// agent's Stop, amber for a Check) with a soft ring on that node, every other edge thin and grey, and the nodes
+// nothing reaches small and pale. The camera frames the origin, the reached nodes and the path with some padding,
+// so a stray far node never shrinks the story. Labels are HTML and keep clear of each other, the stamp and the
+// key nodes; a label pushed away from its node gets a thin leader line.
+// Look: light and clean. Satin spheres, thin lines, no floor or shadows. Colours come from the Atlassian design
+// tokens, so the stage follows Jira's light and dark themes.
+// Cost: a handful of draw calls whatever the graph size (nodes and edges are one draw call each).
 import * as THREE from 'three';
 
 const HIGH = new Set(['customer', 'incident', 'decision', 'goal']);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const LABEL_H = 18;
+const MARGIN = 0.86; // the fitted story fills at most this share of the frame
 const NARROW = 420; // Jira's issue view with its right sidebar renders the panel about 340px wide
 const TAN = Math.tan((45 / 2) * (Math.PI / 180));
 const PULSE_MS = 1200; // the whole pulse, origin to the outer shell
@@ -60,32 +66,31 @@ function palette(el) {
     amber: cssColor(el, 'var(--ds-icon-warning, #e56910)'),
   };
   P.dark = P.bg.getHSL({}).l < 0.5;
-  // Neutrals: unreached nodes sit close to the stage, reached ones are slate, high-risk ones a deeper slate.
-  P.idle = P.sub.clone().lerp(P.bg, P.dark ? 0.55 : 0.62);
+  // Neutrals: unreached nodes fade into the stage, reached ones are slate, high-risk ones a deeper slate.
+  P.idle = P.sub.clone().lerp(P.bg, P.dark ? 0.68 : 0.74);
   P.lo = P.sub.clone().lerp(P.bg, P.dark ? 0.05 : 0.18);
   P.hi = P.ink.clone().lerp(P.sub, P.dark ? 0.15 : 0.42);
   P.edgeIdle = P.bg.clone().lerp(P.sub, P.dark ? 0.22 : 0.2);
-  P.edgeOn = P.bg.clone().lerp(P.sub, P.dark ? 0.5 : 0.55);
-  P.path = P.ink.clone();
-  P.shadow = P.dark ? new THREE.Color(0, 0, 0) : P.bg.clone().lerp(P.ink, 0.55);
+  P.edgeOn = P.bg.clone().lerp(P.sub, P.dark ? 0.45 : 0.45);
   return P;
 }
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const easeOut = (x) => 1 - (1 - clamp(x, 0, 1)) ** 3;
 
-/** A soft round contact shadow: dark in the middle, fading to nothing. */
-function shadowTexture() {
+/** A soft ring (bright band fading both ways), white: the sprite's colour tints it. */
+function ringTexture() {
   const c = document.createElement('canvas');
-  c.width = c.height = 64;
+  c.width = c.height = 128;
   const g = c.getContext('2d');
-  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  // White with an alpha falloff: the colour comes from each instance (the stage colour pulled toward the shadow colour).
-  grad.addColorStop(0, 'rgba(255,255,255,0.6)');
-  grad.addColorStop(0.45, 'rgba(255,255,255,0.25)');
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255,255,255,0)');
+  grad.addColorStop(0.42, 'rgba(255,255,255,0.05)');
+  grad.addColorStop(0.62, 'rgba(255,255,255,0.75)');
+  grad.addColorStop(0.72, 'rgba(255,255,255,0.35)');
   grad.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
+  g.fillRect(0, 0, 128, 128);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.NoColorSpace;
   return t;
@@ -107,6 +112,8 @@ function hopsFrom(start, edges) {
   return dist;
 }
 
+const Y = new THREE.Vector3(0, 1, 0);
+
 export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
   const stage = host.closest('.stage') || host;
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
@@ -114,7 +121,7 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
   host.innerHTML = '';
   host.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
   // Soft studio light: a sky/ground fill for the satin falloff, one key light from the upper left, a weak rim.
   const hemi = new THREE.HemisphereLight(0xffffff, 0xd8dde3, 1.35);
   scene.add(hemi);
@@ -126,9 +133,10 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
   scene.add(rim);
   const world = new THREE.Group();
   scene.add(world);
-  const shadowTex = shadowTexture();
+  const ringTex = ringTexture();
   const unitSphere = new THREE.SphereGeometry(1, 32, 20);
-  const unitPlane = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  // Leader lines from a node to a label that had to move away from it: one SVG over the canvas.
+  const SVGNS = 'http://www.w3.org/2000/svg';
 
   let state = null;
   let raf = 0;
@@ -143,20 +151,78 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     if (reduce && state) settle();
   });
 
+  // ---------- framing: fit the camera to the story (origin, reached nodes, path) ----------
+  const aim = new THREE.Vector3(); // the story's centre, in world (unrotated) coordinates
+  const aimW = new THREE.Vector3();
+  let fitKey = '';
+  let fitDist = 11;
+  const SWAY = 0.22;
+  /** The camera distance that keeps every story point (with its pad) inside the frame at this turn and elevation. */
+  function fitAt(pts, ry, rx) {
+    const s = Math.sin(rx), c = Math.cos(rx);
+    const tv = TAN * MARGIN, th = TAN * camera.aspect * MARGIN;
+    const cy = Math.cos(ry), sy = Math.sin(ry);
+    let need = 0;
+    for (const [p, pad] of pts) {
+      const dx = p.x - aim.x, dy = p.y - aim.y, dz = p.z - aim.z;
+      // Turn about Y by ry (as the world group does), then into camera axes.
+      const qx = dx * cy + dz * sy, qz = -dx * sy + dz * cy;
+      const x = qx, y = c * dy - s * qz, z = s * dy + c * qz;
+      need = Math.max(need, z + (Math.abs(x) + pad) / th, z + (Math.abs(y) + pad) / tv, z + pad * 3);
+    }
+    return need;
+  }
+  /** Move the aim so the story's projected box sits in the middle of the frame (the 3D box centre rarely does). */
+  function centre(pts, ry, rx) {
+    const s = Math.sin(rx), c = Math.cos(rx);
+    const cy = Math.cos(ry), sy = Math.sin(ry);
+    for (let pass = 0; pass < 3; pass++) {
+      const d = fitAt(pts, ry, rx);
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const [p, pad] of pts) {
+        const dx = p.x - aim.x, dy = p.y - aim.y, dz = p.z - aim.z;
+        const qx = dx * cy + dz * sy, qz = -dx * sy + dz * cy;
+        const x = qx, y = c * dy - s * qz, z = s * dy + c * qz;
+        const k = 1 / Math.max(0.1, d - z);
+        x0 = Math.min(x0, (x - pad) * k), x1 = Math.max(x1, (x + pad) * k);
+        y0 = Math.min(y0, (y - pad) * k), y1 = Math.max(y1, (y + pad) * k);
+      }
+      // Shift along the camera's right and up axes (world units at the aim's depth), back into unturned coordinates.
+      const mx = ((x0 + x1) / 2) * d, my = ((y0 + y1) / 2) * d;
+      const wx = mx, wy = my * c, wz = -my * s;
+      aim.x += wx * cy - wz * sy;
+      aim.y += wy;
+      aim.z += wx * sy + wz * cy;
+    }
+  }
+  function fit(now = false) {
+    if (!state) return;
+    const k = `${rotY.toFixed(3)}|${rotX.toFixed(3)}|${camera.aspect.toFixed(3)}|${reduce}`;
+    if (k !== fitKey) {
+      fitKey = k;
+      centre(state.fitPts, rotY, rotX);
+      // Cover the idle sway too, so the drift never pushes a node out of the frame.
+      const swing = reduce || !idle ? [0] : [-SWAY, -SWAY / 2, 0, SWAY / 2, SWAY];
+      fitDist = Math.max(3, ...swing.map((a) => fitAt(state.fitPts, rotY + a, rotX)));
+    }
+    dist = now || reduce ? fitDist : dist + (fitDist - dist) * 0.18;
+  }
+
   let narrow = false;
+  let turn = 0;
   const place = () => {
-    camera.position.set(0, Math.sin(rotX) * dist, Math.cos(rotX) * dist);
-    camera.lookAt(0, -0.2, 0);
+    aimW.copy(aim).applyAxisAngle(Y, turn);
+    camera.position.set(aimW.x, aimW.y + Math.sin(rotX) * dist, aimW.z + Math.cos(rotX) * dist);
+    camera.lookAt(aimW);
   };
   const size = () => {
     const w = host.clientWidth || 600;
     const h = w < NARROW ? Math.max(240, Math.round(w * 0.76)) : Math.max(300, Math.min(460, Math.round(w * 0.62)));
     renderer.setSize(w, h);
     camera.aspect = w / h;
-    // Keep the outer shell inside the frame horizontally on a tall, narrow stage.
-    dist = Math.max(11, 6.6 / (TAN * camera.aspect));
-    place();
     camera.updateProjectionMatrix();
+    fit(true);
+    place();
     const was = narrow;
     narrow = w < NARROW;
     stage.classList.toggle('narrow', narrow);
@@ -221,12 +287,13 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     for (const o of [...world.children]) {
       world.remove(o);
       o.traverse((c) => {
-        if (c.geometry !== unitSphere && c.geometry !== unitPlane) c.geometry?.dispose?.();
+        if (c.geometry !== unitSphere) c.geometry?.dispose?.();
         c.material?.dispose?.();
       });
     }
     labelsHost.innerHTML = '';
     stage.dataset.lit = '0';
+    delete stage.dataset.target;
   }
 
   function show(data, opts = state?.opts || {}) {
@@ -248,24 +315,22 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
       const pts = Number(k) === 0 ? list.map(() => new THREE.Vector3()) : shellPoints(list.length, Number(k) * SHELL);
       list.forEach((n, i) => (pos[n.id] = pts[i]));
     }
-    const outer = (maxHop + 1) * SHELL;
-    const floor = -outer * FLAT * 0.92;
-    const path = data.breach?.path?.length ? data.breach.path.filter((id) => pos[id]) : [];
-    const breached = path.length > 1 ? path[path.length - 1] : null;
+    // The story path: the breach path, else the path the panel names. Its last node is the one that matters.
+    const breachPath = data.breach?.path?.length > 1 ? data.breach.path.filter((id) => pos[id]) : [];
+    const given = Array.isArray(opts.path) ? opts.path.filter((id) => pos[id]) : [];
+    const path = breachPath.length > 1 ? breachPath : given.length > 1 ? given : [];
+    const target = path.length > 1 ? path[path.length - 1] : null;
+    const tone = data.verdict === 'stop' ? P.red : P.amber;
+    if (target) stage.dataset.target = `${target}|${data.verdict === 'stop' ? 'red' : 'amber'}`;
 
-    // Nodes: one instanced mesh of satin spheres; colour per instance.
+    // Nodes: one instanced mesh of satin spheres; colour per instance. Unreached nodes are small.
     const order = nodes.slice();
     const nodeMesh = new THREE.InstancedMesh(unitSphere, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0 }), order.length);
     nodeMesh.frustumCulled = false;
-    const radius = order.map((n) => (n.id === key ? 0.27 : HIGH.has(n.type) ? 0.19 : 0.13));
+    const radius = order.map((n) => (n.id === key ? 0.27 : n.id === target ? 0.25 : hopOf(n) == null ? 0.085 : HIGH.has(n.type) ? 0.18 : 0.12));
     order.forEach((n, i) => nodeMesh.setColorAt(i, P.idle));
+    nodeMesh.name = 'nodes';
     world.add(nodeMesh);
-
-    // Contact shadows on an invisible floor under the whole graph: one instanced mesh.
-    const shadowMesh = new THREE.InstancedMesh(unitPlane, new THREE.MeshBasicMaterial({ color: 0xffffff, map: shadowTex, transparent: true, depthWrite: false }), order.length);
-    shadowMesh.frustumCulled = false;
-    shadowMesh.renderOrder = -1;
-    world.add(shadowMesh);
 
     // Edges: one line-segments object, each edge cut into SEG pieces so the pulse can run along it.
     const edges = data.graph.edges.filter((e) => pos[e.from] && pos[e.to]);
@@ -283,6 +348,7 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     lineGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
     const lines = new THREE.LineSegments(lineGeo, new THREE.LineBasicMaterial({ vertexColors: true }));
     lines.frustumCulled = false;
+    lines.name = 'edges';
     world.add(lines);
     const hopById = new Map(nodes.map((n) => [n.id, hopOf(n)]));
 
@@ -300,27 +366,40 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
 
     // The agent's clearance boundary: two thin neutral rings just outside the first shell.
     let fence = null;
-    if (path.length) {
+    if (breachPath.length > 1) {
       fence = new THREE.Group();
       const R = SHELL + 0.35;
-      const ringCol = P.sub.clone().lerp(P.bg, 0.35);
+      const ringCol = P.sub.clone().lerp(P.bg, 0.45);
       for (const tilt of [Math.PI / 2, 0]) {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(R, 0.012, 6, 128), new THREE.MeshBasicMaterial({ color: ringCol, transparent: true, opacity: 0.55 }));
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(R, 0.01, 6, 128), new THREE.MeshBasicMaterial({ color: ringCol, transparent: true, opacity: 0.45 }));
         ring.rotation.x = tilt;
         ring.scale.y = tilt ? 1 : FLAT;
         fence.add(ring);
       }
+      fence.name = 'fence';
       world.add(fence);
     }
+
+    // What the camera frames: the origin, every reached node and the story path, each padded by its radius.
+    const fitPts = [];
+    order.forEach((n, i) => {
+      if (hopOf(n) != null || path.includes(n.id)) fitPts.push([pos[n.id], radius[i] + 0.12]);
+    });
+    if (fitPts.length < 2) fitPts.push([new THREE.Vector3(1.4, 0, 0), 0], [new THREE.Vector3(-1.4, 0, 0), 0]);
+    const lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+    for (const [p] of fitPts) lo.min(p), hi.max(p);
+    aim.copy(lo).add(hi).multiplyScalar(0.5);
 
     const reachedMax = Math.max(0, ...nodes.map((n) => hopOf(n) ?? 0));
     const hover = document.createElement('div');
     hover.className = 'lbl';
     hover.style.opacity = '0';
     state = {
-      data, opts, P, hopOf, hopById, pos, SHELL, maxHop, reachedMax, floor, order, radius, nodeMesh, shadowMesh, lines, edges, lane, fence,
-      path, breached, labels: [], hoverEl: hover, hover: null, focus: null, lift: new Float32Array(order.length), t0: performance.now(), lit: new Set(), pop: new Map(), stopped: false, settled: false,
+      data, opts, P, hopOf, hopById, pos, SHELL, maxHop, reachedMax, order, radius, nodeMesh, lines, edges, lane, fence, fitPts, tone,
+      path, target, ring: null, labels: [], hoverEl: hover, hover: null, focus: null, lift: new Float32Array(order.length), t0: performance.now(), lit: new Set(), pop: new Map(), stopped: false, settled: false,
     };
+    fitKey = '';
+    fit(true);
     makeLabels();
     if (reduce) settle();
     else paintEdges(0, 0);
@@ -328,26 +407,35 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     loop();
   }
 
-  /** Labels for the nodes that matter; on a narrow stage only the epicentre, breach path and top high-risk nodes. */
+  /** Labels for the nodes that matter; on a narrow stage only the epicentre, story path and top high-risk nodes. */
   function makeLabels() {
     const { data, opts } = state;
     labelsHost.innerHTML = '';
     const key = data.issueKey;
-    const path = data.breach?.path || [];
+    const path = state.path;
     const pick = opts.labels ? opts.labels(data, narrow) : null;
     const max = narrow ? 24 : 34;
     const short = (n) => {
       const name = String(n.label ?? n.id);
       return name.length > max ? name.slice(0, max - 1) + '…' : name;
     };
-    const labelled = data.graph.nodes.filter((n) => (pick ? pick.has(String(n.id)) : n.id === key || (n.hops != null && HIGH.has(n.type)) || path.includes(n.id)));
+    const leaders = document.createElementNS(SVGNS, 'svg');
+    leaders.setAttribute('class', 'leaders');
+    leaders.setAttribute('aria-hidden', 'true');
+    labelsHost.appendChild(leaders);
+    const labelled = data.graph.nodes.filter((n) => (pick ? pick.has(String(n.id)) : n.id === key || (n.hops != null && HIGH.has(n.type))) || path.includes(n.id));
     state.labels = labelled.map((n) => {
       const d = document.createElement('div');
       d.className = 'lbl';
+      if (n.id === state.target) d.classList.add('target', data.verdict === 'stop' ? 'red' : 'amber');
+      d.dataset.id = n.id;
       d.textContent = short(n);
       d.style.opacity = '0';
       labelsHost.appendChild(d);
-      return { n, d, w: d.offsetWidth, h: d.offsetHeight || LABEL_H };
+      const line = document.createElementNS(SVGNS, 'line');
+      line.style.opacity = '0';
+      leaders.appendChild(line);
+      return { n, d, line, w: d.offsetWidth, h: d.offsetHeight || LABEL_H };
     });
     state.short = short;
     labelsHost.appendChild(state.hoverEl);
@@ -363,9 +451,9 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
   }
 
   function colourOf(n) {
-    const { data, P, breached } = state;
+    const { data, P, target, tone } = state;
     if (n.id === data.issueKey) return P.blue;
-    if (n.id === breached) return P.red;
+    if (n.id === target) return tone;
     if (n.shared) return P.amber;
     return HIGH.has(n.type) ? P.hi : P.lo;
   }
@@ -383,23 +471,34 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
   function finish() {
     if (state.stopped) return;
     state.stopped = true;
-    const { data, P, pos, path } = state;
-    // The breach path: a thin solid line from the origin to the breached node, drawn once the pulse arrives.
+    const { data, pos, path, target, tone } = state;
+    // The story path: one thick coloured tube from the origin to the node that matters, drawn as the pulse ends,
+    // and a soft ring around that node.
     if (path.length > 1) {
       const curve = new THREE.CurvePath();
       for (let i = 0; i < path.length - 1; i++) curve.add(new THREE.LineCurve3(pos[path[i]], pos[path[i + 1]]));
-      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 12 * (path.length - 1), 0.028, 8), new THREE.MeshBasicMaterial({ color: P.path }));
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 12 * (path.length - 1), 0.05, 8), new THREE.MeshBasicMaterial({ color: tone }));
       tube.userData.breach = true;
+      tube.name = 'path';
       world.add(tube);
+      const ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex, color: tone, transparent: true, opacity: state.P.dark ? 0.55 : 0.45, depthWrite: false }));
+      ring.position.copy(pos[target]);
+      ring.scale.setScalar(1.25);
+      ring.name = 'ring';
+      world.add(ring);
+      state.ring = ring;
+      stage.dataset.path = String(path.length - 1);
     }
     if (data.verdict === 'stop') onStop();
   }
 
   /**
    * Edge colours for a pulse front (in hops from the origin) and the lane pulse front (in hops from the other
-   * item). Behind the front an edge rests in slate; at the front it is blue (amber for the lane pulse), fading.
+   * item). Behind the front an edge rests in grey; at the front it is blue (amber for the lane pulse), fading.
+   * Edges to nodes nothing reaches stay barely visible.
    */
   const ca = new THREE.Color();
+  const fadeC = new THREE.Color();
   function paintEdges(front, front2, fade = 1) {
     const { edges, hopById, P, lines, lane } = state;
     const col = lines.geometry.attributes.color;
@@ -411,6 +510,10 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
       for (let s = 0; s <= SEG; s++) {
         const t = s / SEG;
         let c = P.edgeIdle;
+        // An edge to a node nothing reaches fades out from the reached end, so stray far nodes do not draw long
+        // lines across the frame; between two unreached nodes it is not drawn at all.
+        if (ha == null && hb == null) c = P.bg;
+        else if (ha == null || hb == null) c = fadeC.copy(P.edgeIdle).lerp(P.bg, clamp((ha == null ? 1 - t : t) * 1.6, 0, 1));
         if (ha != null && hb != null) {
           const u = ha + (hb - ha) * t;
           const k = front - u;
@@ -433,54 +536,79 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     col.needsUpdate = true;
   }
 
+  // ---------- labels: placed in priority order, clear of each other, the stamp and the key nodes ----------
   const v = new THREE.Vector3();
+  const vw = new THREE.Vector3();
+  function screenOf(id, lift, r, w, h) {
+    vw.copy(state.pos[id]);
+    vw.y += lift;
+    vw.applyMatrix4(world.matrixWorld);
+    const depth = Math.max(0.1, vw.distanceTo(camera.position));
+    v.copy(vw).project(camera);
+    return { sx: (v.x * 0.5 + 0.5) * w, sy: (-v.y * 0.5 + 0.5) * h, rp: (r * h) / (2 * depth * TAN), vis: v.z < 1 };
+  }
   function placeLabels(liftOf) {
     const w = renderer.domElement.clientWidth;
     const h = renderer.domElement.clientHeight;
-    const items = state.labels.map((L) => {
-      v.copy(state.pos[L.n.id]);
-      v.y += liftOf(L.n.id);
-      v.applyMatrix4(world.matrixWorld).project(camera);
-      return { L, sx: (v.x * 0.5 + 0.5) * w, sy: (-v.y * 0.5 + 0.5) * h, vis: v.z < 1 };
-    });
-    // Epicentre first so it keeps its spot, then top to bottom; later labels move out of the way.
-    items.sort((a, b) => (b.L.n.id === state.data.issueKey) - (a.L.n.id === state.data.issueKey) || a.sy - b.sy);
+    const { data, target, path } = state;
+    const key = data.issueKey;
+    const rOf = (id) => state.radius[state.order.findIndex((n) => n.id === id)] || 0.12;
+    const items = state.labels.map((L) => ({ L, ...screenOf(L.n.id, liftOf(L.n.id), rOf(L.n.id), w, h) }));
+    // The origin keeps its spot, then the node that matters, then the rest of the path, then top to bottom.
+    const rank = (id) => (id === key ? 0 : id === target ? 1 : path.includes(id) ? 2 : 3);
+    items.sort((a, b) => rank(a.L.n.id) - rank(b.L.n.id) || a.sy - b.sy);
     const placed = [];
     const stamp = stage.parentElement?.querySelector('.stamp');
     if (stamp) {
       const a = stamp.getBoundingClientRect(), b = stage.getBoundingClientRect();
       placed.push({ x: a.left - b.left, y: a.top - b.top, w: a.width, h: a.height });
     }
-    const hits = (x, y, lw, lh) => placed.find((p) => x < p.x + p.w + 2 && p.x < x + lw + 2 && y < p.y + p.h && p.y < y + lh);
-    const spot = (sx, sy, lw, lh) => {
-      const right = clamp(sx + 10, 0, Math.max(0, w - lw));
-      const left = clamp(sx - 10 - lw, 0, Math.max(0, w - lw));
-      let x = sx + 10 + lw > w ? left : right;
-      let y = clamp(sy - lh / 2, 0, h - lh);
-      for (let tries = 0; tries < 10; tries++) {
-        const hit = hits(x, y, lw, lh);
-        if (!hit) break;
-        const other = x === right ? left : right;
-        if (!hits(other, y, lw, lh)) {
-          x = other;
-          break;
-        }
-        const down = hit.y + hit.h + 1;
-        y = down + lh <= h ? down : clamp(hit.y - lh - 1, 0, h - lh);
+    // The labelled nodes themselves are obstacles: no label covers the origin, the node that matters or any other
+    // labelled node.
+    for (const it of items) if (it.vis) placed.push({ x: it.sx - it.rp, y: it.sy - it.rp, w: it.rp * 2, h: it.rp * 2 });
+    const hits = (x, y, lw, lh) => placed.some((p) => x < p.x + p.w + 2 && p.x < x + lw + 2 && y < p.y + p.h + 1 && p.y < y + lh + 1);
+    const fits = (x, y, lw, lh) => x >= 0 && y >= 0 && x + lw <= w && y + lh <= h;
+    const spot = (sx, sy, rp, lw, lh) => {
+      const gap = rp + 5;
+      const right = sx + gap, left = sx - gap - lw, mid = sy - lh / 2;
+      const prefer = right + lw > w ? [left, right] : [right, left];
+      const cands = [[prefer[0], mid], [prefer[1], mid], [sx - lw / 2, sy - gap - lh], [sx - lw / 2, sy + gap]];
+      // Stack further up and down beside the node: these get a leader line.
+      for (let k = 1; k <= 8; k++) for (const dir of [1, -1]) for (const x of prefer) cands.push([x, mid + dir * k * (lh + 3)]);
+      for (let i = 0; i < cands.length; i++) {
+        const [x, y] = cands[i];
+        if (fits(x, y, lw, lh) && !hits(x, y, lw, lh)) return [x, y, i >= 4];
       }
-      return [x, y];
+      // Nothing free: the first spot, pulled inside the stage.
+      const x = clamp(prefer[0], 0, Math.max(0, w - lw)), y = clamp(mid, 0, Math.max(0, h - lh));
+      return [x, y, Math.abs(x - prefer[0]) > 8];
+    };
+    const lead = (line, on, sx, sy, rp, x, y, lw, lh) => {
+      if (!on) return void (line.style.opacity = '0');
+      // From the node's rim to the nearest point of the label.
+      const tx = clamp(sx, x, x + lw), ty = clamp(sy, y, y + lh);
+      const d = Math.hypot(tx - sx, ty - sy) || 1;
+      line.setAttribute('x1', String(Math.round(sx + ((tx - sx) / d) * rp)));
+      line.setAttribute('y1', String(Math.round(sy + ((ty - sy) / d) * rp)));
+      line.setAttribute('x2', String(Math.round(tx)));
+      line.setAttribute('y2', String(Math.round(ty)));
+      line.style.opacity = '1';
     };
     const active = state.hover ?? (state.focus ? state.order.find((n) => n.id === state.focus) : null);
-    for (const { L, sx, sy, vis } of items) {
+    for (const { L, sx, sy, rp, vis } of items) {
       if (!vis) {
         L.d.style.opacity = '0';
+        L.line.style.opacity = '0';
         continue;
       }
-      const [x, y] = spot(sx, sy, L.w, L.h);
+      const [x, y, far] = spot(sx, sy, rp, L.w, L.h);
       placed.push({ x, y, w: L.w, h: L.h });
       L.d.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
-      L.d.style.opacity = state.lit.has(L.n.id) || active?.id === L.n.id ? '1' : '0.35';
+      const on = state.lit.has(L.n.id) || active?.id === L.n.id;
+      L.d.style.opacity = on ? '1' : '0.35';
       L.d.classList.toggle('on', active?.id === L.n.id);
+      L.d.classList.toggle('far', far);
+      lead(L.line, far && on, sx, sy, rp, x, y, L.w, L.h);
     }
     // A hovered node without a label of its own gets a temporary one, placed last.
     const H = state.hoverEl;
@@ -490,11 +618,9 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
         H.textContent = state.short(active);
         H.classList.add('on');
       }
-      v.copy(state.pos[active.id]);
-      v.y += liftOf(active.id);
-      v.applyMatrix4(world.matrixWorld).project(camera);
       const lw = H.offsetWidth, lh = H.offsetHeight || LABEL_H;
-      const [x, y] = spot((v.x * 0.5 + 0.5) * w, (-v.y * 0.5 + 0.5) * h, lw, lh);
+      const s = screenOf(active.id, liftOf(active.id), rOf(active.id), w, h);
+      const [x, y] = spot(s.sx, s.sy, s.rp, lw, lh);
       H.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
       H.style.opacity = '1';
     } else if (H.style.opacity !== '0') {
@@ -507,17 +633,18 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
   const q = new THREE.Quaternion();
   const sc = new THREE.Vector3();
   const p3 = new THREE.Vector3();
-  const sh = new THREE.Color();
   function loop() {
     raf = requestAnimationFrame(loop);
     const now = performance.now();
     // Idle: a slow sway around the start angle until the person drags, scrolls or uses the keys.
-    const sway = idle && !reduce && state ? Math.sin((now - state.t0) / 5200) * 0.22 : 0;
-    world.rotation.set(0, rotY + sway, 0);
+    const sway = idle && !reduce && state ? Math.sin((now - state.t0) / 5200) * SWAY : 0;
+    turn = rotY + sway;
+    world.rotation.set(0, turn, 0);
+    fit();
     place();
     world.updateMatrixWorld();
     if (state) {
-      const { data, order, radius, nodeMesh, shadowMesh, floor, lift, P } = state;
+      const { data, order, radius, nodeMesh, lift } = state;
       const t = (now - state.t0) / PULSE_MS;
       if (!reduce && !state.settled) {
         const front = easeOut(t) * (state.reachedMax + 0.6);
@@ -549,17 +676,9 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
         p3.copy(state.pos[n.id]);
         p3.y += lift[i];
         nodeMesh.setMatrixAt(i, m4.compose(p3, q, sc.setScalar(r)));
-        // The shadow sits on the floor under the node: smaller and darker when the node is close to it.
-        const height = p3.y - floor;
-        const near = clamp(1 - height / (Math.abs(floor) * 2), 0, 1);
-        p3.y = floor;
-        const spread = r * (4.2 + (1 - near) * 3.5);
-        shadowMesh.setMatrixAt(i, m4.compose(p3, q, sc.set(spread, 1, spread)));
-        shadowMesh.setColorAt(i, sh.copy(P.bg).lerp(P.shadow, 0.1 + 0.4 * near * near));
       });
+      if (state.ring) state.ring.position.copy(state.pos[state.target]).setY(state.pos[state.target].y + liftOf(state.target));
       nodeMesh.instanceMatrix.needsUpdate = true;
-      shadowMesh.instanceMatrix.needsUpdate = true;
-      shadowMesh.instanceColor.needsUpdate = true;
       placeLabels(liftOf);
     }
     renderer.render(scene, camera);
@@ -574,5 +693,12 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     },
     replay: () => state && show(state.data, state.opts),
     clear,
+    /** For tests: where each node is on screen now (CSS px in the canvas), its radius in px, and what is drawn. */
+    probe: () => {
+      if (!state) return null;
+      const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
+      const nodes = state.order.map((n, i) => ({ id: n.id, reached: state.hopOf(n) != null, ...screenOf(n.id, state.lift[i], state.radius[i], w, h) }));
+      return { w, h, nodes, target: state.target, path: state.path, objects: world.children.map((o) => o.name || o.type) };
+    },
   };
 }

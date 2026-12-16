@@ -1,19 +1,20 @@
-import api, { assumeTrustedRoute } from '@forge/api';
+import api, { assumeTrustedRoute, getAppContext } from '@forge/api';
 import Resolver from '@forge/resolver';
 import { Queue } from '@forge/events';
 import { publishGlobal } from '@forge/realtime';
 import { sql } from '@forge/sql';
 import { agentClearance, validKey, validAccountId } from './graphSource.js';
-import { resolveActor, clearanceFor, runAssessment, summary, serialiseGraph, sharedNodeIds, checkChangeVia, contextPackVia, explainPathWith, verdictComment, laneMayOpen } from './assessment.js';
+import { resolveActor, clearanceFor, runAssessment, summary, serialiseGraph, sharedNodeIds, checkChangeVia, contextPackVia, explainPathWith, verdictComment, laneMayOpen, agentOutput, packOutput, safely, postOnce, commentKey, walkWorthy, selfEvent } from './assessment.js';
 import { loadDemo } from './admin.js';
+import { demoKeyReader } from './demoKey.js';
 import { withRetry, VALIDATOR_RETRY } from './retry.js';
 import { askReview, approval, tryAgentMove, agentPause } from './panelActions.js';
-import { validateTransition, stopReason, verdictInputs, knownAgentFrom } from './validator.js';
+import { validateTransition, stopReason, verdictInputs, knownAgentFrom, GUARD_SEEN } from './validator.js';
 import { settingsReader, projectOf } from './settings.js';
 import { MIGRATIONS, runMigrations, once } from './migrations.js';
 import { laneDesk } from './lanes.js';
 import { handoffSentence } from './handoff.js';
-import { applyPick, resolveReviewer, pickCache, REVIEWER_PICKS_MIGRATION } from './teamwork.js';
+import { resolveReviewer, pickCache } from './teamwork.js';
 import { listActivity, setPause, getSettings, saveSettings, removeSettings, pausedFrom, PAUSED_MESSAGE, getAppAccounts, setAppAccount, appListsFrom } from './activity.js';
 import { writeVerdictProperty } from './verdictProperty.js';
 
@@ -35,12 +36,28 @@ async function rawAsApp(path, { method = 'GET', body } = {}) {
     method,
     headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-  }));
+  }), { method, path });
   const text = res.status === 204 ? '' : await res.text();
   let parsed = {};
   try { parsed = text ? JSON.parse(text) : {}; } catch { parsed = {}; }
   return { status: res.status, body: parsed };
 }
+
+/** As the signed-in user, without throwing on a Jira refusal: { status, body } (the demo loader's guard install). */
+async function rawAsUser(path, { method = 'GET', body } = {}) {
+  const res = await withRetry(() => api.asUser().requestJira(assumeTrustedRoute(path), {
+    method,
+    headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  }), { method, path });
+  const text = res.status === 204 ? '' : await res.text();
+  let parsed = {};
+  try { parsed = text ? JSON.parse(text) : {}; } catch { parsed = {}; }
+  return { status: res.status, body: parsed };
+}
+
+/** The endpoint of a Jira path for a log line: no query string. */
+export const jiraEndpoint = (path) => String(path).split('?')[0];
 
 // Ouch's own app account (GET /rest/api/3/myself as the app returns the app user), once per function instance.
 let selfPromise = null;
@@ -58,25 +75,28 @@ async function twgAsUser(query, variables, operationName) {
   return text ? JSON.parse(text) : {};
 }
 
+// Only idempotent requests are retried (retry.js): a comment POST is sent once.
 async function request(client, path, { method = 'GET', body } = {}, retry = {}) {
   const res = await withRetry(() => client.requestJira(assumeTrustedRoute(path), {
     method,
     headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-  }), retry);
+  }), { ...retry, method, path });
   if (res.status === 204) return {};
-  const text = await res.text();
   if (!res.ok) {
-    console.error(`Jira ${method} ${path.split('?')[0]} -> ${res.status}: ${text.slice(0, 300)}`);
+    // Status and endpoint only: a Jira error body can echo field values (user content), which must not be logged.
+    console.error(`Jira ${method} ${jiraEndpoint(path)} -> ${res.status}`);
     throw new Error(`Jira request failed (${res.status})`);
   }
+  const text = await res.text();
   return text ? JSON.parse(text) : {};
 }
 
 // Migrations run lazily, once per function instance, before the first write or read: concurrent callers share one
 // in-flight run, and a failed run is retried by the next call. runMigrations records which named migrations have
 // run (in @forge/sql's __migrations table) and treats "already exists" DDL errors as applied (migrations.js).
-const migrate = once(() => runMigrations(sql, [...MIGRATIONS, REVIEWER_PICKS_MIGRATION], { log: (m) => console.warn(m) }));
+// (teamwork.js REVIEWER_PICKS_MIGRATION is no longer run: its table stored names; MIGRATIONS v027/v028 replace it.)
+const migrate = once(() => runMigrations(sql, MIGRATIONS, { log: (m) => console.warn(m) }));
 // actorId: the account the check was for (the MCP/Rovo caller, the assigned agent on the trigger); via: the entry point.
 // clearance: the agent's clearance; its delegation chain (if any) is recorded with the check.
 const chainOf = (clearance) => {
@@ -165,6 +185,15 @@ async function recordSimulated({ issueKey, transitionTo, actorId, decision, mess
     .bindParams(issueKey, transitionTo || null, actorId ?? null, decision, null, 'simulated', message ?? null, simulatedBy ?? null).execute();
 }
 
+/** The workflow guard's marker for the panel's simulated move (validator GUARD_SEEN, no actor), newest since sinceMs. */
+async function guardSeen({ issueKey, sinceMs }) {
+  await migrate();
+  const { rows } = await sql.prepare(`SELECT decision, message FROM validator_decisions
+      WHERE issue_key = ? AND source = ? AND actor_id IS NULL AND created_at >= FROM_UNIXTIME(?)
+      ORDER BY created_at DESC, id DESC LIMIT 1`).bindParams(issueKey, GUARD_SEEN, Math.floor(sinceMs / 1000)).execute();
+  return rows?.[0] ? { decision: rows[0].decision, message: rows[0].message ?? null } : null;
+}
+
 // approvedBy: on an override, the account that added ouch-approved (the changelog author at decision time).
 // mover: how the validator judged the account moving the item ('mover:assignee', 'mover:automation-fallback', ...).
 async function recordDecision({ issueKey, transitionTo, accountId, decision, verdict, source, message, score, approvedBy, mover }) {
@@ -180,7 +209,7 @@ async function recordDecision({ issueKey, transitionTo, accountId, decision, ver
 const settingsStore = {
   async get(scope) {
     await migrate();
-    const { rows } = await sql.prepare('SELECT reach, guard_hops, deny_types, hub_cap, max_service_changes, max_high_risk FROM clearance_settings WHERE scope = ?').bindParams(scope).execute();
+    const { rows } = await sql.prepare('SELECT reach, guard_hops, deny_types, hub_cap, max_service_changes, max_high_risk, enforce FROM clearance_settings WHERE scope = ?').bindParams(scope).execute();
     const r = rows?.[0];
     if (!r) return null;
     // NULL in a column added later: left out, so validateSettings applies the built-in value.
@@ -188,6 +217,7 @@ const settingsStore = {
       ...(r.hub_cap == null ? {} : { hubCap: Number(r.hub_cap) === 1 }),
       ...(r.max_service_changes == null ? {} : { maxServiceChanges: Number(r.max_service_changes) }),
       ...(r.max_high_risk == null ? {} : { maxHighRisk: Number(r.max_high_risk) }),
+      ...(r.enforce == null ? {} : { enforce: Number(r.enforce) !== 0 }),
     };
     return { reach: Number(r.reach), guardHops: Number(r.guard_hops), denyTypes: String(r.deny_types).split(',').filter(Boolean), ...later };
   },
@@ -282,20 +312,18 @@ function callerOf(context) {
 
 // Answered Teamwork Graph picks per work item and reached set, so the panel's reviewer does not flip between runs
 // and askReview mentions the same person the button names. Rows older than PICK_TTL_MS are ignored on read.
+// Account ids only (migrations.js v027): names are read from the graph when the pick is used.
 const reviewerPickStore = {
   async get(issueKey, hash) {
     await migrate();
-    const { rows } = await sql.prepare('SELECT source, person, at_ms FROM reviewer_picks WHERE issue_key = ? AND reach_hash = ?').bindParams(issueKey, hash).execute();
+    const { rows } = await sql.prepare('SELECT source, account_id, at_ms FROM reviewer_accounts WHERE issue_key = ? AND reach_hash = ?').bindParams(issueKey, hash).execute();
     const r = rows?.[0];
-    if (!r) return null;
-    let person = null;
-    try { person = r.person ? JSON.parse(r.person) : null; } catch { person = null; }
-    return { source: r.source, person, atMs: Number(r.at_ms) };
+    return r ? { source: r.source, accountId: r.account_id ?? null, atMs: Number(r.at_ms) } : null;
   },
-  async put(issueKey, hash, { source, person, atMs }) {
+  async put(issueKey, hash, { source, accountId, atMs }) {
     await migrate();
-    await sql.prepare('INSERT INTO reviewer_picks (issue_key, reach_hash, source, person, at_ms) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE source = VALUES(source), person = VALUES(person), at_ms = VALUES(at_ms)')
-      .bindParams(issueKey, hash, source, person ? JSON.stringify(person) : null, atMs).execute();
+    await sql.prepare('INSERT INTO reviewer_accounts (issue_key, reach_hash, source, account_id, at_ms) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE source = VALUES(source), account_id = VALUES(account_id), at_ms = VALUES(at_ms)')
+      .bindParams(issueKey, hash, source, accountId ?? null, atMs).execute();
   },
 };
 const reviewerFor = (args) => resolveReviewer({ twg: twgAsUser, cache: pickCache(reviewerPickStore, { log: (m) => console.warn(m) }), ...args });
@@ -304,9 +332,19 @@ const reviewerFor = (args) => resolveReviewer({ twg: twgAsUser, cache: pickCache
 
 const resolver = new Resolver();
 
+// The demo epicentre's key for the panel's empty state ("See Ouch on the demo item"), read as the user, cached per
+// account. Never fails or holds up assess: null on any error or after DEMO_KEY_WAIT_MS.
+const demoKeyFor = demoKeyReader(asUser, { log: (m) => console.warn(m) });
+const DEMO_KEY_WAIT_MS = 2000;
+const demoKeyOrNull = (accountId) => Promise.race([
+  demoKeyFor(accountId).catch(() => null),
+  new Promise((resolve) => { setTimeout(() => resolve(null), DEMO_KEY_WAIT_MS).unref?.(); }),
+]);
+
 resolver.define('assess', async ({ payload, context }) => {
   // Only the work item the panel is open on: never a key sent from the browser.
   const key = validKey(context.extension?.issue?.key);
+  const demoKeyP = demoKeyOrNull(context.accountId);
   const actor = resolveActor({ via: 'panel', actorKind: payload?.actorKind });
   const settingsFor = newSettingsFor();
   const clearance = actor.kind === 'agent' ? await clearanceFor(asUser, 'panel', { issueKey: key, settingsFor }) : null;
@@ -316,22 +354,21 @@ resolver.define('assess', async ({ payload, context }) => {
   // The agent view is a what-if for the agent assigned the item: paused if that agent is paused.
   const out = await runAssessment(asUser, key, { actor, clearance, settings, lanes, pausedFor: pausedOrNot });
   await recordVerdict(key, actor.kind, out.result, { via: 'panel', clearance });
-  const base = {
+  // Who to hand it to: one resolution for every view, for askReview and for Rovo/MCP (teamwork.js resolveReviewer):
+  // a cached answered pick, else Teamwork Graph within 2 s, else the pick Ouch made from Jira. summary applies it.
+  if (out.result.verdict !== 'pass') out.pick = await reviewerFor({ graph: out.graph, result: out.result, extras: out.extras, issueKey: key });
+  return {
     issueKey: key, graph: serialiseGraph(out.graph, out.result, sharedNodeIds(out)), ...summary(out),
     singlePoints: out.extras.singlePoints, breakdown: out.result.breakdown,
+    demoKey: await demoKeyP,
   };
-  if (out.result.verdict === 'pass') return base;
-  // Who to hand it to: one resolution for every view and for askReview (teamwork.js resolveReviewer): a cached
-  // answered pick, else Teamwork Graph within 2 s, else the pick Ouch made from Jira.
-  const pick = await reviewerFor({ graph: out.graph, result: out.result, extras: out.extras, issueKey: key });
-  return applyPick(base, pick);
 });
 
 // Panel actions: ask the next expert to review, and a person's ouch-approved for an agent's item. Run as the user.
 resolver.define('askReview', (req) => askReview(req, asUser, { settingsFor: newSettingsFor(), pausedFor: pausedOrNot, reviewerFor }));
 resolver.define('approval', (req) => approval(req, asUser, { approvals: approvalStore }));
 // "Try an AI agent move": moves the item as Ouch's own app account so the workflow guard checks it as an agent's.
-resolver.define('tryAgentMove', (req) => tryAgentMove(req, asUser, { asApp: rawAsApp, selfAccountId, recordSimulated }));
+resolver.define('tryAgentMove', (req) => tryAgentMove(req, asUser, { asApp: rawAsApp, selfAccountId, recordSimulated, guardSeen }));
 // The kill switch for the item's assigned AI agent, for Jira admins: the same pause events as the activity page.
 resolver.define('agentPause', (req) => agentPause(req, asUser, { readPauseEvents, recordPause }));
 
@@ -342,7 +379,7 @@ export const resolverHandler = resolver.getDefinitions();
 // A separate resolver function, so the panel cannot reach loadDemo. loadDemo also checks the module key.
 // Runs as the signed-in admin: Jira decides whether they may create the project.
 const adminResolver = new Resolver();
-adminResolver.define('loadDemo', (req) => loadDemo(req, asUser));
+adminResolver.define('loadDemo', (req) => loadDemo(req, asUser, { appContext: getAppContext, rawJira: rawAsUser }));
 export const adminResolverHandler = adminResolver.getDefinitions();
 
 // ---------- Jira admin page: agent activity, kill switch and clearance settings ----------
@@ -380,17 +417,17 @@ async function recordPause({ accountId, action, by, atMs }) {
 }
 async function readSettings() {
   await migrate();
-  return (await sql.prepare('SELECT scope, reach, guard_hops, deny_types, hub_cap, max_service_changes, max_high_risk, updated_by, updated_at_ms FROM clearance_settings').execute()).rows || [];
+  return (await sql.prepare('SELECT scope, reach, guard_hops, deny_types, hub_cap, max_service_changes, max_high_risk, enforce, updated_by, updated_at_ms FROM clearance_settings').execute()).rows || [];
 }
-async function writeSettings({ scope, reach, guardHops, denyTypes, hubCap, maxServiceChanges, maxHighRisk, by, atMs }) {
+async function writeSettings({ scope, reach, guardHops, denyTypes, hubCap, maxServiceChanges, maxHighRisk, enforce, by, atMs }) {
   await migrate();
   await sql
-    .prepare(`INSERT INTO clearance_settings (scope, reach, guard_hops, deny_types, hub_cap, max_service_changes, max_high_risk, updated_by, updated_at_ms)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    .prepare(`INSERT INTO clearance_settings (scope, reach, guard_hops, deny_types, hub_cap, max_service_changes, max_high_risk, enforce, updated_by, updated_at_ms)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               ON DUPLICATE KEY UPDATE reach = VALUES(reach), guard_hops = VALUES(guard_hops), deny_types = VALUES(deny_types),
-              hub_cap = VALUES(hub_cap), max_service_changes = VALUES(max_service_changes), max_high_risk = VALUES(max_high_risk),
+              hub_cap = VALUES(hub_cap), max_service_changes = VALUES(max_service_changes), max_high_risk = VALUES(max_high_risk), enforce = VALUES(enforce),
               updated_by = VALUES(updated_by), updated_at_ms = VALUES(updated_at_ms)`)
-    .bindParams(scope, reach, guardHops, denyTypes.join(','), hubCap ? 1 : 0, maxServiceChanges, maxHighRisk, by, atMs)
+    .bindParams(scope, reach, guardHops, denyTypes.join(','), hubCap ? 1 : 0, maxServiceChanges, maxHighRisk, enforce ? 1 : 0, by, atMs)
     .execute();
 }
 async function deleteSettings(scope) {
@@ -431,7 +468,7 @@ export const activityResolverHandler = activityResolver.getDefinitions();
 // ---------- async walk with live shockwave ----------
 
 export async function walker(event) {
-  const { issueKey, actorKind, comment, agentAccountId } = event.body || {};
+  const { issueKey, actorKind, comment, agentAccountId, assignmentId } = event.body || {};
   if (!issueKey) return;
   const key = validKey(issueKey);
   const actor = resolveActor({ via: 'trigger', actorKind });
@@ -449,7 +486,10 @@ export async function walker(event) {
     await desk.start({ issueKey: key, agentId: agentAccountId, nodes: extras.laneNodes, via: 'trigger' }).catch((e) => console.warn('lane not opened', e.message));
   }
   if (comment && result.verdict !== 'pass') {
-    await jira(`/rest/api/3/issue/${encodeURIComponent(key)}/comment`, { method: 'POST', body: { body: verdictComment(result, actor, clearance, key) } });
+    // Once per assignment: async events arrive at least once, so the key is stored before the comment is posted.
+    const post = () => jira(`/rest/api/3/issue/${encodeURIComponent(key)}/comment`, { method: 'POST', body: { body: verdictComment(result, actor, clearance, key) } });
+    if (assignmentId) await postOnce(commentKey({ issueKey: key, agentAccountId, assignmentId }), { claim: (k) => claimComment(k, key), release: releaseComment, post, log: (m) => console.warn(m) });
+    else await post();
   }
   // Cached for the workflow validator. Saved after the comment: the comment updates the item, and the
   // validator reuses a verdict only if the item has not been updated since it was recorded. The verdict before
@@ -470,7 +510,22 @@ export async function walker(event) {
   await publishGlobal(`ouch-issue-${key}`, { phase: 'verdict' });
 }
 // The verdict property's Jira client: as the app, Response-like, no throw on a refusal (verdictProperty.js).
-const propertyClient = { requestJira: (path, init) => withRetry(() => api.asApp().requestJira(assumeTrustedRoute(path), init)) };
+const propertyClient = { requestJira: (path, init) => withRetry(() => api.asApp().requestJira(assumeTrustedRoute(path), init), { method: init?.method ?? 'GET', path }) };
+
+/** Stores an agent comment's dedupe key; false if it was stored already (a duplicate event). migrations.js v029. */
+async function claimComment(dedupeKey, issueKey) {
+  await migrate();
+  try {
+    await sql.prepare('INSERT INTO comment_keys (dedupe_key, issue_key, at_ms) VALUES (?, ?, ?)').bindParams(dedupeKey, issueKey, Date.now()).execute();
+    return true;
+  } catch (e) {
+    if (/ER_DUP_ENTRY|Duplicate entry|\b1062\b/i.test(`${e?.message} ${e?.code} ${e?.cause?.message ?? ''}`)) return false;
+    throw e;
+  }
+}
+async function releaseComment(dedupeKey) {
+  await sql.prepare('DELETE FROM comment_keys WHERE dedupe_key = ?').bindParams(dedupeKey).execute();
+}
 
 // ---------- triggers ----------
 
@@ -480,14 +535,25 @@ export async function onChange(event) {
   const assignee = event.issue.fields?.assignee;
   // Lanes end when the item is done or goes to someone else (lanes.js). Never stops the walk.
   await releaseOnChange(event, key, assignee).catch((e) => console.warn('lanes not released', e.message));
+  // Ouch's own changes (the agent comment, the panel's simulated agent move) start no walk: ignoreSelf in the
+  // manifest is not always honoured, so selfGenerated and the app's own account (GET /myself as the app) are checked.
+  if (event.selfGenerated === true) return;
+  if (event.atlassianId) {
+    const self = await selfAccountId().catch(() => null);
+    if (selfEvent(event, self)) return;
+  }
   const created = event.eventType === 'avi:jira:created:issue';
   const assignedToAgent = (event.eventType === 'avi:jira:assigned:issue' || created) && assignee?.accountType === 'app';
   if (event.eventType === 'avi:jira:assigned:issue' && !assignedToAgent) return;
+  // An edit that touches nothing the walk reads (status, assignee, labels, links, parent) starts no person's walk.
+  if (!walkWorthy(event)) return;
   // Whether the item is with an AI agent now (undefined when the event has no assignee field): a person's walk
   // clears the agent's verdict from the "ouch" property once the item is no longer with an agent.
   const agentAssigned = event.issue.fields && 'assignee' in event.issue.fields ? assignee?.accountType === 'app' : undefined;
   const human = { body: { issueKey: key, actorKind: 'human', comment: false, agentAssigned } };
-  const agent = { body: { issueKey: key, actorKind: 'agent', comment: true, agentAccountId: assignee?.accountId } };
+  // assignmentId: the comment is posted once per assignment (the changelog entry, else the item's update time).
+  const assignmentId = event.changelog?.id != null ? `c${event.changelog.id}` : event.issue.fields?.updated ? `u${event.issue.fields.updated}` : null;
+  const agent = { body: { issueKey: key, actorKind: 'agent', comment: true, agentAccountId: assignee?.accountId, assignmentId } };
   // An item created already assigned to an agent fires no assigned event: its creation starts the agent's work.
   await new Queue({ key: 'ouch-walks' }).push(created && assignedToAgent ? [human, agent] : [assignedToAgent ? agent : human]);
 }
@@ -508,13 +574,18 @@ async function releaseOnChange(event, key, assignee) {
 // own handlers: a handler cannot reliably tell an MCP call from a Rovo call from its payload, so the entry
 // point is fixed by which function runs. Everything that arrives through MCP is checked as an AI agent.
 
-// Settings and the kill switch take the same path as the panel, the trigger and the validator.
-const checkOpts = (context) => ({ settingsFor: newSettingsFor(), pausedFor: pausedOrStop, callerId: callerOf(context) });
+// Settings and the kill switch take the same path as the panel, the trigger and the validator; approvals the same
+// rule as the validator (honouredApproval); the reviewer the same resolution as the panel (resolveReviewer).
+const checkOpts = (context) => ({
+  settingsFor: newSettingsFor(), pausedFor: pausedOrStop, callerId: callerOf(context),
+  approvalsFor: (key) => approvalStore.list(key), reviewerFor,
+});
+const toolLog = (m) => console.warn(m);
 
 async function checkAndRecord(payload, context, via) {
   const opts = checkOpts(context);
   const desk = newLanes();
-  const out = await checkChangeVia(asUser, payload, via, { ...opts, lanes: { open: await openLanesOrNull(desk) } });
+  const out = await checkChangeVia(asUser, payload ?? {}, via, { ...opts, lanes: { open: await openLanesOrNull(desk) } });
   await recordVerdict(out.key, out.actor.kind, out.result, { actorId: opts.callerId, via, clearance: out.clearance });
   // An agent that checks its change against its verified task (assigned to the caller), inside its clearance and
   // not stopped, has started work on that task: its lane opens (or refreshes) on the task item. The lane is held on
@@ -522,15 +593,16 @@ async function checkAndRecord(payload, context, via) {
   if (laneMayOpen(out) && opts.callerId) {
     await desk.start({ issueKey: out.clearance.basis.taskKey, agentId: opts.callerId, nodes: out.extras.laneNodes, via }).catch((e) => console.warn('lane not opened', e.message));
   }
-  return summary(out);
+  return agentOutput(summary(out), out.graph);
 }
 
-export const checkChange = (payload, context) => checkAndRecord(payload, context, 'rovo');
-export const checkChangeMcp = (payload, context) => checkAndRecord(payload, context, 'mcp');
-const packWithLanes = async (payload, context, via) => contextPackVia(asUser, payload, via, { ...checkOpts(context), lanes: { open: await openLanesOrNull(newLanes()) } });
-export const contextPack = (payload, context) => packWithLanes(payload, context, 'rovo');
-export const contextPackMcp = (payload, context) => packWithLanes(payload, context, 'mcp');
-export const explainPath = (payload) => explainPathWith(asUser, payload);
+// Handlers never throw: an error comes back as { ok: false, error, fix, decision } (assessment.js toolError).
+export const checkChange = (payload, context) => safely(() => checkAndRecord(payload, context, 'rovo'), toolLog);
+export const checkChangeMcp = (payload, context) => safely(() => checkAndRecord(payload, context, 'mcp'), toolLog);
+const packWithLanes = async (payload, context, via) => packOutput(await contextPackVia(asUser, payload ?? {}, via, { ...checkOpts(context), lanes: { open: await openLanesOrNull(newLanes()) } }));
+export const contextPack = (payload, context) => safely(() => packWithLanes(payload, context, 'rovo'), toolLog);
+export const contextPackMcp = (payload, context) => safely(() => packWithLanes(payload, context, 'mcp'), toolLog);
+export const explainPath = (payload) => safely(() => explainPathWith(asUser, payload ?? {}), toolLog);
 
 // ---------- workflow validator ----------
 // Runs as the app (the validator has no user to act as). The decision logic is in validator.js.

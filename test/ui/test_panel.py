@@ -623,11 +623,142 @@ with sync_playwright() as pw:
                 hid = p.evaluate("() => document.getElementById('stage').hidden && document.getElementById('g').hasAttribute('hidden') && document.getElementById('replay').hidden")
                 check(f'{tag} error state: stage, svg and replay hidden', hid)
                 check(f'{tag} error state: message shown once, not doubled', vt.strip() == 'Ouch cannot open PAYMENTS-301: it does not exist or you cannot see it', vt[:200])
-            if case == 'zero' and not gl:
-                lit = p.evaluate("() => document.getElementById('stage').dataset.lit")
-                check('3D zero hits: only the epicentre lights', lit == '1', f'lit={lit}')
+            if case == 'zero':
+                emp = p.evaluate("() => !document.getElementById('empty').hidden && document.getElementById('stage').hidden && document.getElementById('g').hasAttribute('hidden')")
+                check(f'{tag} zero hits: an empty state, never a lone node in an empty box', emp)
             p.screenshot(path=f'{OUT}/edge_{case}{"_2d" if gl else ""}.png', full_page=True)
             p.context.close()
+
+    # --- 3D story: framing, story path, target ring and label, no contact shadows ---
+    PROBE = "() => window.__ouch3d && window.__ouch3d.probe()"
+    TONE = {'red': lambda c: c[0] > c[1] + 50 and c[0] > c[2] + 50, 'amber': lambda c: c[0] > c[2] + 60 and c[1] > c[2] + 10 and c[0] > c[1]}
+    for w in (340, 700):
+        for kind, tone, verdict in (('agent', 'red', 'stop'), ('human', 'amber', 'warn')):
+            tag = f'{kind} @ {w}'
+            p, errs = newpage(b, w=w, reduced=True)
+            p.goto(f'{BASE}?case=demo'); p.wait_for_selector('#verdict .vt', timeout=10000)
+            if kind == 'agent': view(p, 'agent'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('stop')", timeout=5000); opendet(p); p.evaluate("() => { document.getElementById('details').open = false; }")
+            p.wait_for_timeout(1200)
+            pr = p.evaluate(PROBE)
+            key = p.evaluate('window.__ouchLast.issueKey')
+            reached = [n for n in pr['nodes'] if n['reached']]
+            out = [n['id'] for n in reached if not (n['sx'] - n['rp'] >= 2 and n['sx'] + n['rp'] <= pr['w'] - 2 and n['sy'] - n['rp'] >= 2 and n['sy'] + n['rp'] <= pr['h'] - 2)]
+            check(f'framing: origin, reached nodes and path inside the stage with padding ({tag})', not out, str(out))
+            xs = [n['sx'] for n in reached]; ys = [n['sy'] for n in reached]
+            spread = max((max(xs) - min(xs)) / pr['w'], (max(ys) - min(ys)) / pr['h'])
+            check(f'framing: the story fills the stage (>= 60% of its width or height) ({tag})', spread >= 0.6, f'spread={spread:.2f}')
+            idle = [n['rp'] for n in pr['nodes'] if not n['reached']]; lit = [n['rp'] for n in reached if n['id'] not in (key, pr['target'])]
+            check(f'unreached nodes drawn smaller than reached ones ({tag})', not idle or max(idle) < min(lit) * 0.9 + 0.01 or sum(idle) / len(idle) < sum(lit) / len(lit) * 0.75, f'idle={idle[:4]} lit={lit[:4]}')
+            ds = p.evaluate("() => document.getElementById('stage').dataset.target || ''")
+            want_target = 'decision' in str(pr['target']).lower() or p.evaluate("(id) => window.__ouchLast.graph.nodes.find(n => n.id === id)?.type", pr['target']) == 'decision'
+            check(f'story path ends at the decision, {tone} for {verdict} ({tag})', want_target and ds.endswith('|' + tone) and pr['path'][0] == key and 'path' in pr['objects'] and 'ring' in pr['objects'], f'{ds} {pr["path"]} {pr["objects"]}')
+            tgt = next(n for n in pr['nodes'] if n['id'] == pr['target'])
+            check(f'the node that matters is larger than every other reached node but the origin ({tag})', all(tgt['rp'] > n for n in lit), f"{tgt['rp']} vs {max(lit)}")
+            check(f'no contact shadows or floor ({tag})', not any('shadow' in str(o).lower() or o == 'InstancedMesh' for o in pr['objects']) and pr['objects'].count('nodes') == 1, str(pr['objects']))
+            # The tube between origin and target is drawn in the tone colour: sample the canvas along that segment.
+            org = next(n for n in pr['nodes'] if n['id'] == key)
+            img = Image.open(io.BytesIO(p.locator('#gl canvas').screenshot())).convert('RGB')
+            sx_, sy_ = img.size[0] / pr['w'], img.size[1] / pr['h']
+            hit = 0
+            for f in (0.45, 0.5, 0.55):
+                x = org['sx'] + (tgt['sx'] - org['sx']) * f; y = org['sy'] + (tgt['sy'] - org['sy']) * f
+                cols = [img.getpixel((int(x * sx_) + dx, int(y * sy_) + dy)) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+                hit += any(TONE[tone](c) for c in cols)
+            check(f'story path is a thick {tone} line on the canvas ({tag})', hit >= 2, f'{hit}/3 samples')
+            # Labels: the target's label is readable, never covered by the origin's label, and no label covers either node.
+            rects = p.evaluate("""() => { const s = document.getElementById('stage').getBoundingClientRect();
+              return [...document.querySelectorAll('.lbl')].filter(l => +l.style.opacity > 0 && l.dataset.id).map(l => { const r = l.getBoundingClientRect(); return { id: l.dataset.id, x: r.left - s.left, y: r.top - s.top, w: r.width, h: r.height, op: +l.style.opacity }; }); }""")
+            tl = next((r for r in rects if r['id'] == pr['target']), None)
+            ol = next((r for r in rects if r['id'] == key), None)
+            ov = lambda a, b: a['x'] < b['x'] + b['w'] - 1 and b['x'] < a['x'] + a['w'] - 1 and a['y'] < b['y'] + b['h'] - 1 and b['y'] < a['y'] + a['h'] - 1
+            disc = lambda n: {'x': n['sx'] - n['rp'], 'y': n['sy'] - n['rp'], 'w': 2 * n['rp'], 'h': 2 * n['rp']}
+            check(f'target label shown at full opacity, clear of the origin label ({tag})', tl and ol and tl['op'] == 1 and not ov(tl, ol), f'{tl} {ol}')
+            covers = [r['id'] for r in rects for n in (org, tgt) if ov(r, disc(n))]
+            check(f'no label covers the origin or the target node ({tag})', not covers, str(covers))
+            lead = p.evaluate("() => { const l = document.querySelector('#labels svg.leaders'); return l ? [l.getAttribute('aria-hidden'), l.querySelectorAll('line').length] : null; }")
+            check(f'leader lines layer present and hidden from assistive tech ({tag})', lead and lead[0] == 'true' and lead[1] >= 1, str(lead))
+            check(f'story view console clean ({tag})', not errs, '; '.join(errs)[:300])
+            p.screenshot(path=f'{OUT}/story_{kind}_{w}.png', full_page=True)
+            p.context.close()
+    # Stacked labels: when two labels want the same spot, one moves and a leader line ties it to its node.
+    p, errs = newpage(b, w=340, reduced=True)
+    p.goto(f'{BASE}?case=demo'); p.wait_for_selector('#verdict .vt'); view(p, 'agent'); p.wait_for_timeout(1200)
+    far = p.evaluate("() => [...document.querySelectorAll('.lbl.far')].filter(l => +l.style.opacity > 0).length")
+    lines_on = p.evaluate("() => [...document.querySelectorAll('#labels svg.leaders line')].filter(l => l.style.opacity === '1').length")
+    check('a label moved away from its node gets a leader line', far == lines_on, f'far={far} lines={lines_on}')
+    p.context.close()
+
+    # --- empty state: nothing linked reaches anything Ouch guards ---
+    EMPTY = 'Nothing linked to this work item reaches anything Ouch guards.'
+    for gl in ('', '&nogl=1'):
+        for w in (340, 700):
+            tag = f'{"2D" if gl else "3D"} @ {w}'
+            p, errs = newpage(b, w=w)
+            p.goto(f'{BASE}?case=zero{gl}'); p.wait_for_selector('#verdict .vt'); p.wait_for_timeout(800)
+            st = p.evaluate("() => ({ empty: !document.getElementById('empty').hidden, stage: document.getElementById('stage').hidden, svg: document.getElementById('g').hasAttribute('hidden'), replay: document.getElementById('replay').hidden })")
+            check(f'empty state replaces the 3D/2D view ({tag})', st == {'empty': True, 'stage': True, 'svg': True, 'replay': True}, str(st))
+            check(f'empty state copy ({tag})', p.inner_text('#empty .emptytitle') == EMPTY and 'load demo data' in p.inner_text('#empty .emptyhint'), p.inner_text('#empty'))
+            check(f'empty state: "Nothing else depends" not said twice ({tag})', p.locator('#verdict .none').count() == 0)
+            check(f'empty state: link to the demo item ({tag})', p.inner_text('#demolink') == 'See Ouch on the demo item')
+            p.click('#demolink'); p.wait_for_timeout(100)
+            check(f'empty state: the demo link opens PAY-12 ({tag})', p.evaluate('window.__ouchNavigated') == '/browse/PAY-12', str(p.evaluate('window.__ouchNavigated')))
+            bad = p.evaluate(OVERFLOW_JS)
+            check(f'empty state fits ({tag})', not bad and not errs, ' | '.join(bad)[:300] + '; '.join(errs)[:200])
+            if not gl: p.screenshot(path=f'{OUT}/empty_{w}.png', full_page=True)
+            p.context.close()
+    p, errs = newpage(b, w=340)
+    p.goto(f'{BASE}?case=zeronodemo'); p.wait_for_selector('#verdict .vt'); p.wait_for_timeout(600)
+    check('empty state without a demo key: no demo link, copy and hint still shown', p.locator('#demolink').count() == 0 and p.inner_text('#empty .emptytitle') == EMPTY and p.locator('#empty .emptyhint').is_visible())
+    p.context.close()
+    p, errs = newpage(b, w=340)
+    p.goto(f'{BASE}?case=demo'); p.wait_for_selector('#verdict .vt'); p.wait_for_timeout(600)
+    check('a reached graph shows no empty state', p.evaluate("() => document.getElementById('empty').hidden && !document.getElementById('stage').hidden"))
+    p.context.close()
+
+    # --- the workflow has no Ouch rule: Jira let the simulated move through ---
+    GUARD = 'Jira let this move through: the Ouch rule isn’t on this workflow yet.'
+    for w in (320, 340, 700):
+        for dark in (False, True):
+            tag = f'{w} {"dark" if dark else "light"}'
+            p, errs = move_page('guardmissing', w=w, dark=dark)
+            p.click('#trybtn'); p.wait_for_selector('#tryresult .guardmiss', timeout=3000); p.wait_for_timeout(300)
+            steps = p.locator('#tryresult .guardmiss ol li').all_inner_texts()
+            check(f'guard missing: notice and the steps ({tag})', p.inner_text('#tryresult .guardmiss b') == GUARD and len(steps) == 3 and 'Ouch: stop unsafe agent changes' in steps[1], p.inner_text('#tryresult'))
+            check(f'guard missing: says Ouch moved it back, no Move back button ({tag})', 'Ouch moved it back to To Do.' in p.inner_text('#tryresult') and p.locator('#moveback').count() == 0, p.inner_text('#tryresult'))
+            pos = p.evaluate("() => [document.getElementById('actions').getBoundingClientRect().bottom, document.querySelector('#tryresult .guardmiss').getBoundingClientRect().top, document.getElementById('stage').getBoundingClientRect().top]")
+            check(f'guard missing: sits under the action row, above the view ({tag})', pos[0] <= pos[1] < pos[2], str(pos))
+            check(f'guard missing: not shown as a refusal or an error ({tag})', p.locator('#tryresult .refused, #tryresult .tryerr').count() == 0)
+            bad = p.evaluate(OVERFLOW_JS)
+            check(f'guard missing fits ({tag})', not bad and not errs, ' | '.join(bad)[:300] + '; '.join(errs)[:200])
+            if w in (340, 700) and not dark: p.screenshot(path=f'{OUT}/guardmissing_{w}.png', full_page=True)
+            p.context.close()
+    p, errs = move_page('guardmissingstuck')
+    p.click('#trybtn'); p.wait_for_selector('#tryresult .guardmiss', timeout=3000); p.wait_for_timeout(600)
+    check('guard missing, move back failed: says why, Move back offered', 'Ouch could not move it back: This work item has no transition back to where it was.' in p.inner_text('#tryresult') and p.locator('#moveback').is_visible() and p.evaluate('document.activeElement.id') == 'moveback', p.inner_text('#tryresult'))
+    p.click('#moveback'); p.wait_for_function("() => document.querySelector('#tryresult .moved')?.textContent.startsWith('Moved back')", timeout=3000)
+    check('guard missing, then Move back: confirmation', p.inner_text('#tryresult .moved') == 'Moved back to To Do.')
+    p.context.close()
+
+    # --- the person may not move the item ---
+    NOPERM = 'You need permission to transition this work item to try an AI agent move.'
+    for w in (340, 700):
+        p, errs = move_page('agentmovenoperm', w=w)
+        p.click('#trybtn'); p.wait_for_selector('#tryresult .tryerr', timeout=3000)
+        check(f'no permission to move: said plainly, no "try again" @ {w}', p.inner_text('#tryresult .tryerr.perm') == NOPERM and 'try again' not in p.inner_text('#tryresult').lower() and not p.is_disabled('#trybtn'), p.inner_text('#tryresult'))
+        bad = p.evaluate(OVERFLOW_JS)
+        check(f'no permission to move fits @ {w}', not bad and not errs, ' | '.join(bad)[:300])
+        if w == 340: p.screenshot(path=f'{OUT}/agentmove_noperm_340.png', full_page=True)
+        p.context.close()
+
+    # --- Atlassian Design System type and space tokens drive the panel ---
+    p, errs = newpage(b, w=560)
+    p.goto(f'{BASE}?case=demo'); p.wait_for_selector('#verdict .vt')
+    before = p.evaluate("() => { const b = getComputedStyle(document.body), v = getComputedStyle(document.getElementById('verdict')); return [b.fontSize, b.lineHeight, b.fontFamily, v.marginBottom, v.paddingTop]; }")
+    check('fallback type and spacing match the ADS token values (14px/20px, space-100 = 8px, space-150 = 12px)', before[0] == '14px' and before[1] == '20px' and 'ui-sans-serif' in before[2] and before[3] == '8px' and before[4] == '12px', str(before))
+    p.evaluate("() => { const s = document.documentElement.style; s.setProperty('--ds-font-body', 'normal 400 15px/22px serif'); s.setProperty('--ds-space-100', '10px'); s.setProperty('--ds-space-150', '14px'); s.setProperty('--ds-font-heading-large', 'normal 700 26px/30px serif'); }")
+    after = p.evaluate("() => { const b = getComputedStyle(document.body), v = getComputedStyle(document.getElementById('verdict')), t = getComputedStyle(document.querySelector('.vt b')); return [b.fontSize, b.lineHeight, b.fontFamily, v.marginBottom, v.paddingTop, t.fontSize]; }")
+    check('body font, heading font and spacing follow --ds-font-* and --ds-space-* tokens', after == ['15px', '22px', 'serif', '10px', '14px', '26px'], str(after))
+    p.context.close()
 
     # --- dark theme ---
     p, errs = newpage(b, w=560, dark=True)
@@ -715,12 +846,27 @@ with sync_playwright() as pw:
     check('scope: Tight saves reach 0, guard 3 for all projects, keeps protected types, budgets and hub cap', saved and saved['scope'] == '*' and saved['reach'] == 0 and saved['guardHops'] == 3 and len(saved['denyTypes']) == 4 and saved['maxServiceChanges'] == 5 and saved['maxHighRisk'] == 20 and saved['hubCap'] is False, str(saved))
     check('scope: the table and the select show Tight', p.evaluate("() => scopeQuick.selectedOptions[0].textContent") == 'Tight' and 'Tight' in p.evaluate("() => document.getElementById('settingsRows').textContent"), p.inner_text('#scopeMsg'))
     p.screenshot(path=f'{OUT}/activity_scope_saved_1000.png', full_page=True)
+    check('scope: "Observe only" is off by default (the guard enforces), saved as enforce: true', not p.is_checked('#observeOnly') and saved and saved.get('enforce') is True, str(saved))
+    p.check('#observeOnly'); p.click('#scopeForm button[type=submit]')
+    p.wait_for_function("() => document.getElementById('scopeMsg').textContent.includes('observe only')", timeout=3000); p.wait_for_timeout(300)
+    saved = p.evaluate('window.__ouchSaved')
+    check('scope: "Observe only" sends enforce: false and says so', saved and saved.get('enforce') is False and saved['reach'] == 0, p.inner_text('#scopeMsg'))
+    check('scope: observe only stays checked after reload and shows in the settings table', p.is_checked('#observeOnly') and 'observe only' in p.evaluate("() => document.getElementById('settingsRows').textContent"), p.evaluate("() => document.getElementById('settingsRows').textContent"))
+    p.uncheck('#observeOnly'); p.click('#scopeForm button[type=submit]')
+    p.wait_for_function("() => window.__ouchSaved && window.__ouchSaved.enforce === true", timeout=3000); p.wait_for_timeout(300)
+    check('scope: unchecking enforces again', not p.is_checked('#observeOnly') and 'observe only' not in p.evaluate("() => document.getElementById('settingsRows').textContent"), p.evaluate("() => document.getElementById('settingsRows').textContent"))
     p.context.close()
     p, errs = apage()
     check('activity: summary counts lane collisions', 'lane collision' in p.inner_text('#summary'), p.inner_text('#summary'))
     rows = p.evaluate("() => [...document.querySelectorAll('#rows tr')].map(tr => ({ what: tr.querySelector('td.what span').textContent, cls: tr.querySelector('td.what span').className, chain: tr.querySelector('.chain')?.textContent || '', reason: tr.querySelector('td.reason').textContent }))")
     by = {r['what']: r for r in rows}
     check('activity: collision row in the warning colour', by.get('Collision with Triage agent on PAY-5', {}).get('cls') == 'collision', str([r['what'] for r in rows]))
+    wb = by.get('Would stop', {})
+    check('activity: an observe-only hold reads "Would stop" in its own neutral style, with the reason', wb.get('cls') == 'wouldblock' and 'PAY-1 14 open customer tickets' in wb.get('reason', '') and 'Approve it' not in wb.get('reason', ''), str(wb))
+    wc = p.evaluate("() => { const s = document.querySelector('#rows .wouldblock'); const b = document.querySelector('#rows .blocked'); return s && b ? [getComputedStyle(s).color, getComputedStyle(b).color] : null; }")
+    check('activity: "Would stop" is not the red of Stopped', wc and wc[0] != wc[1], str(wc))
+    check('activity: summary counts observe-only holds', '1 would have been stopped (observe only)' in p.inner_text('#summary'), p.inner_text('#summary'))
+    check('activity: the guard marker (no actor) is not a log row', not any('marker' in r['reason'] for r in rows), str(rows)[:300])
     check('activity: lane opened and released rows are quiet', by.get('Lane opened on assignment', {}).get('cls') == 'ev' and by.get('Lane released', {}).get('cls') == 'ev', str(by.get('Lane released')))
     deleg = [r for r in rows if r['chain']]
     check('activity: delegation chain on its own line', len(deleg) == 1 and deleg[0]['what'] == 'Checked through Rovo: Go' and deleg[0]['chain'] == 'Delegated: PAY-13 Coding agent acting for PAY-2 Triage agent', str(deleg))
@@ -830,14 +976,27 @@ with sync_playwright() as pw:
                 check('get started: heading "Ouch: get started" with the logo mark', p.inner_text('h1') == 'Ouch: get started' and p.locator('.head svg.mark').count() == 1 and p.title() == 'Ouch: get started', p.inner_text('h1'))
                 check('get started: no next steps before the demo is loaded', p.locator('#next').is_hidden())
             p.click('#load'); p.wait_for_selector('#next:not([hidden])', timeout=3000); p.wait_for_timeout(100)
-            steps = p.evaluate("() => [...document.querySelectorAll('#next ol li')].map(li => li.textContent)")
-            check(f'get started {tag}: after loading, Open PAY-12 and the 3 validator steps', p.inner_text('#open') == 'Open PAY-12' and len(steps) == 3 and 'Ouch: stop unsafe agent changes' in steps[1] and p.inner_text('#result') == 'Created PAY-1 to PAY-14.', (p.inner_text('#result'), steps))
+            check(f'get started {tag}: after loading, Open PAY-12 and "Guard added to PAY workflow." (no manual steps)', p.inner_text('#open') == 'Open PAY-12' and p.inner_text('#guardDone') == 'Guard added to PAY workflow.' and p.locator('#guardHow').is_hidden() and p.inner_text('#result') == 'Created PAY-1 to PAY-14.', (p.inner_text('#result'), p.inner_text('#guardDone')))
             p.click('#open'); p.wait_for_timeout(100)
             check(f'get started {tag}: Open PAY-12 goes to the work item', p.evaluate('window.__ouchNavigated') == '/browse/PAY-12', p.evaluate('window.__ouchNavigated'))
             bad = p.evaluate(A_OVER)
             check(f'get started no overflow @ {tag}', not bad and not errs, (' | '.join(bad)[:300], errs))
             p.screenshot(path=f'{OUT}/getstarted_{w}{"_dark" if dark else ""}.png', full_page=True)
             p.context.close()
+    for w in (340, 640):
+        p, errs = newpage(b, w=w)
+        p.goto(f'{GBASE}?case=guardfail'); p.wait_for_selector('#load'); p.click('#load'); p.wait_for_selector('#next:not([hidden])', timeout=3000); p.wait_for_timeout(100)
+        steps = p.evaluate("() => [...document.querySelectorAll('#guardSteps li')].map(li => li.textContent)")
+        why = p.inner_text('#guardWhy')
+        check(f'get started {w}: guard not added: the reason and the 3 steps, no "Guard added"', p.locator('#guardDone').is_hidden() and len(steps) == 3 and 'Ouch: stop unsafe agent changes' in steps[1] and why.startswith('Ouch could not add the guard: Jira says other workflow updates are in progress') and 'Created PAY-1 to PAY-14.' == p.inner_text('#result'), (why, steps))
+        bad = p.evaluate(A_OVER)
+        check(f'get started guard steps no overflow @ {w}', not bad and not errs, (' | '.join(bad)[:300], errs))
+        p.screenshot(path=f'{OUT}/getstarted_guardsteps_{w}.png', full_page=True)
+        p.context.close()
+    p, errs = newpage(b, w=640)
+    p.goto(f'{GBASE}?case=exists'); p.wait_for_selector('#load'); p.click('#load'); p.wait_for_selector('#next:not([hidden])', timeout=3000); p.wait_for_timeout(100)
+    check('get started: demo already there: "The guard is already on the PAY workflow."', p.inner_text('#guardDone') == 'The guard is already on the PAY workflow.' and p.locator('#guardHow').is_hidden(), p.inner_text('#guardDone'))
+    p.context.close()
     p, errs = newpage(b, w=640)
     p.goto(f'{GBASE}?case=error'); p.wait_for_selector('#load'); p.click('#load'); p.wait_for_timeout(400)
     check('get started: a refusal shows the error and no next steps', 'Jira refused' in p.inner_text('#result') and p.locator('#next').is_hidden(), p.inner_text('#result'))

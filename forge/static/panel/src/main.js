@@ -275,12 +275,33 @@ function showStamp() {
 }
 
 const v3 = webglAvailable() ? mount3d($('gl'), $('labels'), { onStop: showStamp }) : null;
+window.__ouch3d = v3; // read by the UI tests (probe)
 
 function showViz(on) {
   $('stage').hidden = !(on && v3);
   if (on && !v3) $('g').removeAttribute('hidden');
   else $('g').setAttribute('hidden', '');
   $('replay').hidden = !on;
+  if (on) $('empty').hidden = true;
+}
+
+// Nothing linked reaches anything Ouch guards: a short note instead of a 3D box with one lonely node. The demo link
+// shows only when the resolver says which work item the demo data made (demoKey); the hint tells admins where to load it.
+function showEmpty(d) {
+  const box = $('empty');
+  const demo = str(d.demoKey) ?? str(d.demo?.key) ?? str(d.demo?.epicenter);
+  const here = keyText(d, d.issueKey);
+  const link = demo && KEYISH.test(demo) && demo !== here && router?.navigate;
+  const admin = pauseInfo.admin && router?.navigate;
+  box.innerHTML = `<p class="emptytitle">Nothing linked to this work item reaches anything Ouch guards.</p>
+    ${link ? `<p><button type="button" class="link inline" id="demolink">See Ouch on the demo item</button><span class="muted"> (${esc(demo)})</span></p>` : ''}
+    <p class="muted emptyhint">${admin ? 'Jira admins can load demo data in <button type="button" class="link inline" id="getstarted">Ouch: get started</button>.' : 'Jira admins can load demo data in Ouch: get started.'}</p>`;
+  $('demolink')?.addEventListener('click', () => router.navigate(`/browse/${encodeURIComponent(demo)}`)?.catch?.(() => {}));
+  $('getstarted')?.addEventListener('click', () => router.navigate({ target: 'module', moduleKey: 'ouch-admin' })?.catch?.(() => {}));
+  box.hidden = false;
+  $('stage').hidden = true;
+  $('g').setAttribute('hidden', '');
+  $('replay').hidden = true;
 }
 
 // 2D fallback: epicentre in the middle, one ring per hop, unreached nodes on the outer ring.
@@ -289,7 +310,7 @@ function showViz(on) {
 const NARROW = 420;
 function labelSet(data, narrow) {
   const key = data.issueKey;
-  const path = data.breach?.path || [];
+  const path = storyPath(data) || [];
   const reached = new Map((data.graph?.nodes || []).map((n) => [String(n.id), n]));
   const set = new Set([key, ...path].map(String));
   // Nodes another agent's lane also holds always get a label: they are where two changes meet.
@@ -308,6 +329,38 @@ function labelSet(data, narrow) {
   }
   return set;
 }
+
+/**
+ * The path the 3D and 2D views draw thick: the breach path when an AI agent is outside its clearance, else (for a
+ * Check or Stop) the shortest path to the nearest high-risk node the reasons name. Null when there is nothing to tell.
+ */
+function storyPath(d) {
+  if (d.breach?.path?.length > 1) return d.breach.path.map(String);
+  if (d.verdict !== 'warn' && d.verdict !== 'stop') return null;
+  const byId = new Map((d.graph?.nodes || []).map((n) => [String(n.id), n]));
+  const named = mergeReasons(d).map((r) => r.node).filter((id) => id && id !== d.issueKey && byId.get(id)?.hops != null);
+  const high = named.filter((id) => HIGH.has(byId.get(id).type));
+  const pool = high.length ? high : named;
+  if (!pool.length) return null;
+  const target = pool.reduce((a, b) => (byId.get(b).hops < byId.get(a).hops ? b : a));
+  const adj = new Map();
+  for (const e of d.graph.edges || []) {
+    (adj.get(e.from) || adj.set(e.from, []).get(e.from)).push(e.to);
+    (adj.get(e.to) || adj.set(e.to, []).get(e.to)).push(e.from);
+  }
+  const prev = new Map([[d.issueKey, null]]);
+  const queue = [d.issueKey];
+  while (queue.length && !prev.has(target)) {
+    const id = queue.shift();
+    for (const nb of adj.get(id) || []) if (!prev.has(nb)) prev.set(nb, id), queue.push(nb);
+  }
+  if (!prev.has(target)) return null;
+  const path = [];
+  for (let id = target; id != null; id = prev.get(id)) path.unshift(id);
+  return path.length > 1 ? path : null;
+}
+/** Nothing but the work item itself is reached: the views show a short empty state instead of a lone node. */
+const nothingReached = (d) => !(d.graph?.nodes || []).some((n) => n.id !== d.issueKey && n.hops != null);
 
 function layout(nodes, w, h, key) {
   const cx = w / 2, cy = h / 2;
@@ -346,10 +399,12 @@ function draw(data) {
   const key = data.issueKey;
   const nodes = data.graph.nodes;
   const { pos, hopOf, rings, cx, cy } = layout(nodes, w, h, key);
-  const path = data.breach?.path || [];
+  const path = storyPath(data) || [];
   const onPath = new Set(path);
   const narrow = w < NARROW;
+  svg.dataset.tone = data.verdict === 'stop' ? 'red' : 'amber';
   const labelled = labelSet(data, narrow);
+  for (const id of path) labelled.add(String(id));
   const maxChars = narrow ? 24 : 40;
   const pathEdge = new Set(path.slice(1).flatMap((b, i) => [`${path[i]}\n${b}`, `${b}\n${path[i]}`]));
   let html = rings.map((r) => `<circle class="ring" cx="${cx}" cy="${cy}" r="${r}"/>`).join('');
@@ -423,7 +478,7 @@ function verdict(d) {
   box.className = known ? `verdict ${d.verdict}` : 'verdict';
   box.innerHTML = `<div class="vt"><b class="word">${known ? TITLE[d.verdict] : 'Risk checked'}</b>${Number.isFinite(d.score) ? `<span class="score">Risk ${num.format(d.score)}/100</span>` : ''}</div>
     ${lead ? `<p class="lead">${esc(lead)}</p>` : ''}
-    ${shown.length ? `<ul>${shown.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : total ? '' : '<p class="muted none">Nothing else depends on this work item.</p>'}`;
+    ${shown.length ? `<ul>${shown.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : total || nothingReached(d) ? '' : '<p class="muted none">Nothing else depends on this work item.</p>'}`;
   details(d, { lane, rest: reasons.slice(REASONS_SHOWN) });
 }
 
@@ -539,7 +594,11 @@ function actions(d) {
 }
 
 // ---------- "See what Jira does": Ouch's own app account attempts the move, so Jira's validator runs ----------
-let tryState = null; // { kind: 'refused' | 'moved' | 'back' | 'error' | 'running', message, to }
+let tryState = null; // { kind: 'refused' | 'moved' | 'back' | 'guard' | 'error' | 'running', message, to, steps, back, perm }
+const GUARD_MISSING = 'Jira let this move through: the Ouch rule isn’t on this workflow yet.';
+const NO_MOVE_PERMISSION = 'You need permission to transition this work item to try an AI agent move.';
+/** A refusal because the signed-in person may not move the item: said plainly, never as "try again". */
+const isPermission = (r) => r?.permission === true || r?.code === 'permission' || r?.reason === 'permission' || r?.status === 403 || /^You need permission\b/.test(str(r?.error) ?? '');
 const KEY_IN_TEXT = /\b[A-Z][A-Z0-9_]{1,9}-\d+\b/g;
 /** Text with every work item key turned into a button that opens it. */
 function withKeyLinks(text) {
@@ -560,7 +619,13 @@ function renderTry(d) {
   if (r?.kind === 'refused') result = `<div class="refused"><b>Stopped</b><p>${withKeyLinks(r.message)}</p></div>`;
   else if (r?.kind === 'moved') result = `<p class="moved">${withKeyLinks(r.message || `An AI agent's move${r.to ? ` to ${r.to}` : ''} went through: Ouch did not stop it.`)}</p><button type="button" id="moveback">Move back</button>`;
   else if (r?.kind === 'back') result = `<p class="moved">Moved back${r.to ? ` to ${esc(r.to)}` : ''}.</p>`;
-  else if (r?.kind === 'error') result = `<p class="tryerr">${esc(r.message)}</p>`;
+  else if (r?.kind === 'guard') {
+    // The workflow has no Ouch rule, so Jira let the simulated AI agent through. Ouch moved it back by itself.
+    const steps = r.steps?.length ? `<p class="guardhow">To turn it on:</p><ol>${r.steps.map((s) => `<li>${withKeyLinks(s)}</li>`).join('')}</ol>` : '';
+    const back = r.back ? `<p class="muted">Ouch moved it back${r.to ? ` to ${esc(r.to)}` : ''}.</p>`
+      : `<p>Ouch could not move it back${r.backError ? `: ${esc(r.backError.replace(/\.$/, ''))}` : ''}.</p><button type="button" id="moveback">Move back</button>`;
+    result = `<div class="guardmiss"><b>${esc(GUARD_MISSING)}</b>${steps}${back}</div>`;
+  } else if (r?.kind === 'error') result = `<p class="tryerr${r.perm ? ' perm' : ''}">${esc(r.message)}</p>`;
   else if (r?.kind === 'running') result = `<p class="muted">${esc(r.message)}</p>`;
   // A re-run re-renders the result: keep keyboard focus where it was (Move back, or a key link).
   const had = document.activeElement?.closest?.('#tryresult') ? document.activeElement : null;
@@ -585,8 +650,15 @@ async function tryMove(action) {
   let rerun = false;
   try {
     const r = await call('tryAgentMove', { action });
-    if (r?.ok !== true) tryState = { kind: 'error', message: str(r?.error) || 'Could not try the move. Try again.' };
-    else if (action === 'back') {
+    if (r?.ok !== true) {
+      const perm = isPermission(r);
+      tryState = { kind: 'error', perm, message: str(r?.error) || (perm ? NO_MOVE_PERMISSION : 'Could not try the move. Try again.') };
+    } else if (r.guardMissing === true && action === 'move') {
+      const steps = arr(r.steps).map((x) => str(x) ?? str(x?.text)).filter((x) => x && x.trim()).slice(0, 8);
+      const back = r.movedBack !== false;
+      tryState = { kind: 'guard', steps, back, to: back ? str(r.backTo) ?? str(r.movedBackTo) : null, backError: back ? null : str(r.backError) };
+      rerun = !back;
+    } else if (action === 'back') {
       if (r.movedBack === true) {
         tryState = { kind: 'back', to: str(r.to) };
         rerun = true;
@@ -681,9 +753,15 @@ async function run({ live = false, keepMessage = false, status = null } = {}) {
     verdict(d);
     actions(d);
     clearStamp();
-    showViz(true);
-    if (v3) v3.show(d, { labels: labelSet, other: otherLane(d) });
-    else draw(d);
+    if (nothingReached(d)) {
+      v3?.clear();
+      timers.forEach(clearTimeout);
+      showEmpty(d);
+    } else {
+      showViz(true);
+      if (v3) v3.show(d, { labels: labelSet, other: otherLane(d), path: storyPath(d) });
+      else draw(d);
+    }
     $('live').textContent = `${live ? 'Updated live' : 'Live'} · ${count(d.graph.nodes.length, 'node')}`;
   } catch (e) {
     if (mine !== seq) return;
@@ -691,6 +769,7 @@ async function run({ live = false, keepMessage = false, status = null } = {}) {
     timers.forEach(clearTimeout);
     clearStamp();
     showViz(false);
+    $('empty').hidden = true;
     v3?.clear();
     actions(null);
     details(null);
@@ -717,12 +796,12 @@ for (const id of ['human', 'agent']) {
   });
 }
 $('replay').addEventListener('click', () => {
-  if (!last) return;
+  if (!last || nothingReached(last)) return;
   clearStamp();
   if (v3) v3.replay();
   else draw(last);
 });
-if (!v3) new ResizeObserver(() => last && $('g').clientWidth !== drawnWidth && draw(last)).observe($('g'));
+if (!v3) new ResizeObserver(() => last && !nothingReached(last) && $('g').clientWidth !== drawnWidth && draw(last)).observe($('g'));
 
 (async () => {
   const ctx = await view.getContext().catch(() => null);

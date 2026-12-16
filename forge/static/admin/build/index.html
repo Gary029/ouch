@@ -26,7 +26,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--ds-border-focus
 label{display:flex;gap:6px;align-items:center;cursor:pointer}
 .sub{color:var(--sub);font-size:12px}
 #result:empty{display:none}
-#result.ok{color:var(--teal)}
+#result.ok,#guardDone{color:var(--teal)}
 #result.err{color:var(--red)}
 </style>
 </head>
@@ -35,7 +35,7 @@ label{display:flex;gap:6px;align-items:center;cursor:pointer}
 <svg class="mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19.4 12.1A7.4 7.4 0 1 1 11.9 4.6" fill="none" stroke="currentColor" stroke-width="3.2"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/><circle cx="17.23" cy="6.77" r="3.8" fill="#C9372C"/></svg>
 <h1>Ouch: get started</h1>
 </div>
-<p>Creates the project PAY with 14 linked work items, labelled ouch-demo. Fictional data, safe to delete.</p>
+<p>Creates the project PAY with 14 linked work items, labelled ouch-demo, and adds the Ouch guard to the PAY workflow. Fictional data, safe to delete.</p>
 <div class="row">
   <button id="load" type="button">Load demo data</button>
   <label><input id="reset" type="checkbox"> Recreate (delete the demo work items and load them again)</label>
@@ -46,14 +46,17 @@ label{display:flex;gap:6px;align-items:center;cursor:pointer}
   <p>Open the demo work item. The Ouch panel shows its Impact and Verdict, and lets you try an AI agent move.</p>
   <div class="row"><button id="open" type="button">Open PAY-12</button></div>
   <h2>Stop unsafe agent moves</h2>
-  <p>Add the Ouch validator to a workflow, so a stopped AI agent move waits for a person to approve it:</p>
-  <ol>
-    <li>In the project, open Project settings, then Workflows, and edit the workflow.</li>
-    <li>Select the transition into In Progress, choose Add rule, then the validator <strong>Ouch: stop unsafe agent changes</strong>.</li>
-    <li>Save the workflow. A person approves a stopped move in the Ouch panel on that work item.</li>
-  </ol>
+  <p id="guardDone" class="ok" hidden></p>
+  <div id="guardHow">
+    <p id="guardWhy">Add the Ouch validator to a workflow, so a stopped AI agent move waits for a person to approve it:</p>
+    <ol id="guardSteps">
+      <li>In the project, open Project settings, then Workflows, and edit the workflow.</li>
+      <li>Select the transition into In Progress, choose Add rule, then the validator <strong>Ouch: stop unsafe agent changes</strong>.</li>
+      <li>Save the workflow. A person approves a stopped move in the Ouch panel on that work item.</li>
+    </ol>
+  </div>
 </div>
-<p class="sub">Runs as you. Creating a project needs Jira admin permission. Ouch will not write into a PAY project it did not create.</p>
+<p class="sub">Runs as you. Creating a project needs Jira admin permission. Ouch will not write into a PAY project it did not create, and changes only the workflow PAY alone uses.</p>
 <script src="main.js"></script>
 </body>
 </html>

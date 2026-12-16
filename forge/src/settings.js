@@ -21,7 +21,7 @@ export const DEFAULT_SCOPE = '*';
  * so the demo numbers never move) and the daily budget is 5 agent changes per service and 20 high-risk items per agent.
  */
 export const BUILT_IN = Object.freeze({
-  reach: 1, guardHops: 2, denyTypes: Object.freeze([...PROTECTABLE_TYPES]), hubCap: false, maxServiceChanges: 5, maxHighRisk: 20,
+  reach: 1, guardHops: 2, denyTypes: Object.freeze([...PROTECTABLE_TYPES]), hubCap: false, maxServiceChanges: 5, maxHighRisk: 20, enforce: true,
 });
 /**
  * The admin page offers reach and guard distance as one choice, "Scope" (validateSettings still takes any values in
@@ -46,10 +46,10 @@ export function scopeOf(s) {
 
 /**
  * Used when the saved settings cannot be read: the tightest values, so a storage fault never widens a clearance
- * or a budget. The hub cap is off: it only ever lowers a score.
+ * or a budget. The hub cap is off: it only ever lowers a score. The guard enforces (never observe-only).
  */
 export const STRICTEST = Object.freeze({
-  reach: 0, guardHops: 4, denyTypes: Object.freeze([...PROTECTABLE_TYPES]), hubCap: false, maxServiceChanges: 1, maxHighRisk: 1,
+  reach: 0, guardHops: 4, denyTypes: Object.freeze([...PROTECTABLE_TYPES]), hubCap: false, maxServiceChanges: 1, maxHighRisk: 1, enforce: true,
 });
 
 // Jira project keys: a capital letter, then capitals, digits or underscores, 2 to 10 characters in all.
@@ -83,9 +83,11 @@ function intIn(v, [lo, hi], name) {
 
 /**
  * Checks settings sent from the admin page. Returns { reach, guardHops, denyTypes, hubCap, maxServiceChanges,
- * maxHighRisk } (types in a fixed order, no duplicates) or throws with a message that can be shown to the admin.
- * hubCap, maxServiceChanges and maxHighRisk are optional (pages and rows saved before they existed): a missing
- * one takes its built-in value. A value that is present must be valid; nothing is coerced.
+ * maxHighRisk, enforce } (types in a fixed order, no duplicates) or throws with a message that can be shown to the
+ * admin. hubCap, maxServiceChanges, maxHighRisk and enforce are optional (pages and rows saved before they existed):
+ * a missing one takes its built-in value. A value that is present must be valid; nothing is coerced.
+ *   enforce  true (default): the workflow guard holds an AI agent's unsafe move. false: observe-only, the guard
+ *            records what it would have stopped (decision 'would-block') and lets the move through.
  */
 export function validateSettings(input = {}) {
   if (!input || typeof input !== 'object') throw new Error('Settings are missing');
@@ -100,11 +102,13 @@ export function validateSettings(input = {}) {
   if (typeof hubCap !== 'boolean') throw new Error('Hub cap must be on or off');
   const maxServiceChanges = input.maxServiceChanges == null ? BUILT_IN.maxServiceChanges : intIn(input.maxServiceChanges, SERVICE_BUDGET_RANGE, 'Agent changes per service per day');
   const maxHighRisk = input.maxHighRisk == null ? BUILT_IN.maxHighRisk : intIn(input.maxHighRisk, HIGH_RISK_BUDGET_RANGE, 'High-risk items per agent per day');
-  return { reach, guardHops, denyTypes: PROTECTABLE_TYPES.filter((t) => input.denyTypes.includes(t)), hubCap, maxServiceChanges, maxHighRisk };
+  const enforce = input.enforce == null ? BUILT_IN.enforce : input.enforce;
+  if (typeof enforce !== 'boolean') throw new Error('Enforce must be on or off');
+  return { reach, guardHops, denyTypes: PROTECTABLE_TYPES.filter((t) => input.denyTypes.includes(t)), hubCap, maxServiceChanges, maxHighRisk, enforce };
 }
 
 const list = (types) => (types.length ? `protects ${types.join(', ')}` : 'protects no item types');
-const values = (s) => `reach ${s.reach}, guard ${s.guardHops} ${s.guardHops === 1 ? 'hop' : 'hops'}, ${list(s.denyTypes)}${s.hubCap ? ', big components count less' : ''}`;
+const values = (s) => `reach ${s.reach}, guard ${s.guardHops} ${s.guardHops === 1 ? 'hop' : 'hops'}, ${list(s.denyTypes)}${s.hubCap ? ', big components count less' : ''}${s.enforce === false ? ', observe only (agent moves are not stopped)' : ''}`;
 
 /**
  * Which settings apply, in one line, for the clearance block of every verdict:
@@ -124,6 +128,7 @@ function resolved(scope, projectKey, v) {
   const s = {
     scope, projectKey, reach: v.reach, guardHops: v.guardHops, denyTypes: [...v.denyTypes],
     hubCap: v.hubCap === true, maxServiceChanges: v.maxServiceChanges ?? BUILT_IN.maxServiceChanges, maxHighRisk: v.maxHighRisk ?? BUILT_IN.maxHighRisk,
+    enforce: v.enforce !== false,
   };
   return { ...s, text: describeSettings(s) };
 }
@@ -169,6 +174,9 @@ export function settingsReader(store, { log = () => {} } = {}) {
 
 /** The daily blast budget from resolved settings (0 = no limit). */
 export const budgetFields = (s) => ({ maxServiceChanges: s?.maxServiceChanges ?? BUILT_IN.maxServiceChanges, maxHighRisk: s?.maxHighRisk ?? BUILT_IN.maxHighRisk });
+
+/** Whether the workflow guard holds an AI agent's unsafe move (false: observe-only). Anything but an explicit false enforces. */
+export const enforces = (s) => s?.enforce !== false;
 
 /** The engine's clearance fields from resolved settings. */
 export const clearanceFields = (s) => ({ reach: s.reach, guardHops: s.guardHops, denyTypes: [...s.denyTypes] });

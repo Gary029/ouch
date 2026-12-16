@@ -13,7 +13,7 @@
 //     Every decision records how the mover was judged (mover: 'mover:<rule>', validator_decisions.mover).
 //   - Ouch's own app account (selfAccountId) is the panel's "Try as an AI agent" move (panelActions.tryAgentMove):
 //     checked as an AI agent whose task is this item (the panel's agent what-if), read-only (no lane, no budget
-//     row), and not recorded here: the panel resolver records it with the person who clicked.
+//     row). The panel resolver records it with the person who clicked; here only an actorless marker (GUARD_SEEN).
 //   - Not an app (a customer account, or no source shows it as an app): allowed, as people are. Only when the type
 //     lookup failed, or the payload names no user, does the assignee decide: an item assigned to an app account is
 //     checked as that agent's, anything else passes.
@@ -46,8 +46,17 @@
 //     releases the item's lanes. Moves back to To Do are never held by lanes or budget.
 //   - Daily budget (budget.js reserveBudget): reserve, re-read, decide; a change over the budget is refused and its
 //     row removed.
+//   - Link tampering: a link removed from the item, or an ouch-type-* label removed from it or from an item directly
+//     linked to it, since the item was last assigned to the agent, holds the move (source 'tamper'): removing the
+//     edge that put a decision in reach must not clear the way. A person's approval given after the removal lets it
+//     through. Read from the changelogs (this item's tail, and up to MAX_LINKED_LOGS linked items').
+//   - Observe-only (settings enforce: false for the project): every hold above except the kill switch is recorded as
+//     decision 'would-block' with the message it would have shown, and the move goes through (no lane opened, no
+//     budget counted).
 //   - Messages carry work item keys only: no summaries and no display names (they are shown to whoever moves the
 //     item and stored in validator_decisions.message).
+//   - The panel's simulated move leaves one marker row (source GUARD_SEEN, no actor, so the activity page leaves it
+//     out): the panel resolver reads it to tell whether the guard is on the transition at all.
 //   - Overall deadline (DEADLINE_MS): past it, an agent's move is held and any other item is let through; the
 //     Jira client is cut off so the abandoned walk stops issuing requests.
 import { createHash } from 'node:crypto';
@@ -57,7 +66,7 @@ import { PAUSED_MESSAGE } from './activity.js';
 import { collisionFor, collisionMessage, blocksAgents } from './lanes.js';
 import { reserveBudget, usageRow, utcDay } from './budget.js';
 import { handoffSentence } from './handoff.js';
-import { projectOf, builtInFor } from './settings.js';
+import { projectOf, builtInFor, enforces } from './settings.js';
 
 export const OVERRIDE_LABEL = 'ouch-approved';
 /** Any AI agent: an approval given while no app account held the item (until it is reassigned). */
@@ -78,6 +87,18 @@ export const DEADLINE_MS = 15000;
 export const GRAPH_LIMITS = { maxDepth: 4, maxIssues: 40 };
 const MAX_MESSAGE = 400;
 const CHANGELOG_PAGE = 100;
+/** Most directly linked items whose changelogs are read for removed ouch-type-* labels. */
+export const MAX_LINKED_LOGS = 10;
+/**
+ * validator_decisions.source of the marker the panel's simulated move leaves (no actor id): proof that the guard ran
+ * on that transition (panelActions.tryAgentMove reads it to say whether the guard is installed).
+ */
+export const GUARD_SEEN = 'guard-check';
+/** The decision recorded in observe-only mode for a move the guard would have held. */
+export const WOULD_BLOCK = 'would-block';
+/** Holds that observe-only mode does not lift: an admin's kill switch. */
+const ALWAYS_HOLD = new Set(['paused', 'pause-unreadable']);
+const TYPE_LABEL_RE = /^ouch-type-/;
 
 const statusOf = (e) => Number(/\((\d{3})\)/.exec(e?.message || '')?.[1]) || null;
 const KEY_RE = /^[A-Z][A-Z0-9_]{0,9}-\d{1,9}$/;
@@ -103,6 +124,39 @@ export const stopMessage = (why, extra = '', key = null) => {
 export const pausedMessage = () => `${PAUSED_MESSAGE}. A Jira admin can resume it on the Ouch: agents page (Jira settings, Apps).`;
 export const pauseUnreadableMessage = () => 'Ouch couldn\'t read whether this AI agent is paused, so its move is held. Try again shortly; a Jira admin can check the Ouch: agents page (Jira settings, Apps).';
 export const unsureMessage = (why, key = null) => cut(`Ouch couldn't check this change (${why}), so an AI agent's work item is held. ${approveHint(key)}`, MAX_MESSAGE);
+/** The reason of a tampering hold. what: e.g. "link PAY-12 – PAY-11 removed" (keys only). */
+export const TAMPER_REASON = 'a link or label was removed since the agent was assigned';
+export const tamperMessage = (what, key = null) => stopMessage(`${TAMPER_REASON}${what ? ` (${what})` : ''}`, '', key);
+
+const words = (v) => String(v ?? '').split(/\s+/).filter(Boolean);
+/**
+ * Link and ouch-type-* label removals in changelog entries: [{ kind: 'link' | 'label', item, other?, label?, atMs }].
+ * item: the work item the entry belongs to. A Link item with a `from` and no `to` is a removed link (Jira's
+ * changelog field 'Link', from: the other item's key); a labels item whose fromString holds an ouch-type-* label its
+ * toString lacks is a removed label. links: false counts label removals only.
+ */
+export function removalsIn(entries, item, { links = true } = {}) {
+  const out = [];
+  // Own properties only: a changelog item without toString must not read Object.prototype.toString.
+  const own = (o, k) => (o && Object.hasOwn(o, k) ? o[k] : undefined);
+  for (const h of entries || []) {
+    const atMs = parseJiraTime(own(h, 'created'));
+    for (const it of own(h, 'items') || []) {
+      const field = String(own(it, 'field') ?? '').toLowerCase();
+      const [from, fromString, to, toString] = ['from', 'fromString', 'to', 'toString'].map((k) => own(it, k));
+      if (links && field === 'link' && (from || fromString) && !to && !toString) {
+        const other = KEY_RE.test(String(from ?? '')) ? from : /([A-Z][A-Z0-9_]{0,9}-\d{1,9})\s*$/.exec(String(fromString ?? ''))?.[1] ?? null;
+        out.push({ kind: 'link', item, other, atMs });
+      } else if (field === 'labels') {
+        const after = new Set(words(toString ?? to));
+        for (const label of words(fromString ?? from)) if (TYPE_LABEL_RE.test(label) && !after.has(label)) out.push({ kind: 'label', item, label: label.slice(0, 40), atMs });
+      }
+    }
+  }
+  return out;
+}
+/** One removal in words, keys and Ouch labels only: "link PAY-12 – PAY-11 removed", "label ouch-type-decision removed from PAY-11". */
+export const removalText = (r) => (r.kind === 'link' ? `link ${r.item}${r.other ? ` – ${r.other}` : ''} removed` : `label ${r.label} removed from ${r.item}`);
 
 /**
  * Why an agent's move is refused (a stop verdict, or any clearance breach), in one line, using only what is on the
@@ -188,6 +242,9 @@ function withTimeout(promise, ms, onTimeout = () => {}) {
   return Promise.race([promise, guard]).finally(() => clearTimeout(timer));
 }
 
+/** Observe-only: the move goes through; what the guard would have said is kept (recorded as the message). */
+const observed = (source, message) => ({ result: true, decision: WOULD_BLOCK, source, wouldBlock: message });
+
 const abortError = () => Object.assign(new Error('the validator gave up on this check'), { aborted: true });
 const DEADLINE = Symbol('deadline');
 
@@ -214,6 +271,8 @@ export function knownAgentFrom({ agentLane = false, agentVerdict = false, pauseE
  *   saveVerdict({ issueKey, accountId, verdict, score, reason, atMs, nodes, handoff, inputsHash, breach })
  *     breach: the verdict had a clearance breach (refused even on warn); a cached row without it is not reused
  *   recordDecision({ issueKey, transitionTo, accountId, decision, verdict, source, message, score?, approvedBy? })
+ *     decision: 'allowed' | 'blocked' | 'overridden' | 'would-block' (observe-only; message: what it would have said).
+ *     The panel's simulated move: one row with accountId null and source GUARD_SEEN.
  *   pausedFor(accountId) -> { paused } | null                     (the kill switch; a throw holds the move)
  *   approvalsFor(issueKey) -> [{ agentId, approvedBy, atMs, revokedAtMs }]  (the approvals table)
  *   selfAccountId() -> Ouch's own app account id                 (the panel's simulated agent move)
@@ -223,7 +282,8 @@ export function knownAgentFrom({ agentLane = false, agentVerdict = false, pauseE
  *   lanes   a lanes.laneDesk; without it lanes are not checked
  *   budget  { usage(day), record(row) -> id, remove(id) }; without it the budget is not checked
  *   now() -> ms, log(msg), timeoutMs, deadlineMs, freshMs, graphLimits
- * Returns { result, errorMessage? } as Jira expects, plus `decision` and `source` for logs and tests.
+ * Returns { result, errorMessage? } as Jira expects, plus `decision` and `source` for logs and tests (and
+ * `wouldBlock`, the message, on an observe-only would-block).
  */
 export async function validateTransition(payload = {}, jira, deps = {}) {
   const { deadlineMs = DEADLINE_MS, log = () => {}, recordDecision = async () => {} } = deps;
@@ -235,8 +295,14 @@ export async function validateTransition(payload = {}, jira, deps = {}) {
     return jira(path, opts);
   };
   const record = async (out, rec) => {
-    if (ctl.simulated) { log(`validator: simulated agent move on ${rec.issueKey}: ${out.decision} (${out.source})`); return; }
-    try { await recordDecision({ transitionTo, ...rec, decision: out.decision, source: out.source, message: out.errorMessage ?? null }); } catch (e) { log(`decision not recorded: ${e.message}`); }
+    if (ctl.simulated) {
+      // The panel resolver records the simulated move with the person who clicked. Here only a marker without an
+      // actor (the activity page leaves it out): the guard ran on this transition.
+      log(`validator: simulated agent move on ${rec.issueKey}: ${out.decision} (${out.source})`);
+      try { await recordDecision({ transitionTo, issueKey: rec.issueKey, accountId: null, decision: out.decision, source: GUARD_SEEN, message: out.errorMessage ?? out.wouldBlock ?? null, mover: 'mover:self' }); } catch (e) { log(`guard marker not recorded: ${e.message}`); }
+      return;
+    }
+    try { await recordDecision({ transitionTo, ...rec, decision: out.decision, source: out.source, message: out.errorMessage ?? out.wouldBlock ?? null }); } catch (e) { log(`decision not recorded: ${e.message}`); }
   };
   let timer;
   const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve(DEADLINE), deadlineMs); });
@@ -250,9 +316,10 @@ export async function validateTransition(payload = {}, jira, deps = {}) {
   if (first !== DEADLINE && !first?.unexpected) return first;
   ctl.aborted = true;
   const why = first === DEADLINE ? `the check took longer than ${Math.round(deadlineMs / 1000)} s` : 'the check failed';
-  const out = ctl.agent
-    ? { result: false, errorMessage: unsureMessage(why, ctl.rec.issueKey), decision: 'blocked', source: first === DEADLINE ? 'deadline' : 'error' }
-    : { result: true, decision: 'allowed', source: first === DEADLINE ? 'deadline' : 'error' };
+  const source = first === DEADLINE ? 'deadline' : 'error';
+  const out = !ctl.agent ? { result: true, decision: 'allowed', source }
+    : ctl.observe ? observed(source, unsureMessage(why, ctl.rec.issueKey))
+      : { result: false, errorMessage: unsureMessage(why, ctl.rec.issueKey), decision: 'blocked', source };
   log(`validator: ${ctl.rec.issueKey ?? 'a work item'}: ${why}; ${out.result ? 'allowed (not known to be an agent’s move)' : 'held (an agent’s move)'}`);
   await record(out, ctl.rec);
   return out;
@@ -266,6 +333,8 @@ async function decide(payload, jira, deps, ctl, record) {
   } = deps;
   const done = async (out, rec) => {
     if (ctl.aborted) return out; // the deadline already answered and recorded
+    // Observe-only (enforce: false): a hold is recorded as what it would have been, and the move goes through.
+    if (ctl.observe && !out.result && !ALWAYS_HOLD.has(out.source)) out = observed(out.source, out.errorMessage);
     await record(out, rec);
     return out;
   };
@@ -321,7 +390,7 @@ async function decide(payload, jira, deps, ctl, record) {
 
   let issue;
   try {
-    issue = await jira(`/rest/api/3/issue/${encodeURIComponent(key)}?fields=assignee,reporter,creator,labels,updated`);
+    issue = await jira(`/rest/api/3/issue/${encodeURIComponent(key)}?fields=assignee,reporter,creator,labels,updated,issuelinks`);
   } catch (e) {
     if (e?.aborted) throw e;
     // Without the item Ouch cannot tell whether an agent holds it, and it never blocks people, so it lets
@@ -452,6 +521,8 @@ async function decide(payload, jira, deps, ctl, record) {
   const rec = { issueKey: key, accountId: agent, mover: `mover:${mover}` };
   ctl.rec = rec;
   const settings = async () => (settingsFor ? settingsFor(projectOf(key)) : builtInFor(projectOf(key)));
+  // Observe-only for this project? Settings that cannot be read resolve to the strictest, which enforce.
+  try { ctl.observe = !enforces(await settings()); } catch (e) { log(`validator: settings of ${key} not read (${e.message}); enforcing`); ctl.observe = false; }
 
   // Kill switch: the agent moving it and the app account holding it. Unreadable: held.
   const pauseIds = [...new Set([simulated ? null : agent, holder].filter(Boolean))];
@@ -486,7 +557,19 @@ async function decide(payload, jira, deps, ctl, record) {
     return out;
   };
 
-  // A person's approval (approvals table), for this agent and newer than the last reassignment.
+  // Link tampering: a link, or an ouch-type-* label, removed since the item was last assigned to the agent. Read
+  // only where it can change the outcome (an approval, or a verdict that lets the move through), at most once.
+  // { tamper } or { unreadable: true } (the item's history could not be read: the move is held).
+  let tampering;
+  const tamperCheck = () => (tampering ??= tamperingSince(jira, key, { fields, agent: simulated ? holder : agent, readChangelog, log })
+    .then((tamper) => ({ tamper }), (e) => {
+      if (e?.aborted) throw e;
+      log(`validator: history of ${key} not read (${e.message}); held`);
+      return { unreadable: true };
+    }));
+  const historyUnreadable = () => block('error', unsureMessage('the work item history could not be read', key));
+
+  // A person's approval (approvals table), for this agent and newer than the last reassignment (and than a removal).
   let note = '';
   if (approvalsFor) {
     let list = [];
@@ -495,13 +578,19 @@ async function decide(payload, jira, deps, ctl, record) {
     if (honouredApproval(list, { agentIds: matchIds, lastChangeMs: -Infinity })) {
       let lastChangeMs = Infinity;
       try { lastChangeMs = lastAssigneeChangeMs(await readChangelog()); } catch (e) { if (e?.aborted) throw e; log(`validator: changelog of ${key} not read (${e.message}); approval not accepted`); }
-      const approved = honouredApproval(list, { agentIds: matchIds, lastChangeMs });
+      let approved = honouredApproval(list, { agentIds: matchIds, lastChangeMs });
+      if (approved) {
+        const t = await tamperCheck();
+        if (t.unreadable) return done(historyUnreadable(), rec);
+        // A removal after the approval: the person approved a different graph.
+        if (t.tamper && !(Number(approved.atMs) > t.tamper.atMs)) { approved = null; note = ' (a link or label was removed after it was approved, so the approval no longer counts)'; }
+      }
       if (approved) {
         const known = needNodes ? await cachedVerdict({ issueKey: key, accountId: agent }).catch(() => null) : null;
         const out = await afterAllow(allow('override'), known?.nodes ?? null, { shared: true });
         return done(out, { ...rec, approvedBy: approved.approvedBy });
       }
-      note = ' (its approval was given before the work item was last reassigned, so it no longer counts)';
+      note ||= ' (its approval was given before the work item was last reassigned, so it no longer counts)';
     }
   }
   if (!note && (fields.labels || []).includes(OVERRIDE_LABEL)) note = ` (the ${OVERRIDE_LABEL} label alone does not approve it)`;
@@ -546,6 +635,10 @@ async function decide(payload, jira, deps, ctl, record) {
   // Fail closed means refused: a stop, or any clearance breach (outside reach, no assigned work, a rejected
   // delegation, a protected item), even one the engine scored only as a warn.
   if (v.verdict === 'stop' || v.breach) return done(block(v.source, stopMessage(`${v.reason}${note}`, v.handoff, key)), rv);
+  // The verdict lets it through: unless a link or label was removed since the agent was assigned.
+  const t = await tamperCheck();
+  if (t.unreadable) return done(historyUnreadable(), rv);
+  if (t.tamper) return done(block('tamper', tamperMessage(removalText(t.tamper), key)), rv);
 
   const cat = needNodes ? await targetCategory() : null;
   let opened = null;
@@ -575,7 +668,7 @@ async function decide(payload, jira, deps, ctl, record) {
       if (opened) await dropOpened();
       // Recorded on the agent's own lane (activity row, realtime ping to both items) the first time it is seen.
       else if (own && !laneOpened && !simulated) await w.lanes.start({ issueKey: key, agentId: agent, nodes: v.nodes || [], via: 'validator' }).catch((e) => log(`validator: collision not recorded (${e.message})`));
-      return done(block('collision', cut(`${collisionMessage(collision)}${note}`, MAX_MESSAGE)), rv);
+      return done(block('collision', cut(collisionMessage(collision, key, note), MAX_MESSAGE)), rv);
     }
   }
   // Daily blast budget: reserve, re-read, decide.
@@ -602,4 +695,37 @@ async function decide(payload, jira, deps, ctl, record) {
   }
   const out = await afterAllow(allow(v.source, { verdict: v.verdict }), v.nodes, { laneOpened, counted });
   return done(out, rv);
+}
+
+/**
+ * The latest link or ouch-type-* label removal since the item was last assigned to `agent`, or null:
+ *   - this item's changelog tail after the last assignee change to the agent (the whole tail if the agent holds the
+ *     item with no such change in it: assigned at creation, or before the tail). An agent that never held the item
+ *     has no "since": nothing is checked (its clearance decides).
+ *   - ouch-type-* labels removed from items directly linked to it now (up to MAX_LINKED_LOGS), after that time.
+ * A failed read of this item's changelog throws (the caller holds the move); a linked item's is skipped and logged.
+ */
+async function tamperingSince(jira, key, { fields, agent, readChangelog, log }) {
+  if (!agent) return null;
+  const { entries } = await readChangelog();
+  let idx = -1;
+  entries.forEach((h, i) => { if ((h.items || []).some((it) => it.field === 'assignee' && it.to === agent)) idx = i; });
+  if (idx < 0 && fields.assignee?.accountId !== agent) return null;
+  const sinceMs = idx < 0 ? -Infinity : parseJiraTime(entries[idx].created);
+  const latest = (list) => list.sort((x, y) => (Number.isFinite(y.atMs) ? y.atMs : Infinity) - (Number.isFinite(x.atMs) ? x.atMs : Infinity))[0] ?? null;
+  const own = removalsIn(entries.slice(idx + 1), key);
+  if (own.length) return latest(own);
+  const linked = [...new Set((fields.issuelinks || []).map((l) => l?.outwardIssue?.key ?? l?.inwardIssue?.key).filter((k) => KEY_RE.test(String(k ?? '')) && k !== key))].slice(0, MAX_LINKED_LOGS);
+  const found = await Promise.all(linked.map(async (k) => {
+    try {
+      const tail = await changelogTail(jira, k);
+      // Entries without a time count only when every entry counts (no assignment time to compare with).
+      return removalsIn(tail.entries, k, { links: false }).filter((r) => sinceMs === -Infinity || !Number.isFinite(sinceMs) || !Number.isFinite(r.atMs) || r.atMs > sinceMs);
+    } catch (e) {
+      if (e?.aborted) throw e;
+      log(`validator: changelog of linked ${k} not read (${e.message})`);
+      return [];
+    }
+  }));
+  return latest(found.flat());
 }

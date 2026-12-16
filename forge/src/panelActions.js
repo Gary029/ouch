@@ -9,7 +9,8 @@
 // choose whom Ouch mentions.
 import { validKey } from './graphSource.js';
 import { resolveActor, clearanceFor, runAssessment } from './assessment.js';
-import { OVERRIDE_LABEL, ANY_AGENT, honouredApproval, changelogTail, lastAssigneeChangeMs } from './validator.js';
+import { OVERRIDE_LABEL, ANY_AGENT, WOULD_BLOCK, honouredApproval, changelogTail, lastAssigneeChangeMs } from './validator.js';
+import { guardSteps } from './seed.js';
 import { reviewerOf } from './handoff.js';
 import { projectOf } from './settings.js';
 import { isJiraAdmin, pauseState } from './activity.js';
@@ -162,6 +163,20 @@ export async function approval({ payload, context } = {}, jira, { approvals, now
   }
 }
 
+/** How far back the validator's guard marker (validator.GUARD_SEEN) may be to count for this simulated move. */
+export const GUARD_WINDOW_MS = 30 * 1000;
+export const NO_TRANSITION_PERMISSION = 'You need permission to transition this work item to try an AI agent move.';
+
+/**
+ * Whether the signed-in person may transition the item: GET /rest/api/3/mypermissions as the user. Checked before
+ * Ouch's app account moves anything for them (no confused deputy). Anything but an explicit yes is a no; a failed
+ * read throws (the caller answers with an error and moves nothing).
+ */
+export async function mayTransition(jira, key) {
+  const r = await jira(`/rest/api/3/mypermissions?issueKey=${encodeURIComponent(key)}&permissions=TRANSITION_ISSUES`);
+  return r?.permissions?.TRANSITION_ISSUES?.havePermission === true;
+}
+
 /** The message of a refused transition: Jira puts a validator's errorMessage in errorMessages (or errors). */
 export function transitionError(body) {
   const list = [...(Array.isArray(body?.errorMessages) ? body.errorMessages : []), ...Object.values(body?.errors || {})].map(String).filter(Boolean);
@@ -171,51 +186,95 @@ export function transitionError(body) {
 /**
  * Resolver "tryAgentMove": lets a person see what Ouch's workflow guard does with an AI agent's move, without
  * owning an AI agent. payload { action: 'move' | 'back' }.
+ * First, as the person: they can open the item, are a signed-in person, and hold TRANSITION_ISSUES on it
+ * (mypermissions). Otherwise nothing is done as the app.
  *   move  as Ouch's own app account (asApp), POST /rest/api/3/issue/{key}/transitions with the first transition
  *         available from the current status into a status of category In Progress. The validator sees Ouch's app
  *         account as the transitioner and checks it as an AI agent whose task is this item (the panel's agent view).
  *         -> { ok: true, refused: true, message }   Jira refused it (message: the validator's errorMessage)
- *         -> { ok: true, refused: false, moved: true, to, message }   it moved (verdict not stop, or approved, or the
- *            workflow does not use the Ouch guard on that transition)
+ *         -> { ok: true, refused: false, moved: true, to, message }   it moved (verdict not stop, or approved)
+ *         -> { ok: true, refused: false, moved: true, to, observed: true, message, wouldStop }   it moved because the
+ *            project is observe-only (settings enforce: false); wouldStop: what the guard would have said
+ *         -> { ok: true, refused: false, moved: true, to, guardMissing: true, movedBack, backTo?, backError?, message,
+ *              steps: [3 strings] }   it moved and the guard did not run on that transition (no validator marker,
+ *            validator.GUARD_SEEN, for this item and status in the last GUARD_WINDOW_MS): the workflow lacks the
+ *            Ouch guard. Ouch moves the item straight back (movedBack, backTo) and gives the steps to add the guard.
+ *            Only when deps.guardSeen is given; without it a move that went through reads as the plain case.
  *   back  only if Ouch's app account made the item's last status change: moves it back to the status it came from
  *         (else to the first To Do category status). -> { ok: true, movedBack: true, to } | { ok: false, error }
- * Errors: { ok: false, error } (not a person, no In Progress transition, Jira failure). Only from the panel
- * context (moduleKey ouch-panel, key from the context, never the payload); the caller must be a signed-in person.
+ * Errors: { ok: false, error } (not a person, no permission, no In Progress transition, Jira failure). Only from the
+ * panel context (moduleKey ouch-panel, key from the context, never the payload).
  * deps: asApp(path, opts) -> { status, body } (raw: refused transitions are data here), selfAccountId(),
- *   recordSimulated({ issueKey, transitionTo, actorId, decision, message, simulatedBy }) (activity log), now().
+ *   recordSimulated({ issueKey, transitionTo, actorId, decision, message, simulatedBy }) (activity log),
+ *   guardSeen({ issueKey, transitionTo, sinceMs }) -> { decision, message } | null (the validator's marker row),
+ *   now().
  */
-export async function tryAgentMove({ payload, context } = {}, jira, { asApp, selfAccountId, recordSimulated = async () => {} } = {}) {
+export async function tryAgentMove({ payload, context } = {}, jira, { asApp, selfAccountId, recordSimulated = async () => {}, guardSeen = null, now = Date.now } = {}) {
   const key = panelKey(context);
   if (!key) return { ok: false, error: 'Ouch can only try an agent move from the work item panel.' };
   const action = payload?.action ?? 'move';
   if (!['move', 'back'].includes(action)) return { ok: false, error: 'Unknown action.' };
   if (!asApp) return { ok: false, error: 'Trying an agent move is not available right now.' };
   const path = `/rest/api/3/issue/${encodeURIComponent(key)}`;
+  const startedMs = now();
   try {
-    // As the person first: they must be able to open the item, and be a person.
-    await jira(`${path}?fields=status`);
+    // As the person first: they must be able to open the item, be a person, and be allowed to transition it.
+    const before = await jira(`${path}?fields=status`);
     const me = await jira('/rest/api/3/myself');
     if (!me || me.accountType !== 'atlassian' || (context?.accountId && me.accountId !== context.accountId)) {
       return { ok: false, error: 'Only a signed-in person can try an AI agent move.' };
     }
+    if (!(await mayTransition(jira, key))) return { ok: false, error: NO_TRANSITION_PERMISSION };
     const list = await asApp(`${path}/transitions`);
     if (list.status >= 300) return { ok: false, error: 'Ouch could not read the transitions of this work item. Try again.' };
     const transitions = list.body?.transitions || [];
+    /** Moves the item back to status fromId (else the first To Do category status): { ok, to } | { ok: false, error }. */
+    const moveBack = async (fromId, choices = null) => {
+      const options = choices ?? ((await asApp(`${path}/transitions`)).body?.transitions || []);
+      const t = (fromId ? options.find((x) => String(x?.to?.id) === fromId) : null) ?? options.find((x) => x?.to?.statusCategory?.key === 'new');
+      if (!t) return { ok: false, error: 'This work item has no transition back to where it was.' };
+      const res = await asApp(`${path}/transitions`, { method: 'POST', body: { transition: { id: String(t.id) } } });
+      if (res.status === 204 || res.status === 200) return { ok: true, to: t.to?.name ?? 'To Do' };
+      return { ok: false, error: transitionError(res.body) || 'Could not move it back. Try again.' };
+    };
     if (action === 'move') {
       const t = transitions.find((x) => x?.to?.statusCategory?.key === 'indeterminate' && x.isAvailable !== false);
       if (!t) return { ok: false, error: 'This work item has no transition into an In Progress status from where it is now.' };
+      const toId = String(t.to?.id ?? '');
       const res = await asApp(`${path}/transitions`, { method: 'POST', body: { transition: { id: String(t.id) } } });
       let selfId = null;
       try { selfId = selfAccountId ? await selfAccountId() : null; } catch { selfId = null; }
       const toName = t.to?.name ?? 'In Progress';
+      const record = (decision, message) => recordSimulated({ issueKey: key, transitionTo: toId, actorId: selfId, decision, message, simulatedBy: me.accountId })
+        .catch((e) => console.warn('simulated move not recorded', e?.message));
       if (res.status === 204 || res.status === 200) {
+        // Did the guard run? The validator leaves a marker on every simulated move it sees.
+        let seen;
+        if (guardSeen) {
+          try { seen = await guardSeen({ issueKey: key, transitionTo: toId, sinceMs: startedMs - GUARD_WINDOW_MS }); } catch (e) { console.warn('guard marker not read', key, e?.message); seen = undefined; }
+        }
+        if (guardSeen && seen === null) {
+          await record('allowed', 'The Ouch guard is not on this transition.');
+          const back = await moveBack(before?.fields?.status?.id != null ? String(before.fields.status.id) : null)
+            .catch((e) => { console.warn('move back failed', key, e?.message); return { ok: false, error: 'Could not move it back. Try again.' }; });
+          return {
+            ok: true, refused: false, moved: true, to: toName, guardMissing: true, movedBack: back.ok, ...(back.ok ? { backTo: back.to } : { backError: back.error }),
+            message: `The Ouch guard is not on this workflow's transition to ${toName} yet, so Jira let the AI agent's move through. ${back.ok ? `Ouch moved ${key} back to ${back.to}.` : `Ouch could not move ${key} back: move it back by hand.`}`,
+            steps: guardSteps(projectOf(key)),
+          };
+        }
+        if (seen?.decision === WOULD_BLOCK) {
+          const wouldStop = String(seen.message ?? '').slice(0, 600);
+          await record('allowed', wouldStop || null);
+          return { ok: true, refused: false, moved: true, to: toName, observed: true, wouldStop, message: `Observe-only: Ouch would have stopped this AI agent's move to ${toName}, and only recorded it. A Jira admin can turn on enforcement on the Ouch: agents page.` };
+        }
         const message = `An AI agent's move to ${toName} went through: Ouch did not stop it.`;
-        await recordSimulated({ issueKey: key, transitionTo: String(t.to?.id ?? ''), actorId: selfId, decision: 'allowed', message: null, simulatedBy: me.accountId }).catch((e) => console.warn('simulated move not recorded', e?.message));
+        await record('allowed', null);
         return { ok: true, refused: false, moved: true, to: toName, message };
       }
       if (res.status === 400 || res.status === 409) {
         const message = transitionError(res.body) || 'Jira refused the move.';
-        await recordSimulated({ issueKey: key, transitionTo: String(t.to?.id ?? ''), actorId: selfId, decision: 'blocked', message, simulatedBy: me.accountId }).catch((e) => console.warn('simulated move not recorded', e?.message));
+        await record('blocked', message);
         return { ok: true, refused: true, message };
       }
       console.error('tryAgentMove failed', key, res.status);
@@ -230,11 +289,8 @@ export async function tryAgentMove({ payload, context } = {}, jira, { asApp, sel
     const lastMove = [...entries].reverse().find((h) => (h.items || []).some((it) => it.field === 'status'));
     if (!selfId || lastMove?.author?.accountId !== selfId) return { ok: false, error: 'Ouch can only move it back if Ouch moved it.' };
     const from = String(lastMove.items.find((it) => it.field === 'status').from ?? '');
-    const t = transitions.find((x) => String(x?.to?.id) === from) ?? transitions.find((x) => x?.to?.statusCategory?.key === 'new');
-    if (!t) return { ok: false, error: 'This work item has no transition back to where it was.' };
-    const res = await asApp(`${path}/transitions`, { method: 'POST', body: { transition: { id: String(t.id) } } });
-    if (res.status === 204 || res.status === 200) return { ok: true, movedBack: true, to: t.to?.name ?? 'To Do' };
-    return { ok: false, error: transitionError(res.body) || 'Could not move it back. Try again.' };
+    const back = await moveBack(from || null, transitions);
+    return back.ok ? { ok: true, movedBack: true, to: back.to } : { ok: false, error: back.error };
   } catch (e) {
     if (e?.name === NEEDS_AUTH) throw e;
     console.error('tryAgentMove failed', key, action, e?.message);

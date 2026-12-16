@@ -1,5 +1,5 @@
 // Fake @forge/bridge for the panel UI harness: runs the real engine on the demo workspace, or a stress case.
-// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent|agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition|twg|admin|paused|pausednotadmin
+// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent|agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition|agentmovenoperm|guardmissing|guardmissingstuck|twg|admin|paused|pausednotadmin|zeronodemo
 import { Graph, assess } from '../../engine/index.js';
 import demo from '../../data/demo-workspace.json';
 
@@ -93,10 +93,12 @@ function fixture(kind) {
     d.stale = [1];
     return d;
   }
-  if (CASE === 'zero') {
+  // Nothing linked: ?case=zero carries the demo item's key (demoKey, as the resolver reports it once the demo is
+  // loaded); ?case=zeronodemo does not, so the panel hides the demo link.
+  if (CASE === 'zero' || CASE === 'zeronodemo') {
     const d = real(kind);
     const ep = d.graph.nodes.find((n) => n.id === EPI);
-    return { ...d, graph: { nodes: [{ ...ep, hops: 0 }], edges: [] }, verdict: 'pass', score: 0, reasons: [], hitCounts: {}, breach: null, handTo: null };
+    return { ...d, graph: { nodes: [{ ...ep, hops: 0 }], edges: [] }, verdict: 'pass', score: 0, reasons: [], hitCounts: {}, breach: null, handTo: null, ...(CASE === 'zero' ? { demoKey: 'PAY-12' } : {}) };
   }
   if (CASE === 'eighty') return big(kind, 80);
   if (CASE === 'missing') {
@@ -151,10 +153,28 @@ function pause(action) {
   paused = want;
   return { ok: true, paused, changed };
 }
-// Try an AI agent move. ?case=agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition
+// Try an AI agent move. ?case=agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition|agentmovenoperm
+// ?case=guardmissing: the workflow has no Ouch rule, so Jira let the simulated agent through and Ouch moved the item
+// back by itself (guardMissing + steps). ?case=guardmissingstuck: the same, but the move back failed.
+// The steps and the permission message as forge/src/seed.js guardSteps('PAY') and panelActions.js send them.
+export const GUARD_STEPS = [
+  'In the PAY project, open Project settings, then Workflows, and edit the workflow.',
+  'Select the transition into In Progress (and the one into Done), choose Add rule, then the validator Ouch: stop unsafe agent changes.',
+  'Save the workflow. A person approves a stopped move in the Ouch panel on that work item.',
+];
 let movedByOuch = false;
 function agentMove(action) {
   if (CASE === 'agentmoveerror') return { ok: false, error: 'Ouch is not allowed to move this work item.' };
+  if (CASE === 'agentmovenoperm') return { ok: false, error: 'You need permission to transition this work item to try an AI agent move.' };
+  if ((CASE === 'guardmissing' || CASE === 'guardmissingstuck') && action === 'move') {
+    const stuck = CASE === 'guardmissingstuck';
+    movedByOuch = stuck;
+    return {
+      ok: true, refused: false, moved: true, to: 'In Progress', guardMissing: true, movedBack: !stuck, ...(stuck ? { backError: 'This work item has no transition back to where it was.' } : { backTo: 'To Do' }),
+      message: `The Ouch guard is not on this workflow's transition to In Progress yet, so Jira let the AI agent's move through. ${stuck ? 'Ouch could not move PAY-301 back: move it back by hand.' : 'Ouch moved PAY-301 back to To Do.'}`,
+      steps: GUARD_STEPS,
+    };
+  }
   if (CASE === 'agentmovenotransition') return { ok: false, error: 'This work item has no transition into an In Progress status from where it is now.' };
   if (action === 'back') {
     if (!movedByOuch) return { ok: false, error: 'Ouch can only move it back if Ouch moved it.' };

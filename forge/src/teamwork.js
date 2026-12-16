@@ -20,8 +20,8 @@ export const PICK_TTL_MS = 60 * 60 * 1000;
 /** Most picks kept in memory per function instance. */
 export const PICK_MEMORY_MAX = 500;
 /**
- * Forge SQL table for answered picks, keyed by work item and a hash of what the change reaches. index.js appends it
- * to the migrations it runs.
+ * The first cache table (it stored display names and team names). No longer run: migrations.js v027 creates
+ * reviewer_accounts (account ids only) and v028 drops this table on sites that had it. Kept for the record.
  */
 export const REVIEWER_PICKS_MIGRATION = ['v027_reviewer_picks', `CREATE TABLE IF NOT EXISTS reviewer_picks (
        issue_key VARCHAR(32) NOT NULL,
@@ -35,10 +35,13 @@ export const REVIEWER_PICKS_MIGRATION = ['v027_reviewer_picks', `CREATE TABLE IF
 export const TWG_MAX_PEOPLE = 5;
 /** How far back "recently worked on" looks (ISO 8601 duration). */
 export const TWG_SINCE = 'P30D';
+/** Most pages of recent work read per person (25 rows each; a short page can still have a next page). */
+export const TWG_MAX_PAGES = 3;
 
-export const RECENT_WORK_QUERY = `query ouch_recentWork($userId: ID!, $since: String!) {
-  atlassianUserWorkItems(userId: $userId, roles: [ASSIGNED, UPDATED], since: $since, first: 25) {
+export const RECENT_WORK_QUERY = `query ouch_recentWork($userId: ID!, $since: String!, $after: String) {
+  atlassianUserWorkItems(userId: $userId, roles: [ASSIGNED, UPDATED], since: $since, first: 25, after: $after) {
     edges { node { __typename ... on JiraWorkItem { id } } }
+    pageInfo { hasNextPage endCursor }
   }
 }`;
 
@@ -64,10 +67,22 @@ async function ask(twg, query, variables, op) {
 }
 const nodesOf = (conn) => (conn?.edges || []).map((e) => e?.node).filter(Boolean);
 
-/** Jira issue ids the person was assigned or updated in the last TWG_SINCE. */
-export async function recentIssueIds(twg, accountId) {
-  const data = await ask(twg, RECENT_WORK_QUERY, { userId: userAri(accountId), since: TWG_SINCE }, 'ouch_recentWork');
-  return new Set(nodesOf(data.atlassianUserWorkItems).filter((n) => n.__typename === 'JiraWorkItem').map((n) => issueIdOf(n.id)).filter(Boolean));
+/**
+ * Jira issue ids the person was assigned or updated in the last TWG_SINCE. Follows pageInfo.hasNextPage (a short
+ * page can still have more rows) for at most TWG_MAX_PAGES pages.
+ */
+export async function recentIssueIds(twg, accountId, { maxPages = TWG_MAX_PAGES } = {}) {
+  const ids = new Set();
+  let after = null;
+  for (let page = 0; page < maxPages; page++) {
+    const data = await ask(twg, RECENT_WORK_QUERY, { userId: userAri(accountId), since: TWG_SINCE, ...(after ? { after } : {}) }, 'ouch_recentWork');
+    const conn = data.atlassianUserWorkItems;
+    for (const n of nodesOf(conn)) if (n.__typename === 'JiraWorkItem') { const id = issueIdOf(n.id); if (id) ids.add(id); }
+    const info = conn?.pageInfo;
+    if (!info?.hasNextPage || !info.endCursor || info.endCursor === after) break;
+    after = String(info.endCursor);
+  }
+  return ids;
 }
 
 /** Names of the person's teams. */
@@ -160,7 +175,10 @@ export const clearPickMemory = () => memory.clear();
 
 /**
  * Cache of answered picks: memory first (this function instance), then the store (Forge SQL, shared by instances).
- * store: { get(issueKey, hash) -> { source, person, atMs } | null, put(issueKey, hash, { source, person, atMs }) }.
+ * store: { get(issueKey, hash) -> { source, accountId, atMs } | null, put(issueKey, hash, { source, accountId, atMs }) }.
+ * The store keeps only the account id, the source and the time: no display names, team names or work items
+ * (personal data stays out of Forge SQL; names are read from the graph when the pick is used). The memory of one
+ * function instance also keeps the person's recent items and teams, so a pick reused there still says why.
  * Entries older than ttlMs are ignored. A store that fails is skipped (the pick is made again), never fatal.
  */
 export function pickCache(store = null, { ttlMs = PICK_TTL_MS, now = Date.now, log = () => {} } = {}) {
@@ -172,8 +190,9 @@ export function pickCache(store = null, { ttlMs = PICK_TTL_MS, now = Date.now, l
       if (fresh(m)) return m;
       if (!store) return null;
       try {
-        const v = await store.get(issueKey, hash);
-        if (!fresh(v)) return null;
+        const row = await store.get(issueKey, hash);
+        if (!fresh(row)) return null;
+        const v = { source: row.source, accountId: row.accountId ?? null, atMs: Number(row.atMs) };
         memory.set(k, v);
         return v;
       } catch (e) {
@@ -182,14 +201,16 @@ export function pickCache(store = null, { ttlMs = PICK_TTL_MS, now = Date.now, l
       }
     },
     async put(issueKey, hash, { source, person }) {
-      const v = { source, person: person ? { id: person.id, label: person.label, accountId: person.accountId ?? null, recentItems: person.recentItems || [], teams: person.teams || [] } : null, atMs: now() };
+      const atMs = now();
+      const accountId = person?.accountId ?? null;
+      const v = { source, accountId, atMs, recentItems: person?.recentItems || [], teams: person?.teams || [] };
       const k = `${issueKey}|${hash}`;
       memory.delete(k);
       memory.set(k, v);
       while (memory.size > PICK_MEMORY_MAX) memory.delete(memory.keys().next().value);
       if (!store) return;
       try {
-        await store.put(issueKey, hash, v);
+        await store.put(issueKey, hash, { source, accountId, atMs });
       } catch (e) {
         log(`reviewer pick not saved: ${e.message}`);
       }
@@ -210,10 +231,12 @@ export async function resolveReviewer({ twg, cache = null, graph, result, extras
   const hash = reachHash(issueKey, result);
   const hit = cache ? await cache.get(issueKey, hash) : null;
   if (hit) {
-    // A cached Teamwork Graph pick stays only while that person is still in the graph; a cached "Jira" answer is the
-    // Jira rule, which is deterministic for the same reached set.
-    if (hit.source === 'teamwork-graph' && hit.person && graph.nodes.has(hit.person.id)) {
-      return { source: 'teamwork-graph', person: { ...hit.person }, note: 'reused the Teamwork Graph pick for this item', cached: true };
+    // A cached Teamwork Graph pick stays only while that person is still in the graph (their name is read from it);
+    // a cached "Jira" answer is the Jira rule, which is deterministic for the same reached set.
+    const node = hit.accountId ? graph.node(`user:${hit.accountId}`) : null;
+    if (hit.source === 'teamwork-graph' && node?.type === 'person') {
+      const person = { id: node.id, label: node.label, accountId: hit.accountId, recentItems: [...(hit.recentItems || [])], teams: [...(hit.teams || [])] };
+      return { source: 'teamwork-graph', person, note: 'reused the Teamwork Graph pick for this item', cached: true };
     }
     if (hit.source === 'jira') return { source: 'jira', person: jiraPick ? { ...jiraPick, recentItems: [], teams: [] } : null, note: 'Teamwork Graph found no better reviewer for this item', cached: true };
   }

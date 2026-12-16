@@ -106,7 +106,11 @@ function barrier(fn, n = 2) {
 }
 
 const panel = (key, extra = {}) => ({ moduleKey: PANEL_MODULE, extension: { issue: { key } }, accountId: PERSON.accountId, ...extra });
-const asMe = (f, me = PERSON) => async (path, opts) => (path === '/rest/api/3/myself' ? { ...me } : f.jira(path, opts));
+const asMe = (f, me = PERSON) => async (path, opts) => {
+  if (path === '/rest/api/3/myself') return { ...me };
+  if (path.startsWith('/rest/api/3/mypermissions?')) return { permissions: { TRANSITION_ISSUES: { havePermission: true } } };
+  return f.jira(path, opts);
+};
 
 // =====================================================================================================
 // Validator: who is moving the item

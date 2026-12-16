@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeJira } from './fakeJira.js';
 import { loadDemo, ADMIN_MODULE } from '../forge/src/admin.js';
+import { installGuard, guardSteps, guardKey, GUARD_RULE, GUARD_NAME } from '../forge/src/seed.js';
 
 const manifest = readFileSync(new URL('../forge/manifest.yml', import.meta.url), 'utf8');
 
@@ -36,7 +37,8 @@ test('loadDemo refuses any module other than the admin page', async () => {
 test('loadDemo creates PAY with the caller as lead, marks it as Ouch\'s, and returns only what the page needs', async () => {
   const site = fakeJira({ project: 'none' });
   const r = await loadDemo({ payload: {}, context: ctx() }, site.jira);
-  assert.deepEqual(r, { ok: true, project: 'PAY', created: 14, first: 'PAY-1', last: 'PAY-14', epicenter: 'PAY-12' });
+  // Without the app context (getAppContext) Ouch cannot name its validator, so the guard comes back as steps.
+  assert.deepEqual(r, { ok: true, project: 'PAY', created: 14, first: 'PAY-1', last: 'PAY-14', epicenter: 'PAY-12', guard: { installed: false, reason: 'Ouch could not read its own app and environment ids.', steps: guardSteps('PAY') } });
   assert.equal(site.created.length, 1);
   assert.equal(site.created[0].key, 'PAY');
   assert.equal(site.created[0].leadAccountId, 'acc-123');
@@ -49,7 +51,8 @@ test('loadDemo is idempotent, and reset deletes by the stored keys and recreates
   const site = fakeJira({ project: 'none' });
   await loadDemo({ payload: {}, context: ctx() }, site.jira);
   const again = await loadDemo({ payload: {}, context: ctx() }, site.jira);
-  assert.deepEqual(again, { ok: true, project: 'PAY', existing: 14, created: 0, first: 'PAY-1', last: 'PAY-14', epicenter: 'PAY-12' });
+  assert.deepEqual(again, { ok: true, project: 'PAY', existing: 14, created: 0, first: 'PAY-1', last: 'PAY-14', epicenter: 'PAY-12', guard: again.guard });
+  assert.equal(again.guard.installed, false);
   site.calls.length = 0;
   const reset = await loadDemo({ payload: { reset: true }, context: ctx() }, site.jira);
   assert.equal(reset.created, 14);
@@ -138,15 +141,16 @@ test('loadDemo needs a signed-in user to be the project lead', async () => {
   assert.equal(site.calls.length, 0);
 });
 
-test('Jira calls retry 429 and 503 up to 3 times, honouring Retry-After with a 2 s cap', async () => {
+test('Jira calls retry 429 and 503 up to 3 times, honouring Retry-After with a 10 s cap', async () => {
   const { withRetry } = await import('../forge/src/retry.js');
   const res = (status, after) => ({ status, headers: { get: (h) => (h === 'Retry-After' ? after ?? null : null) } });
   const waits = [];
   const wait = async (ms) => { waits.push(ms); };
   const seq = [res(429, '1'), res(503, '30'), res(429), res(200)];
-  const out = await withRetry(async () => seq.shift(), { wait });
+  const out = await withRetry(async () => seq.shift(), { wait, random: () => 0 });
   assert.equal(out.status, 200);
-  assert.deepEqual(waits, [1000, 2000, 1000]);
+  // Retry-After 1 s, Retry-After 30 s capped at 10 s, then backoff 250 ms x 2^2 x 0.7 (lowest jitter).
+  assert.deepEqual(waits, [1000, 10000, 700]);
   let n = 0;
   const always = await withRetry(async () => { n++; return res(429); }, { wait });
   assert.equal(always.status, 429);
@@ -182,4 +186,164 @@ test('a complete demo without the marker (old seed) is adopted with its keys, no
   assert.equal(site.issues.size, 14);
   assert.deepEqual(site.writes().slice(before), ['PUT /rest/api/3/project/PAY/properties/ouch-demo-complete']);
   assert.ok(site.projectProps['ouch-demo-complete'].keys);
+});
+
+// ---------- the Ouch guard on the PAY workflow ----------
+
+const APP_ID = '66484f8c-7ce8-42ad-945a-13ac07de1eed';
+const ENV_ID = '0e1d2c3b-4a59-6877-8695-a4b3c2d1e0f9';
+const appContext = () => ({ appAri: { appId: APP_ID }, environmentAri: { environmentId: ENV_ID } });
+const KEY = guardKey(APP_ID, ENV_ID);
+const isGuard = (v) => v.ruleKey === GUARD_RULE && v.parameters?.key === KEY;
+
+/**
+ * fakeJira plus the workflows API, as a raw client ({ status, body }) the way index.js would pass it.
+ * usages: the workflow's usages; busy: how many update calls answer "Other workflow updates are in progress";
+ * dryErrors: what the dry run reports; preset: validators already on the In Progress transition.
+ */
+function workflowSite({ usages = [{ projectId: '10000', issueTypeIds: ['1', '2'] }], busy = 0, dryErrors = [], preset = [], project = 'none' } = {}) {
+  const site = fakeJira({ project });
+  const STATUSES = [
+    { id: '10000', name: 'To Do', statusCategory: 'TODO', statusReference: 's-todo', description: '', scope: { type: 'GLOBAL' } },
+    { id: '10001', name: 'In Progress', statusCategory: 'IN_PROGRESS', statusReference: 's-ip', description: '', scope: { type: 'GLOBAL' } },
+    { id: '10002', name: 'Done', statusCategory: 'DONE', statusReference: 's-done', description: '', scope: { type: 'GLOBAL' } },
+    { id: '10009', name: 'Elsewhere', statusCategory: 'IN_PROGRESS', statusReference: 's-other', description: '', scope: { type: 'GLOBAL' } },
+  ];
+  const AUDIT = { ruleKey: 'system:check-field-value', parameters: { fieldId: 'summary' } };
+  const wf = {
+    id: 'wf-pay', name: 'Software Simplified Workflow for Project PAY', description: '', isEditable: true, scope: { type: 'GLOBAL' },
+    version: { id: 'ver-1', versionNumber: 3 }, usages,
+    statuses: ['s-todo', 's-ip', 's-done'].map((r, i) => ({ statusReference: r, layout: { x: i * 100, y: 0 }, properties: {} })),
+    startPointLayout: { x: -100, y: 0 },
+    transitions: [
+      { id: '1', type: 'INITIAL', name: 'Create', toStatusReference: 's-todo', links: [], actions: [], validators: [], conditions: null, triggers: [], properties: {} },
+      { id: '11', type: 'GLOBAL', name: 'To Do', toStatusReference: 's-todo', links: [], actions: [], validators: [], triggers: [], properties: {} },
+      { id: '21', type: 'GLOBAL', name: 'In Progress', toStatusReference: 's-ip', links: [], actions: [], validators: [AUDIT, ...preset], triggers: [], properties: {} },
+      { id: '31', type: 'DIRECTED', name: 'Done', toStatusReference: 's-done', links: [{ fromStatusReference: 's-ip', fromPort: 0, toPort: 1 }], actions: [], validators: [], triggers: [], properties: {} },
+    ],
+  };
+  const calls = [];
+  const sent = [];
+  let busyLeft = busy;
+  const raw = async (path, { method = 'GET', body } = {}) => {
+    calls.push(`${method} ${path}`);
+    if (method === 'POST' && path === '/rest/api/3/workflows?expand=workflows.usages') {
+      assert.deepEqual(body, { projectAndIssueTypes: [{ projectKey: 'PAY', issueTypeId: '1' }, { projectKey: 'PAY', issueTypeId: '2' }] });
+      return { status: 200, body: { statuses: structuredClone(STATUSES), workflows: [structuredClone(wf)] } };
+    }
+    if (method === 'POST' && path === '/rest/api/3/workflows/update/validation') { sent.push(['dry', structuredClone(body)]); return { status: 200, body: { errors: dryErrors, warnings: [] } }; }
+    if (method === 'POST' && path === '/rest/api/3/workflows/update') {
+      sent.push(['update', structuredClone(body)]);
+      if (busyLeft-- > 0) return { status: 400, body: { errorMessages: ['Other workflow updates are in progress. Check the workflow editor for the latest version.'] } };
+      wf.transitions = structuredClone(body.workflows[0].transitions);
+      wf.version.versionNumber++;
+      return { status: 200, body: { workflows: [{ id: wf.id }] } };
+    }
+    return { status: 500, body: { errorMessages: [`unhandled ${method} ${path}`] } };
+  };
+  const waits = [];
+  return { site, wf, raw, calls, sent, waits, deps: { appContext, rawJira: raw, wait: async (ms) => { waits.push(ms); } }, AUDIT };
+}
+const guardsOn = (wf) => Object.fromEntries(wf.transitions.map((t) => [t.name, t.validators.filter(isGuard).length]));
+
+test('Load demo data adds the Ouch guard to the PAY workflow’s transitions into In Progress and Done, dry run first', async () => {
+  const w = workflowSite();
+  const r = await loadDemo({ payload: {}, context: ctx() }, w.site.jira, w.deps);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.guard, { installed: true, added: 2 });
+  assert.deepEqual(guardsOn(w.wf), { Create: 0, 'To Do': 0, 'In Progress': 1, Done: 1 });
+  const rule = w.wf.transitions.find((t) => t.name === 'Done').validators[0];
+  assert.deepEqual(Object.keys(rule.parameters), ['key', 'config', 'id', 'disabled', 'tag']);
+  assert.equal(rule.parameters.key, `ari:cloud:ecosystem::extension/${APP_ID}/${ENV_ID}/static/ouch-agent-guard`);
+  assert.deepEqual([rule.parameters.config, rule.parameters.disabled, rule.parameters.tag], ['{}', 'false', '']);
+  assert.match(rule.parameters.id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(w.wf.transitions.find((t) => t.name === 'In Progress').validators[0], w.AUDIT, 'existing rules are kept, first');
+  // The dry run went first, with the same payload; the payload carries the version and only the statuses it uses.
+  assert.deepEqual(w.sent.map(([k]) => k), ['dry', 'update']);
+  assert.deepEqual(w.sent[0][1].payload, w.sent[1][1]);
+  assert.deepEqual(w.sent[1][1].workflows[0].version, { id: 'ver-1', versionNumber: 3 });
+  assert.deepEqual(w.sent[1][1].statuses.map((s) => s.statusReference), ['s-todo', 's-ip', 's-done']);
+  assert.ok(!('usages' in w.sent[1][1].workflows[0]) && !('scope' in w.sent[1][1].workflows[0]), 'read-only fields are not sent back');
+  // Idempotent: loading again changes nothing.
+  w.sent.length = 0;
+  const again = await loadDemo({ payload: {}, context: ctx() }, w.site.jira, w.deps);
+  assert.deepEqual(again.guard, { installed: true, added: 0, already: true });
+  assert.deepEqual(w.sent, []);
+  assert.deepEqual(guardsOn(w.wf), { Create: 0, 'To Do': 0, 'In Progress': 1, Done: 1 });
+});
+
+test('the guard is added only where it is missing', async () => {
+  const w = workflowSite({ preset: [{ ruleKey: GUARD_RULE, parameters: { key: KEY, config: '{}', id: 'x', disabled: 'false', tag: '' } }] });
+  const r = await loadDemo({ payload: {}, context: ctx() }, w.site.jira, w.deps);
+  assert.deepEqual(r.guard, { installed: true, added: 1 });
+  assert.deepEqual(guardsOn(w.wf), { Create: 0, 'To Do': 0, 'In Progress': 1, Done: 1 });
+});
+
+test('a PAY workflow other projects use is never changed; the seed still succeeds and the steps come back', async () => {
+  for (const usages of [[{ projectId: '10000' }, { projectId: '10077' }], [], undefined]) {
+    const w = workflowSite({ usages: usages ?? null });
+    const r = await loadDemo({ payload: {}, context: ctx() }, w.site.jira, w.deps);
+    assert.equal(r.ok, true);
+    assert.equal(r.created, 14);
+    assert.equal(r.guard.installed, false);
+    assert.match(r.guard.reason, /used by other projects too, so Ouch did not change it/);
+    assert.equal(r.guard.steps.length, 3);
+    assert.ok(r.guard.steps[1].includes(GUARD_NAME));
+    assert.deepEqual(w.sent, [], 'no dry run, no update');
+  }
+});
+
+test('the guard is never added to a project Ouch did not create', async () => {
+  const w = workflowSite({ project: 'foreign' });
+  const r = await installGuard(w.site.jira, { projectKey: 'PAY', appId: APP_ID, envId: ENV_ID, raw: w.raw });
+  assert.equal(r.installed, false);
+  assert.match(r.reason, /Ouch did not create PAY/);
+  assert.deepEqual(w.calls, [], 'the workflow is not even read');
+  const load = await loadDemo({ payload: {}, context: ctx() }, w.site.jira, w.deps);
+  assert.equal(load.ok, false, 'and the seed refuses the project too');
+});
+
+test('"Other workflow updates are in progress" is retried once; a second refusal or a failed dry run gives the steps', async () => {
+  const once = workflowSite({ busy: 1 });
+  const r1 = await loadDemo({ payload: {}, context: ctx() }, once.site.jira, once.deps);
+  assert.deepEqual(r1.guard, { installed: true, added: 2 });
+  assert.deepEqual(once.waits, [2000]);
+  assert.deepEqual(once.sent.map(([k]) => k), ['dry', 'update', 'update']);
+  const twice = workflowSite({ busy: 2 });
+  const r2 = await loadDemo({ payload: {}, context: ctx() }, twice.site.jira, twice.deps);
+  assert.equal(r2.ok, true);
+  assert.equal(r2.guard.installed, false);
+  assert.match(r2.guard.reason, /other workflow updates are in progress/);
+  assert.deepEqual(twice.sent.map(([k]) => k), ['dry', 'update', 'update'], 'one retry only');
+  assert.deepEqual(guardsOn(twice.wf), { Create: 0, 'To Do': 0, 'In Progress': 0, Done: 0 });
+  const dry = workflowSite({ dryErrors: [{ code: 'INVALID_RULE', message: 'The rule configuration is invalid.' }] });
+  const r3 = await loadDemo({ payload: {}, context: ctx() }, dry.site.jira, dry.deps);
+  assert.equal(r3.guard.installed, false);
+  assert.match(r3.guard.reason, /Jira would not accept the workflow change: The rule configuration is invalid/);
+  assert.deepEqual(dry.sent.map(([k]) => k), ['dry'], 'no write after a failed dry run');
+});
+
+test('the guard: a throwing client (no raw client) still works, and any failure never fails the seed', async () => {
+  // Through the throwing jira client: the workflows API answered by wrapping it.
+  const w = workflowSite();
+  const jira = async (path, opts = {}) => {
+    if (path.startsWith('/rest/api/3/workflows')) {
+      const res = await w.raw(path, opts);
+      if (res.status >= 300) throw new Error(`Jira request failed (${res.status})`);
+      return res.body;
+    }
+    return w.site.jira(path, opts);
+  };
+  const r = await loadDemo({ payload: {}, context: ctx() }, jira, { appContext });
+  assert.deepEqual(r.guard, { installed: true, added: 2 });
+  // A workflow read refused (no admin rights on workflows): reported, seed fine.
+  const denied = workflowSite();
+  const r2 = await loadDemo({ payload: {}, context: ctx() }, denied.site.jira, { appContext, rawJira: async () => ({ status: 403, body: {} }) });
+  assert.equal(r2.ok, true);
+  assert.deepEqual([r2.guard.installed, r2.guard.reason], [false, 'Ouch could not read the PAY workflow (403).']);
+  // A broken app context.
+  const r3 = await loadDemo({ payload: {}, context: ctx() }, workflowSite().site.jira, { appContext: () => { throw new Error('no runtime'); } });
+  assert.equal(r3.ok, true);
+  assert.equal(r3.guard.installed, false);
+  assert.equal(r3.guard.steps.length, 3);
 });

@@ -26,6 +26,10 @@ const tables = CASE === 'empty' ? { checks: [], decisions: [], pauses: [], lanes
     { id: 2, issue_key: 'PAY-12', actor_id: CODE, decision: 'overridden', score: 55, verdict: 'stop', message: '', approved_by: ADMIN, ts: s(2) },
     { id: 3, issue_key: 'PAY-12', actor_id: OUCH_APP, decision: 'blocked', score: 55, verdict: 'stop', source: 'simulated', simulated_by: ADMIN, message: 'Ouch stopped this: PAY-12 → PAY-11 Decision: retries max 3.', approved_by: null, ts: s(3) },
     // Needs attention: a stopped agent move no one has approved yet.
+    // Observe only: what the guard would have stopped, recorded while the move went through.
+    { id: 5, issue_key: 'PAY-13', actor_id: CODE, decision: 'would-block', score: 48, verdict: 'stop', source: 'stale', message: 'Ouch stopped this: PAY-13 → PAY-1 14 open customer tickets. Approve it in the Ouch panel on PAY-13.', approved_by: null, ts: s(10) },
+    // The guard's actorless marker for a simulated move: never a log row.
+    { id: 6, issue_key: 'PAY-12', actor_id: null, decision: 'blocked', score: null, verdict: null, source: 'guard-check', message: 'marker', approved_by: null, ts: s(3) },
     { id: 4, issue_key: 'PAY-7', actor_id: TRIAGE, decision: 'blocked', score: 61, verdict: 'stop', message: 'Ouch stopped this: PAY-7 → PAY-3 → PAY-1 (a customer outside the agent\'s clearance). Approve it in the Ouch panel on PAY-7.', approved_by: null, ts: s(8) },
   ],
   pauses: [{ id: 1, account_id: TRIAGE, action: 'pause', by_account: ADMIN, at_ms: ms(1) }],
@@ -60,7 +64,7 @@ const deps = {
   recordPause: async ({ accountId, action, by, atMs }) => { tables.pauses.unshift({ id: tables.pauses.length + 1, account_id: accountId, action, by_account: by, at_ms: atMs }); },
   readSettings: async () => settings.map((r) => ({ ...r })),
   saveSettings: async (v) => {
-    const row = { scope: v.scope, reach: v.reach, guard_hops: v.guardHops, deny_types: v.denyTypes.join(','), hub_cap: v.hubCap ? 1 : 0, max_service_changes: v.maxServiceChanges, max_high_risk: v.maxHighRisk, updated_by: v.by, updated_at_ms: v.atMs };
+    const row = { scope: v.scope, reach: v.reach, guard_hops: v.guardHops, deny_types: v.denyTypes.join(','), hub_cap: v.hubCap ? 1 : 0, max_service_changes: v.maxServiceChanges, max_high_risk: v.maxHighRisk, enforce: v.enforce ? 1 : 0, updated_by: v.by, updated_at_ms: v.atMs };
     const i = settings.findIndex((r) => r.scope === v.scope);
     if (i >= 0) settings[i] = row; else settings.push(row);
     window.__ouchSaved = v;

@@ -1,6 +1,6 @@
 // The Jira admin page "Ouch: get started": loads the demo project PAY on the signed-in admin's own site.
 // No Forge imports here, so the tests can run it against test/fakeJira.js.
-import { seedDemo } from './seed.js';
+import { seedDemo, installGuard, guardSteps } from './seed.js';
 
 export const ADMIN_MODULE = 'ouch-admin';
 export const DEMO_PROJECT = 'PAY';
@@ -14,16 +14,35 @@ function range(keys, created) {
   return { created, first: sorted[0] ?? null, last: sorted[sorted.length - 1] ?? null, epicenter: keys?.pay301 ?? null };
 }
 
+/**
+ * Adds the Ouch guard to the demo project's workflow (seed.js installGuard), as the admin. Never fails the load:
+ * -> { installed: true, added, already? } | { installed: false, reason, steps }.
+ * appContext: @forge/api getAppContext (appAri.appId, environmentAri.environmentId).
+ */
+async function addGuard(jira, { appContext, rawJira, wait } = {}) {
+  try {
+    const ctx = appContext ? appContext() : null;
+    return await installGuard(jira, { projectKey: DEMO_PROJECT, appId: ctx?.appAri?.appId, envId: ctx?.environmentAri?.environmentId, raw: rawJira ?? null, ...(wait ? { wait } : {}) });
+  } catch (e) {
+    if (e?.name === NEEDS_AUTH) throw e;
+    console.error('guard not added', e?.message);
+    return { installed: false, reason: 'Ouch could not add the guard.', steps: guardSteps(DEMO_PROJECT) };
+  }
+}
+
 // jira is a request function that runs as the signed-in user, so Jira's own permission checks apply.
-export async function loadDemo({ payload, context } = {}, jira) {
+// deps (optional): appContext (getAppContext), rawJira(path, opts) -> { status, body } as the user, wait(ms).
+// A loaded demo answers with guard: the result of adding the Ouch guard to the PAY workflow (addGuard).
+export async function loadDemo({ payload, context } = {}, jira, deps = {}) {
   if (context?.moduleKey !== ADMIN_MODULE) return { ok: false, error: 'Demo data can only be loaded from the Ouch admin page.' };
   const lead = context.accountId;
   if (!lead) return { ok: false, error: 'Sign in to Jira to load the demo data.' };
   try {
     const out = await seedDemo(jira, { projectKey: DEMO_PROJECT, reset: payload?.reset === true, lead });
     if (out.incomplete) return { ok: false, error: 'Demo data is incomplete. Tick Recreate and load again.' };
-    if (!out.created) return { ok: true, project: out.project, existing: out.existing, ...range(out.keys, 0) };
-    return { ok: true, project: out.project, ...range(out.keys, out.created) };
+    const guard = await addGuard(jira, deps);
+    if (!out.created) return { ok: true, project: out.project, existing: out.existing, ...range(out.keys, 0), guard };
+    return { ok: true, project: out.project, ...range(out.keys, out.created), guard };
   } catch (e) {
     if (e?.name === NEEDS_AUTH) throw e;
     if (e?.code === 'NOT_OUR_PROJECT') return { ok: false, error: e.message };

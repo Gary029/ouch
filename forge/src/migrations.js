@@ -152,6 +152,29 @@ export const MIGRATIONS = [
   ['v025_decisions_mover', 'ALTER TABLE validator_decisions ADD COLUMN mover VARCHAR(32)'],
   // Whether a cached agent verdict had a clearance breach (the validator refuses those even on warn).
   ['v026_agent_verdicts_breach', 'ALTER TABLE agent_verdicts ADD COLUMN breach TINYINT'],
+  // Reviewer picks (teamwork.js pickCache) by account id only: no display names or team names in Forge SQL. Names
+  // are read from the graph when the pick is used. Replaces reviewer_picks (teamwork.js v027_reviewer_picks, which
+  // stored names); index.js no longer creates that table.
+  ['v027_reviewer_accounts', `CREATE TABLE IF NOT EXISTS reviewer_accounts (
+       issue_key VARCHAR(32) NOT NULL,
+       reach_hash VARCHAR(32) NOT NULL,
+       source VARCHAR(16) NOT NULL,
+       account_id VARCHAR(128),
+       at_ms BIGINT NOT NULL,
+       PRIMARY KEY (issue_key, reach_hash)
+     )`],
+  // Removes the old cache with display names and team names on sites that had it (a cache: nothing is lost).
+  ['v028_drop_reviewer_picks', 'DROP TABLE IF EXISTS reviewer_picks'],
+  // The assignment trigger's agent comment, once per assignment: the walker inserts the key before it posts, so a
+  // redelivered event (async events are at least once) finds the key and posts nothing.
+  ['v029_comment_keys', `CREATE TABLE IF NOT EXISTS comment_keys (
+       dedupe_key VARCHAR(255) NOT NULL PRIMARY KEY,
+       issue_key VARCHAR(64) NOT NULL,
+       at_ms BIGINT NOT NULL
+     )`],
+  // Observe-only per scope: 0 records what the workflow guard would have stopped and lets the move through. NULL
+  // (rows saved before) enforces.
+  ['v030_settings_enforce', 'ALTER TABLE clearance_settings ADD COLUMN enforce TINYINT'],
 ];
 
 /** The errors a DDL statement gives when what it adds is already there (MySQL / TiDB 1060 and 1061). */

@@ -13,7 +13,9 @@ import { reserveBudget } from '../forge/src/budget.js';
 import { settingsReader } from '../forge/src/settings.js';
 import { MIGRATIONS, runMigrations, once, alreadyApplied } from '../forge/src/migrations.js';
 import { withRetry, VALIDATOR_RETRY } from '../forge/src/retry.js';
-import { tryAgentMove, transitionError, PANEL_MODULE } from '../forge/src/panelActions.js';
+import { tryAgentMove, transitionError, PANEL_MODULE, NO_TRANSITION_PERMISSION, GUARD_WINDOW_MS } from '../forge/src/panelActions.js';
+import { GUARD_SEEN, WOULD_BLOCK } from '../forge/src/validator.js';
+import { guardSteps } from '../forge/src/seed.js';
 import { Graph } from '../engine/index.js';
 
 const A = { accountId: '557058:aaaaaaaa-0000-0000-0000-000000000001', displayName: 'Agent A', accountType: 'app' };
@@ -182,7 +184,7 @@ test('#8 any other DDL failure stops the run; one in-flight run per instance, re
 
 test('#8 new tables and columns: approvals, verdict inputs, simulated moves', () => {
   const names = MIGRATIONS.map(([n]) => n);
-  assert.deepEqual(names.slice(20), ['v021_approvals', 'v022_agent_verdicts_inputs', 'v023_decisions_simulated_by', 'v024_app_accounts', 'v025_decisions_mover', 'v026_agent_verdicts_breach']);
+  assert.deepEqual(names.slice(20, 26), ['v021_approvals', 'v022_agent_verdicts_inputs', 'v023_decisions_simulated_by', 'v024_app_accounts', 'v025_decisions_mover', 'v026_agent_verdicts_breach']);
   assert.match(MIGRATIONS[20][1], /CREATE TABLE IF NOT EXISTS approvals \(/);
 });
 
@@ -251,7 +253,7 @@ test('#12 the validator’s client retries once and waits at most 1 s', async ()
 // ---------- the panel's simulated AI agent move ----------
 
 /** Jira as Ouch's app account: transitions run the real validator with Ouch's account as the transitioner. */
-function appJira(f, deps = {}) {
+function appJira(f, deps = {}, { guard = true } = {}) {
   const STATUSES = { 11: { id: '11', name: 'To Do', statusCategory: { key: 'new' } }, 21: { id: '21', name: 'In Progress', statusCategory: { key: 'indeterminate' } }, 31: { id: '31', name: 'Done', statusCategory: { key: 'done' } } };
   const statusId = (key) => ({ 'To Do': '11', 'In Progress': '21', Done: '31' })[f.issues.get(key).fields.status?.name] ?? '11';
   const calls = [];
@@ -263,7 +265,7 @@ function appJira(f, deps = {}) {
       if (!f.issues.has(key)) return { status: 404, body: { errorMessages: ['Issue does not exist'] } };
       if (method === 'GET') return { status: 200, body: { transitions: ['11', '21', '31'].filter((id) => id !== statusId(key)).map((id) => ({ id, name: STATUSES[id].name, to: STATUSES[id], isAvailable: true })) } };
       const to = STATUSES[body.transition.id];
-      const r = await validateTransition({ issue: { key }, transition: { from: { id: statusId(key) }, to: { id: to.id } }, user: { accountId: OUCH.accountId } }, f.jira, { now: () => T0, log: () => {}, selfAccountId: async () => OUCH.accountId, ...deps });
+      const r = !guard ? { result: true } : await validateTransition({ issue: { key }, transition: { from: { id: statusId(key) }, to: { id: to.id } }, user: { accountId: OUCH.accountId } }, f.jira, { now: () => T0, log: () => {}, selfAccountId: async () => OUCH.accountId, ...deps });
       if (!r.result) return { status: 400, body: { errorMessages: [r.errorMessage], errors: {} } };
       const from = statusId(key);
       f.setStatus(key, to.name);
@@ -280,7 +282,12 @@ function appJira(f, deps = {}) {
 }
 
 const panel = (key, extra = {}) => ({ moduleKey: PANEL_MODULE, extension: { issue: { key } }, accountId: PERSON.accountId, ...extra });
-const asPerson = (f, me = PERSON) => async (path, opts) => (path === '/rest/api/3/myself' ? { ...me } : f.jira(path, opts));
+/** Jira as the person: /myself, and /mypermissions (TRANSITION_ISSUES granted unless canTransition is false). */
+const asPerson = (f, me = PERSON, { canTransition = true } = {}) => async (path, opts) => {
+  if (path === '/rest/api/3/myself') return { ...me };
+  if (path.startsWith('/rest/api/3/mypermissions?')) return { permissions: { TRANSITION_ISSUES: { key: 'TRANSITION_ISSUES', havePermission: canTransition } } };
+  return f.jira(path, opts);
+};
 
 test('tryAgentMove: PAY-12 is refused with the decision path, recorded as a simulated move with who clicked', async () => {
   const f = await site();
@@ -334,6 +341,90 @@ test('tryAgentMove: panel context only, a person only, and Jira refusals read fr
   assert.equal(transitionError({ errorMessages: ['Ouch stopped this: x.'], errors: {} }), 'Ouch stopped this: x.');
   assert.equal(transitionError({ errorMessages: [], errors: { workflow: 'Ouch: paused.' } }), 'Ouch: paused.');
   assert.equal(transitionError({}), '');
+});
+
+test('tryAgentMove: a person without TRANSITION_ISSUES on the item cannot make Ouch move it, either way', async () => {
+  const f = await site();
+  const { asApp, calls } = appJira(f, { settingsFor: relaxed() });
+  const deps = { asApp, selfAccountId: async () => OUCH.accountId };
+  const asked = [];
+  const viewer = async (path, opts) => { asked.push(path); return asPerson(f, PERSON, { canTransition: false })(path, opts); };
+  for (const action of ['move', 'back']) {
+    const r = await tryAgentMove({ payload: { action }, context: panel('PAY-6') }, viewer, deps);
+    assert.deepEqual(r, { ok: false, error: NO_TRANSITION_PERMISSION });
+  }
+  assert.ok(asked.includes('/rest/api/3/mypermissions?issueKey=PAY-6&permissions=TRANSITION_ISSUES'), asked.join('\n'));
+  assert.equal(calls.length, 0, 'nothing done as the app');
+  assert.equal(f.issues.get('PAY-6').fields.status.name, 'To Do');
+  // A permission read that fails, or an answer without the permission, is a no too (fail closed).
+  const broken = async (path, opts) => (path.startsWith('/rest/api/3/mypermissions') ? Promise.reject(new Error('Jira request failed (500)')) : asPerson(f)(path, opts));
+  assert.equal((await tryAgentMove({ payload: { action: 'move' }, context: panel('PAY-6') }, broken, deps)).ok, false);
+  const empty = async (path, opts) => (path.startsWith('/rest/api/3/mypermissions') ? { permissions: {} } : asPerson(f)(path, opts));
+  assert.deepEqual(await tryAgentMove({ payload: { action: 'move' }, context: panel('PAY-6') }, empty, deps), { ok: false, error: NO_TRANSITION_PERMISSION });
+  assert.equal(calls.length, 0);
+});
+
+/** The validator's guard markers, as index.js would store and read them (validator_decisions, source GUARD_SEEN). */
+function markers() {
+  const rows = [];
+  return {
+    rows,
+    recordDecision: async (d) => { rows.push({ ...d, atMs: T0 }); },
+    guardSeen: async ({ issueKey, transitionTo, sinceMs }) => {
+      const hit = rows.filter((m) => m.source === GUARD_SEEN && m.issueKey === issueKey && m.transitionTo === transitionTo && m.atMs >= sinceMs).at(-1);
+      return hit ? { decision: hit.decision, message: hit.message } : null;
+    },
+  };
+}
+
+test('tryAgentMove: a move that went through with no guard marker says the guard is missing, moves the item back and gives the steps', async () => {
+  const f = await site();
+  const m = markers();
+  const { asApp } = appJira(f, { settingsFor: relaxed(), recordDecision: m.recordDecision }, { guard: false });
+  const rec = [];
+  const deps = { asApp, selfAccountId: async () => OUCH.accountId, recordSimulated: async (x) => rec.push(x), guardSeen: m.guardSeen, now: () => T0 };
+  const r = await tryAgentMove({ payload: { action: 'move' }, context: panel('PAY-12') }, asPerson(f), deps);
+  assert.deepEqual(r, {
+    ok: true, refused: false, moved: true, to: 'In Progress', guardMissing: true, movedBack: true, backTo: 'To Do',
+    message: "The Ouch guard is not on this workflow's transition to In Progress yet, so Jira let the AI agent's move through. Ouch moved PAY-12 back to To Do.",
+    steps: guardSteps('PAY'),
+  });
+  assert.equal(r.steps.length, 3);
+  assert.match(r.steps[1], /Ouch: stop unsafe agent changes/);
+  assert.equal(f.issues.get('PAY-12').fields.status.name, 'To Do', 'moved back automatically');
+  assert.deepEqual(rec.map((x) => [x.decision, x.message]), [['allowed', 'The Ouch guard is not on this transition.']]);
+});
+
+test('tryAgentMove: with the guard on, the validator’s marker makes an allowed move a plain one; observe-only says what it would have stopped', async () => {
+  const f = await site();
+  const m = markers();
+  const { asApp } = appJira(f, { settingsFor: relaxed(), recordDecision: m.recordDecision });
+  const deps = { asApp, selfAccountId: async () => OUCH.accountId, guardSeen: m.guardSeen, now: () => T0 };
+  const r = await tryAgentMove({ payload: { action: 'move' }, context: panel('PAY-6') }, asPerson(f), deps);
+  assert.deepEqual(r, { ok: true, refused: false, moved: true, to: 'In Progress', message: "An AI agent's move to In Progress went through: Ouch did not stop it." });
+  assert.deepEqual(m.rows.map((x) => [x.issueKey, x.source, x.accountId, x.decision]), [['PAY-6', GUARD_SEEN, null, 'allowed']]);
+  // A marker older than the window does not count.
+  const later = await tryAgentMove({ payload: { action: 'back' }, context: panel('PAY-6') }, asPerson(f), deps);
+  assert.equal(later.movedBack, true);
+  const stale = await tryAgentMove({ payload: { action: 'move' }, context: panel('PAY-6') }, asPerson(f), { ...deps, guardSeen: (q) => m.guardSeen({ ...q, sinceMs: q.sinceMs + GUARD_WINDOW_MS + 1 }) });
+  assert.equal(stale.guardMissing, true);
+  assert.equal(stale.movedBack, true, 'and it was moved back already');
+  // A marker store that cannot be read: no claim either way.
+  const unread = await tryAgentMove({ payload: { action: 'move' }, context: panel('PAY-6') }, asPerson(f), { ...deps, guardSeen: async () => { throw new Error('sql down'); } });
+  assert.equal(unread.moved, true);
+  assert.equal(unread.guardMissing, undefined);
+  await tryAgentMove({ payload: { action: 'back' }, context: panel('PAY-6') }, asPerson(f), deps);
+  // Observe-only PAY: PAY-12 goes through, and the panel says what the guard would have said.
+  f.setAssignee('PAY-12', PERSON);
+  const observe = settingsReader({ get: async (scope) => (scope === 'PAY' ? { reach: 1, guardHops: 2, denyTypes: ['decision', 'customer', 'incident', 'goal'], enforce: false } : null) });
+  const o = markers();
+  const app = appJira(f, { settingsFor: observe, recordDecision: o.recordDecision });
+  const seen = await tryAgentMove({ payload: { action: 'move' }, context: panel('PAY-12') }, asPerson(f), { ...deps, asApp: app.asApp, guardSeen: o.guardSeen });
+  assert.equal(seen.moved, true);
+  assert.equal(seen.observed, true);
+  assert.equal(o.rows[0].decision, WOULD_BLOCK);
+  assert.match(seen.wouldStop, /^Ouch stopped this: PAY-12 → PAY-11/);
+  assert.match(seen.message, /^Observe-only: Ouch would have stopped this AI agent's move to In Progress/);
 });
 
 test('the panel’s agent what-if and the simulated move agree, and summary output is unchanged for people', async () => {

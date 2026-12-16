@@ -69,6 +69,7 @@ td.reason{max-width:360px;overflow-wrap:anywhere}
 .stop,.blocked,span.paused{color:var(--red);font-weight:600}
 .warn,.overridden,.collision{color:var(--warn);font-weight:600}
 .pass,.allowed{color:var(--teal)}
+.wouldblock{color:var(--sub);font-weight:600}
 .pager{display:flex;gap:12px;align-items:center}
 .msg:empty{display:none}
 .msg.ok{color:var(--teal)}
@@ -157,9 +158,11 @@ legend{font-size:12px;font-weight:600;color:var(--sub);padding:0;margin-bottom:4
 <p class="sub">How far an AI agent may reach from the work it was given, in every project without settings of its own.</p>
 <form id="scopeForm" class="row" novalidate>
   <label class="field"><span>Scope for all projects</span><select id="scopeQuick" aria-describedby="scopeHint"></select></label>
+  <label class="check"><input id="observeOnly" type="checkbox" aria-describedby="observeHint"> Observe only (record, don&rsquo;t stop agents)</label>
   <button type="submit" class="primary">Save</button>
 </form>
 <p id="scopeHint" class="sub"></p>
+<p id="observeHint" class="sub">Observe only: the workflow guard records what it would have stopped as &ldquo;Would stop&rdquo; and lets the move through. A paused agent is still stopped.</p>
 <p id="scopeMsg" class="msg" role="status" aria-live="polite"></p>
 
 <details class="adv" id="advanced">

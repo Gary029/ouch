@@ -58,6 +58,7 @@ const query = (extra = {}) => ({ days: Number($('days').value), agent: $('agent'
 
 function outcomeClass(r) {
   if (r.kind === 'lane') return r.outcome === 'collision' ? 'collision' : 'ev';
+  if (r.outcome === 'would-block') return 'wouldblock'; // observe only: recorded, not stopped
   return ['stop', 'warn', 'pass', 'blocked', 'allowed', 'overridden', 'paused'].includes(r.outcome) ? r.outcome : '';
 }
 
@@ -409,7 +410,7 @@ const scopeFrom = (select) => {
 function settingsRow(label, s, scope, removable) {
   return el('tr', {},
     el('th', { scope: 'row', textContent: label }),
-    labelled(el('td', { textContent: scopeName(s) }), 'Scope'),
+    labelled(el('td', { textContent: s.enforce === false ? `${scopeName(s)}, observe only` : scopeName(s) }), 'Scope'),
     labelled(el('td', { textContent: typesText(s.denyTypes) }), 'Protects'),
     labelled(el('td', { textContent: budgetText(s) }), 'Daily budget'),
     labelled(el('td', { className: 'when' }, s.updatedAtMs ? when(s.updatedAtMs) : 'Built in'), 'Last changed'),
@@ -434,7 +435,7 @@ function settingsOf(s) {
     scope: typeof s.scope === 'string' ? s.scope : null,
     reach: finOr(s.reach, null), guardHops: finOr(s.guardHops, null),
     denyTypes: (arr(s.denyTypes) || []).filter((t) => typeof t === 'string'),
-    hubCap: s.hubCap === true, maxServiceChanges: finOr(s.maxServiceChanges, 0), maxHighRisk: finOr(s.maxHighRisk, 0), updatedAtMs: finOr(s.updatedAtMs),
+    hubCap: s.hubCap === true, enforce: s.enforce !== false, maxServiceChanges: finOr(s.maxServiceChanges, 0), maxHighRisk: finOr(s.maxHighRisk, 0), updatedAtMs: finOr(s.updatedAtMs),
   };
 }
 /** The getSettings reply, checked, or a BadReply. */
@@ -456,6 +457,7 @@ function renderSettings(r) {
   // The quick Scope control edits the default for all projects (else the built-in one).
   const all = r.default || r.builtIn;
   scopeOptions($('scopeQuick'), all);
+  $('observeOnly').checked = all.enforce === false;
   showScopeHint();
   const rows = [];
   if (r.default) rows.push(settingsRow('All projects (default)', r.default, '*', true));
@@ -555,11 +557,11 @@ $('scopeForm').addEventListener('submit', async (e) => {
   state.savingSettings = true;
   submit.disabled = true;
   let r;
-  try { r = await call('saveSettings', { scope: '*', ...scopeFrom($('scopeQuick')), denyTypes: all.denyTypes }); } catch (err) { r = failed(err, 'Could not save the scope.'); }
+  try { r = await call('saveSettings', { scope: '*', ...scopeFrom($('scopeQuick')), denyTypes: all.denyTypes, enforce: !$('observeOnly').checked }); } catch (err) { r = failed(err, 'Could not save the scope.'); }
   state.savingSettings = false;
   submit.disabled = false;
   if (r?.ok !== true) return say($('scopeMsg'), errOf(r, 'Could not save the scope.'), 'err');
-  say($('scopeMsg'), `Saved: ${scopeName(r)} scope for all projects without settings of their own.`, 'ok');
+  say($('scopeMsg'), `Saved: ${scopeName(r)} scope${r.enforce === false ? ', observe only (agent moves are recorded, not stopped)' : ''} for all projects without settings of their own.`, 'ok');
   loadSettings();
 });
 

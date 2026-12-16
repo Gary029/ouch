@@ -728,10 +728,50 @@ def activity(b):
         p.context.close()
 
 
+def panel_story(b):
+    """Empty state, guard-missing notice and permission refusal under hostile or malformed replies."""
+    # Empty state: demoKey hostile, not a key, the current item, or a number -> no demo link, nothing injected.
+    for label, val in (('xss', 'window.HX'), ('not a key', "'javascript:alert(1)'"), ('same item', "'PAY-301'"), ('number', '12'), ('object', "{ key: window.HX }")):
+        hook = r"""async (n, p, orig) => { if (n === 'assess') { const d = await orig(); d.graph = { nodes: [{ id: 'PAY-301', type: 'work', label: 'Only me', hops: 0 }], edges: [] }; d.issueKey = 'PAY-301'; d.reasons = []; d.hitCounts = {}; d.verdict = 'pass'; d.score = 0; d.breach = null; d.demoKey = %s; return d; } return window.__NEG_PASS; }""" % val
+        for gl in ('', '&nogl=1'):
+            p, errs = newpage(b, w=340, hook=hook)
+            p.goto(PANEL + '?case=demo' + gl); wait_verdict(p); p.wait_for_timeout(500)
+            x = p.evaluate(XSS_JS)
+            ok = p.locator('#demolink').count() == 0 and not p.locator('#empty').is_hidden() and x['xss'] is None and not x['injected'] and not [e for e in errs if 'pageerror' in e]
+            check(f'empty state, demoKey {label} ({"2D" if gl else "3D"}): no demo link, nothing injected, no error', ok, (p.locator('#empty').inner_text()[:160], x, errs))
+            p.context.close()
+    # Guard missing with odd steps: hostile text, non-strings, a string instead of a list, too many.
+    for label, steps in (('xss steps', '[window.HX, { text: window.HX }, null, 42, "", "  "]'), ('steps as a string', '"Add the validator"'), ('80 steps', 'Array.from({ length: 80 }, (_, i) => "Step " + i)'), ('no steps', 'undefined')):
+        hook = r"""async (n, p, orig) => { if (n === 'approval' && p.action === 'status') return { ok: true, approved: false, assignedToAgent: true };
+          if (n === 'tryAgentMove') return { ok: true, moved: true, refused: false, guardMissing: true, movedBack: true, backTo: window.HX, steps: %s }; return window.__NEG_PASS; }""" % steps
+        p, errs = newpage(b, w=320, hook=hook)
+        p.goto(PANEL + '?nogl=1&case=demo'); wait_verdict(p); p.wait_for_timeout(300)
+        p.click('#trybtn'); p.wait_for_timeout(500)
+        x = p.evaluate(XSS_JS)
+        txt = p.locator('#tryresult').inner_text()
+        n_li = p.locator('#tryresult .guardmiss li').count()
+        ok = 'Ouch rule isn' in txt and n_li <= 8 and x['xss'] is None and not x['injected'] and not BAD_COPY.search(txt) and not p.evaluate(OVERFLOW_JS) and not [e for e in errs if 'pageerror' in e]
+        check(f'guard missing, {label}: notice shown, at most 8 steps, escaped, fits 320', ok, (txt[:200], n_li, x, p.evaluate(OVERFLOW_JS), errs))
+        p.context.close()
+    # Permission refusal: hostile message, no message, and 403 with only a status.
+    for label, reply in (('xss message', '{ ok: false, permission: true, error: window.HX }'), ('no message', "{ ok: false, code: 'permission' }"), ('status 403 only', '{ ok: false, status: 403 }'), ('backend text', "{ ok: false, error: 'You need permission to transition this work item to try an AI agent move.' }")):
+        hook = r"""async (n, p, orig) => { if (n === 'approval' && p.action === 'status') return { ok: true, approved: false, assignedToAgent: true };
+          if (n === 'tryAgentMove') return %s; return window.__NEG_PASS; }""" % reply
+        p, errs = newpage(b, w=340, hook=hook)
+        p.goto(PANEL + '?nogl=1&case=demo'); wait_verdict(p); p.wait_for_timeout(300)
+        p.click('#trybtn'); p.wait_for_timeout(500)
+        x = p.evaluate(XSS_JS)
+        txt = p.locator('#tryresult').inner_text()
+        ok = p.locator('#tryresult .tryerr.perm').count() == 1 and txt.strip() and 'Try again' not in txt and x['xss'] is None and not x['injected'] and not p.is_disabled('#trybtn')
+        if label != 'xss message': ok = ok and 'You need permission to transition this work item' in txt
+        check(f'permission refusal, {label}: plain message, button usable', ok, (txt[:200], x))
+        p.context.close()
+
+
 with sync_playwright() as pw:
     b = pw.chromium.launch(headless=True, args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
     only = os.environ.get('OUCH_NEG_ONLY')
-    for fn in (panel_xss, panel_worst, panel_scores, panel_malformed, panel_failures, panel_double_and_slow, panel_focus_keyboard, panel_state, panel_perf, panel_contrast, activity):
+    for fn in (panel_xss, panel_worst, panel_scores, panel_malformed, panel_failures, panel_double_and_slow, panel_focus_keyboard, panel_state, panel_story, panel_perf, panel_contrast, activity):
         if only and fn.__name__ not in only.split(','):
             continue
         try:

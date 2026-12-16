@@ -181,7 +181,7 @@ test('demo: the second agent’s guarded transition is blocked with the shared i
   const r = await move(f, 'PAY-5', IN_PROGRESS, deps);
   assert.equal(r.result, false);
   assert.equal(r.source, 'collision');
-  assert.equal(r.errorMessage, 'Ouch: this change overlaps PAY-3, PAY-4, PAY-5 and 3 more with the lane held by another AI agent on PAY-2 since 03:00 UTC. Wait until PAY-2 is done, or a person can approve it in the Ouch panel on this work item to let it through and share the lane.');
+  assert.equal(r.errorMessage, 'Ouch: this change overlaps PAY-3, PAY-4, PAY-5 and 3 more with the lane held by another AI agent on PAY-2 since 03:00 UTC. Wait until PAY-2 is done, or let a person approve it to share the lane. Approve it in the Ouch panel on PAY-5.');
   assert.equal(/Payments API|Notifications|Checkout/.test(r.errorMessage), false, 'keys only, no summaries');
   assert.equal(reg.store.lanes.filter((l) => l.issueKey === 'PAY-5' && !l.releasedAtMs).length, 1, 'B keeps the lane it had from its assignment');
   assert.ok(r.errorMessage.length <= 400);
@@ -541,7 +541,7 @@ test('hub cap: off by default (43 and 55 stay), on per project it makes big comp
 
 test('settings: hubCap and the daily budget are checked, optional, and kept when a page leaves them out', async () => {
   const base = { reach: 1, guardHops: 2, denyTypes: [] };
-  assert.deepEqual(validateSettings({ ...base, hubCap: true, maxServiceChanges: '7', maxHighRisk: 0 }), { ...base, hubCap: true, maxServiceChanges: 7, maxHighRisk: 0 });
+  assert.deepEqual(validateSettings({ ...base, hubCap: true, maxServiceChanges: '7', maxHighRisk: 0 }), { ...base, hubCap: true, maxServiceChanges: 7, maxHighRisk: 0, enforce: true });
   for (const hubCap of ['true', 1, 'on']) assert.throws(() => validateSettings({ ...base, hubCap }), /Hub cap must be on or off/);
   for (const maxServiceChanges of [-1, 101, 2.5, 'x', true]) assert.throws(() => validateSettings({ ...base, maxServiceChanges }), /Agent changes per service per day must be a whole number from 0 to 100/);
   for (const maxHighRisk of [-1, 501, '1e2']) assert.throws(() => validateSettings({ ...base, maxHighRisk }), /High-risk items per agent per day must be a whole number from 0 to 500/);

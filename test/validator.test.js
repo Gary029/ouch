@@ -4,10 +4,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeJira } from './fakeJira.js';
 import { seedDemo } from '../forge/src/seed.js';
-import { validateTransition, parseJiraTime, verdictInputs, lastAssigneeChangeMs, knownAgentFrom, OVERRIDE_LABEL, FRESH_MS, ANY_AGENT } from '../forge/src/validator.js';
+import { validateTransition, parseJiraTime, verdictInputs, lastAssigneeChangeMs, knownAgentFrom, OVERRIDE_LABEL, FRESH_MS, ANY_AGENT, GUARD_SEEN, WOULD_BLOCK, removalsIn, tamperMessage } from '../forge/src/validator.js';
 import { clearanceFor } from '../forge/src/assessment.js';
 import { buildGraph } from '../forge/src/graphSource.js';
 import { memApprovals } from './memStores.js';
+import { settingsReader } from '../forge/src/settings.js';
 
 const BOT = { accountId: '557058:0d1e2f3a-aaaa-bbbb-cccc-1234567890ab', displayName: 'Coding agent', accountType: 'app' };
 const PERSON = { accountId: '712020:11111111-2222-3333-4444-555555555555', displayName: 'Dewi', accountType: 'atlassian' };
@@ -415,7 +416,7 @@ test('a pause state that cannot be read holds an agent’s move, on every target
 
 // ---------- the panel's simulated agent move (Ouch's own app account) ----------
 
-test('Ouch’s own app account is checked as an agent whose task is this item, and is not recorded by the validator', async () => {
+test('Ouch’s own app account is checked as an agent whose task is this item, and the validator leaves only an actorless guard marker', async () => {
   const f = await site();
   const OUCH = { accountId: '557058:0ac40000-0000-0000-0000-00000000ac40', accountType: 'app' };
   f.setAssignee('PAY-12', PERSON);
@@ -423,7 +424,9 @@ test('Ouch’s own app account is checked as an agent whose task is this item, a
   const r = await run(f, s, 'PAY-12', { selfAccountId: async () => OUCH.accountId }, OUCH);
   assert.equal(r.result, false);
   assert.equal(r.errorMessage, STOP_MSG, 'the same decision path as the panel’s agent view');
-  assert.deepEqual(s.decisions, [], 'recorded by the panel resolver, with who clicked');
+  // The panel resolver records the move with who clicked; the validator leaves a marker with no actor (the activity
+  // page lists only rows with an actor), so the panel can tell that the guard ran on this transition.
+  assert.deepEqual(s.decisions, [{ transitionTo: '31', issueKey: 'PAY-12', accountId: null, decision: 'blocked', source: GUARD_SEEN, message: STOP_MSG, mover: 'mover:self' }]);
   f.setAssignee('PAY-6', PERSON);
   const ok = await run(f, store(), 'PAY-6', { selfAccountId: async () => OUCH.accountId }, OUCH);
   assert.equal(ok.result, true);
@@ -626,4 +629,133 @@ test('known agent: a paused person-through-MCP whose type cannot be looked up is
   const asApp = await run(f, store(), 'PAY-12', { pausedFor, knownAgent: async (id) => knownAgentFrom(id === PERSON.accountId ? { pauseEvent: 1 } : {}) }, PERSON);
   assert.equal(asApp.result, false);
   assert.equal(asApp.source, 'paused');
+});
+
+// ---------- link tampering ----------
+
+const at = (hhmm) => `2026-12-16T${hhmm}:00.000+0700`;
+const linkRemoved = (other, author, created) => ({ author, created, items: [{ field: 'Link', fieldtype: 'jira', from: other, fromString: `This issue relates to ${other}`, to: null, toString: null }] });
+const labelRemoved = (from, to, author, created) => ({ author, created, items: [{ field: 'labels', fieldtype: 'jira', fromString: from, toString: to }] });
+const linkedOf = (f, key) => f.issues.get(key).fields.issuelinks.map((l) => l.outwardIssue?.key ?? l.inwardIssue?.key);
+
+test('tampering: removalsIn finds removed links and removed ouch-type-* labels only', () => {
+  const entries = [
+    linkRemoved('PAY-11', BOT, at('09:50')),
+    { created: at('09:51'), items: [{ field: 'Link', from: null, to: 'PAY-3', toString: 'This issue relates to PAY-3' }] }, // added
+    labelRemoved('ouch-demo ouch-type-decision', 'ouch-demo', BOT, at('09:52')),
+    labelRemoved('ouch-demo urgent', 'ouch-demo', BOT, at('09:53')), // not an Ouch type label
+    { created: at('09:54'), items: [{ field: 'Link', fromString: 'This issue is blocked by PAY-4', to: null }] }, // key only in the text
+  ];
+  assert.deepEqual(removalsIn(entries, 'PAY-6').map((r) => [r.kind, r.other ?? r.label]), [['link', 'PAY-11'], ['label', 'ouch-type-decision'], ['link', 'PAY-4']]);
+  assert.deepEqual(removalsIn(entries, 'PAY-6', { links: false }).map((r) => r.label), ['ouch-type-decision']);
+  assert.deepEqual(removalsIn(null, 'PAY-6'), []);
+});
+
+test('tampering: a link removed from the item since it was assigned to the agent holds the agent’s move', async () => {
+  const f = await site();
+  f.reassign('PAY-6', BOT, PERSON, at('09:40'));
+  assert.equal((await run(f, store(), 'PAY-6')).result, true, 'nothing removed: the pass verdict lets it through');
+  f.changelog.get('PAY-6').push(linkRemoved('PAY-7', BOT, at('09:50')));
+  const s = store();
+  const r = await run(f, s, 'PAY-6');
+  assert.equal(r.result, false);
+  assert.equal(r.source, 'tamper');
+  assert.equal(r.errorMessage, 'Ouch stopped this: a link or label was removed since the agent was assigned (link PAY-6 – PAY-7 removed). Approve it in the Ouch panel on PAY-6.');
+  assert.equal(r.errorMessage, tamperMessage('link PAY-6 – PAY-7 removed', 'PAY-6'));
+  assert.deepEqual([s.decisions[0].decision, s.decisions[0].source, s.decisions[0].accountId], ['blocked', 'tamper', BOT.accountId]);
+  // A person moving it is never held.
+  assert.equal((await run(f, store(), 'PAY-6', {}, PERSON)).result, true);
+});
+
+test('tampering: a removal before the agent was assigned does not count; one on a directly linked item’s ouch-type label does', async () => {
+  const f = await site();
+  f.changelog.set('PAY-7', [linkRemoved('PAY-8', PERSON, at('09:00'))]);
+  f.reassign('PAY-7', BOT, PERSON, at('09:40'));
+  assert.equal((await run(f, store(), 'PAY-7')).result, true, 'the link went before the agent got the item');
+  const linked = linkedOf(f, 'PAY-7');
+  assert.ok(linked.length > 0);
+  const n = linked[0];
+  // Before the assignment: no.
+  f.changelog.set(n, [labelRemoved('ouch-demo ouch-type-service', 'ouch-demo', BOT, at('09:30'))]);
+  assert.equal((await run(f, store(), 'PAY-7')).result, true);
+  // After it: held, naming the linked item and the label.
+  f.changelog.get(n).push(labelRemoved('ouch-demo ouch-type-decision', 'ouch-demo', BOT, at('09:45')));
+  const r = await run(f, store(), 'PAY-7');
+  assert.equal(r.result, false);
+  assert.equal(r.source, 'tamper');
+  assert.match(r.errorMessage, new RegExp(`\\(label ouch-type-decision removed from ${n}\\)`));
+  // A linked item whose history cannot be read is skipped (logged), not a reason to hold.
+  f.changelog.delete(n);
+  f.issues.get('PAY-7').fields.issuelinks.push({ id: '999', type: { name: 'Relates' }, outwardIssue: { key: 'PAY-999' } });
+  assert.equal((await run(f, store(), 'PAY-7')).result, true);
+});
+
+test('tampering: an agent assigned at creation (no assignee change in the log) is checked over the whole log; the item’s unreadable history holds the move', async () => {
+  const f = await site();
+  f.setAssignee('PAY-6', BOT);
+  f.changelog.set('PAY-6', [labelRemoved('ouch-demo ouch-type-service', 'ouch-demo', BOT, at('09:50'))]);
+  const r = await run(f, store(), 'PAY-6');
+  assert.equal(r.source, 'tamper');
+  assert.match(r.errorMessage, /label ouch-type-service removed from PAY-6/);
+  // The changelog read fails: the agent's move is held, not let through unchecked.
+  const broken = { ...f, jira: async (path, opts) => (/\/changelog\?/.test(path) ? Promise.reject(new Error('Jira request failed (500)')) : f.jira(path, opts)) };
+  const held = await run(broken, store(), 'PAY-6');
+  assert.equal(held.result, false);
+  assert.match(held.errorMessage, /^Ouch couldn't check this change \(the work item history could not be read\)/);
+});
+
+test('tampering: a person’s approval given after the removal lets the move through; one given before it does not', async () => {
+  const f = await site();
+  f.reassign('PAY-6', BOT, PERSON, at('09:40'));
+  f.changelog.get('PAY-6').push(linkRemoved('PAY-7', BOT, at('09:50')));
+  const approvals = memApprovals();
+  await approvals.add({ issueKey: 'PAY-6', agentId: BOT.accountId, approvedBy: PERSON.accountId, atMs: T0 - 15 * 60 * 1000 }); // 09:45
+  const before = await run(f, store(), 'PAY-6', { approvalsFor: approvals.list });
+  assert.equal(before.result, false);
+  assert.equal(before.source, 'tamper');
+  await approvals.add({ issueKey: 'PAY-6', agentId: BOT.accountId, approvedBy: PERSON.accountId, atMs: T0 - 1000 }); // 09:59:59
+  const after = await run(f, store(), 'PAY-6', { approvalsFor: approvals.list });
+  assert.equal(after.result, true);
+  assert.equal(after.decision, 'overridden');
+});
+
+// ---------- observe-only ----------
+
+test('observe-only (enforce: false): a stop is recorded as would-block with its message and the move goes through; a pause still holds', async () => {
+  const f = await site();
+  f.setAssignee('PAY-12', BOT);
+  const observe = settingsReader({ get: async (scope) => (scope === 'PAY' ? { reach: 1, guardHops: 2, denyTypes: ['decision', 'customer', 'incident', 'goal'], enforce: false } : null) });
+  const s = store();
+  const r = await run(f, s, 'PAY-12', { settingsFor: observe });
+  assert.equal(r.result, true);
+  assert.equal(r.decision, WOULD_BLOCK);
+  assert.equal(r.errorMessage, undefined);
+  assert.equal(s.decisions[0].decision, WOULD_BLOCK);
+  assert.equal(s.decisions[0].message, STOP_MSG, 'what it would have said is kept');
+  // Enforcing (the default) the same move is held.
+  assert.equal((await run(f, store(), 'PAY-12')).result, false);
+  // The kill switch is never observe-only.
+  const paused = await run(f, store(), 'PAY-12', { settingsFor: observe, pausedFor: async () => ({ paused: true }) });
+  assert.equal(paused.result, false);
+  assert.equal(paused.source, 'paused');
+  // The panel's simulated move leaves a would-block marker the panel can explain.
+  const OUCH = { accountId: '557058:0ac40000-0000-0000-0000-00000000ac40', accountType: 'app' };
+  f.setAssignee('PAY-12', PERSON);
+  const sim = store();
+  const tried = await run(f, sim, 'PAY-12', { settingsFor: observe, selfAccountId: async () => OUCH.accountId }, OUCH);
+  assert.equal(tried.result, true);
+  assert.deepEqual([sim.decisions[0].source, sim.decisions[0].decision, sim.decisions[0].message], [GUARD_SEEN, WOULD_BLOCK, STOP_MSG]);
+});
+
+test('observe-only: the overall deadline lets an agent’s move through as would-block', async () => {
+  const f = await site();
+  f.setAssignee('PAY-12', BOT);
+  const observe = settingsReader({ get: async (scope) => (scope === 'PAY' ? { reach: 1, guardHops: 2, denyTypes: ['decision'], enforce: false } : null) });
+  const slow = { ...f, jira: async (path, opts) => { if (/\/search\/jql/.test(path)) await new Promise((res) => setTimeout(res, 200)); return f.jira(path, opts); } };
+  const s = store();
+  const r = await run(slow, s, 'PAY-12', { settingsFor: observe, deadlineMs: 50 });
+  assert.equal(r.result, true);
+  assert.equal(r.decision, WOULD_BLOCK);
+  assert.equal(r.source, 'deadline');
+  assert.match(s.decisions[0].message, /took longer than/);
 });

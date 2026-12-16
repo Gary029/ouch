@@ -43,7 +43,8 @@ export function toCsv(rows) {
 // ---------- the page's words ----------
 //
 // The page speaks the panel's words: a verdict is Go, Check or Stop, and a workflow move is Stopped, Went through or
-// Approved. Display only: the stored outcomes (pass, warn, stop; blocked, allowed, overridden), the CSV export and
+// Approved, and an observe-only hold (would-block) is Would stop. Display only: the stored outcomes (pass, warn, stop;
+// blocked, allowed, overridden, would-block), the CSV export and
 // the rows the resolver returns keep their values.
 
 export const VERDICT_WORD = { pass: 'Go', warn: 'Check', stop: 'Stop' };
@@ -52,6 +53,7 @@ const MOVE_WORD = [
   [/^Validator: overridden/, 'Approved'],
   [/^Validator: blocked/, 'Stopped'],
   [/^Validator: allowed/, 'Went through'],
+  [/^Validator: would-block/, 'Would stop'],
 ];
 
 /** A row's "What happened" in the page's words (row: one row of the activity reply). */

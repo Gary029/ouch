@@ -52,7 +52,7 @@ function memStore(saved = {}) {
 
 test('settings: reach, guard distance and types are checked on the server', () => {
   const ok = { reach: 1, guardHops: 2, denyTypes: ['customer', 'decision'] };
-  const later = { hubCap: false, maxServiceChanges: 5, maxHighRisk: 20 }; // fields added later: built-in when missing
+  const later = { hubCap: false, maxServiceChanges: 5, maxHighRisk: 20, enforce: true }; // fields added later: built-in when missing
   assert.deepEqual(validateSettings(ok), { reach: 1, guardHops: 2, denyTypes: ['decision', 'customer'], ...later }, 'fixed order');
   assert.deepEqual(validateSettings({ reach: '3', guardHops: '4', denyTypes: [] }), { reach: 3, guardHops: 4, denyTypes: [], ...later });
   for (const reach of [9, -1, 4, 1.5, '2abc', '', null, true, '1e0', NaN]) {
@@ -201,8 +201,10 @@ test('the trigger and the workflow validator use the same settings path', async 
   assert.equal(noAgent.reach, 2, 'fail-closed clearance still carries the settings');
 
   const deps = { now: () => Date.parse('2026-12-16T03:00:00.000Z'), log: () => {} };
-  const blocked = await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } } }, f.jira, deps);
+  // The validator reads the item's history (link tampering): an empty changelog.
+  const jira = (path, opts) => (/\/changelog\?/.test(path) ? { startAt: 0, total: 0, values: [] } : f.jira(path, opts));
+  const blocked = await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } } }, jira, deps);
   assert.equal(blocked.result, false, 'built-in settings: the decision next to PAY-12 stops the agent');
-  const relaxed = await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } } }, f.jira, { ...deps, settingsFor: settingsReader(memStore({ PAY: { reach: 1, guardHops: 2, denyTypes: ['customer'] } })) });
+  const relaxed = await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } } }, jira, { ...deps, settingsFor: settingsReader(memStore({ PAY: { reach: 1, guardHops: 2, denyTypes: ['customer'] } })) });
   assert.equal(relaxed.result, true, 'PAY protects only customers: let through');
 });

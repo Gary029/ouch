@@ -40,7 +40,8 @@ All of it is stored in Forge SQL, a database that Atlassian hosts for each insta
 | `agent_changes` | The daily change budget: work item key, agent account ID, UTC day, services reached, count of high-risk items, time. | Atlassian account IDs. |
 | `clearance_settings` | Agent rules per project or site-wide: reach, guard distance, protected item types, budgets, the hub-cap switch, who changed them and when. | The admin's account ID. |
 | `app_accounts` | The admin's list of which app accounts are AI agents and which are not (for example Jira Automation), who set it and when. | Atlassian account IDs. |
-| `reviewer_picks` | A cached reviewer suggestion per work item: work item key, a hash of what the change reaches, source (Jira or Teamwork Graph), the suggested person, time. | The person's account ID, display name, keys of their recent work items and the names of their teams. |
+| `reviewer_accounts` | A cached reviewer suggestion per work item, kept for one hour so the suggestion does not change between checks: work item key, a hash of what the change reaches, source (Jira or Teamwork Graph), the suggested person's account ID, time. Display names, team names and recent work are not stored: Ouch reads them again when it shows the suggestion. It replaces an earlier `reviewer_picks` table, which also held names; Ouch deletes that table when it updates. | The person's account ID. |
+| `comment_keys` | One key per AI agent assignment (work item key, agent account ID, assignment), so the automatic comment is posted only once even if Jira delivers the event twice. | Atlassian account IDs. |
 | `__migrations` | The names of database changes already applied. | None. |
 
 Ouch also writes some data into your Jira site itself. That data is stored by Jira, not by Ouch:
@@ -87,7 +88,7 @@ Forge keeps the app's function logs, and Atlassian controls how long they are ke
 
 Ouch stores data on behalf of the organisation that installed it. For access, correction or deletion of personal data, contact your Jira site administrator first. You can also write to SUPPORT_EMAIL_TODO. We will help the administrator find and remove the records.
 
-<!-- TODO before publishing: confirm the personal data reporting status (see SECURITY-ANSWERS.md, "Personal data"). If Ouch implements Atlassian's personal data reporting API, add: "Ouch checks Atlassian's personal data reporting service at least every 7 days and deletes or updates stored data for accounts that are closed or changed." If it stops storing display names instead, update the reviewer_picks row above. -->
+<!-- TODO before publishing: confirm the personal data reporting status (see SECURITY-ANSWERS.md, "Personal data"). If Ouch implements Atlassian's personal data reporting API, add: "Ouch checks Atlassian's personal data reporting service at least every 7 days and deletes or updates stored data for accounts that are closed or changed." Ouch no longer stores display names or team names (the reviewer cache holds account IDs only, see `reviewer_accounts` above). -->
 
 ## Children
 

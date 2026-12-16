@@ -14,6 +14,7 @@ import {
   rovoMcpPeople, personThroughLabel, getAppAccounts, setAppAccount, appListsFrom, MAX_APP_ACCOUNTS, needsAttention, ATTENTION_MAX,
 } from '../forge/src/activity.js';
 import { stopMessage, approveHint, APPROVE_HINT } from '../forge/src/validator.js';
+import { displayWhat } from '../forge/src/activityView.js';
 
 const BOT = { accountId: '557058:0d1e2f3a-aaaa-bbbb-cccc-1234567890ab', displayName: 'Coding agent', accountType: 'app' };
 const BOT2 = { accountId: '557058:ffffffff-0000-0000-0000-000000000000', displayName: 'Docs agent', accountType: 'app' };
@@ -564,11 +565,73 @@ test('settings: the page saves valid settings with who and when, and refuses bad
   assert.equal(s.text, 'project PAY settings: reach 1, guard 2 hops, protects decision, customer');
   await saveSettings(req({ scope: '*', reach: 2, guardHops: 3, denyTypes: ['goal'] }), deps);
   const after = await getSettings(req(), deps);
-  assert.deepEqual(after.projects, [{ scope: 'PAY', reach: 1, guardHops: 2, denyTypes: ['decision', 'customer'], hubCap: false, maxServiceChanges: 5, maxHighRisk: 20, updatedBy: ADMIN, updatedAtMs: T0 }]);
+  assert.deepEqual(after.projects, [{ scope: 'PAY', reach: 1, guardHops: 2, denyTypes: ['decision', 'customer'], hubCap: false, maxServiceChanges: 5, maxHighRisk: 20, enforce: true, updatedBy: ADMIN, updatedAtMs: T0 }]);
   assert.equal(after.default.reach, 2);
   assert.deepEqual(await removeSettings(req({ scope: 'PAY' }), deps), { ok: true, scope: 'PAY' });
   assert.equal((await getSettings(req(), deps)).projects.length, 0);
   assert.equal((await removeSettings(req({ scope: 'bad key!' }), deps)).ok, false);
+});
+
+test('settings: observe only is stored per scope, kept when a page leaves it out, and NULL (older rows) enforces', async () => {
+  let rows = [{ scope: 'OLD', reach: 1, guard_hops: 2, deny_types: 'customer', updated_by: ADMIN, updated_at_ms: T0 }];
+  const saved = [];
+  const deps = {
+    jira: adminJira().jira, now: () => T0, log: () => {},
+    readSettings: async () => rows,
+    saveSettings: async (v) => {
+      saved.push(v);
+      rows = [...rows.filter((r) => r.scope !== v.scope), { scope: v.scope, reach: v.reach, guard_hops: v.guardHops, deny_types: v.denyTypes.join(','), hub_cap: v.hubCap ? 1 : 0, max_service_changes: v.maxServiceChanges, max_high_risk: v.maxHighRisk, enforce: v.enforce ? 1 : 0, updated_by: v.by, updated_at_ms: v.atMs }];
+    },
+  };
+  assert.equal((await getSettings(req(), deps)).projects[0].enforce, true, 'a row saved before the column enforces');
+  const s = await saveSettings(req({ scope: '*', reach: 1, guardHops: 2, denyTypes: ['customer'], enforce: false }), deps);
+  assert.equal(s.ok, true);
+  assert.equal(s.enforce, false);
+  assert.match(s.text, /observe only/);
+  assert.equal(saved.at(-1).enforce, false);
+  assert.equal((await getSettings(req(), deps)).default.enforce, false);
+  // A page that does not send enforce (the project form) keeps the saved value.
+  await saveSettings(req({ scope: '*', reach: 0, guardHops: 3, denyTypes: ['goal'] }), deps);
+  assert.equal(saved.at(-1).enforce, false);
+  assert.equal((await getSettings(req(), deps)).default.enforce, false);
+  await saveSettings(req({ scope: '*', reach: 0, guardHops: 3, denyTypes: ['goal'], enforce: true }), deps);
+  assert.equal((await getSettings(req(), deps)).default.enforce, true);
+  assert.equal((await saveSettings(req({ scope: '*', reach: 1, guardHops: 2, denyTypes: [], enforce: 'no' }), deps)).ok, false);
+  // enforce 0 stored as a string by the driver still reads as observe only
+  rows = [{ scope: 'PAY', reach: 1, guard_hops: 2, deny_types: '', enforce: '0', updated_at_ms: T0 }];
+  assert.equal((await getSettings(req(), deps)).projects[0].enforce, false);
+});
+
+test('observe only is stored: v030 adds clearance_settings.enforce last, and index.js reads, maps and upserts it', async () => {
+  const { MIGRATIONS } = await import('../forge/src/migrations.js');
+  assert.deepEqual(MIGRATIONS.at(-1), ['v030_settings_enforce', 'ALTER TABLE clearance_settings ADD COLUMN enforce TINYINT']);
+  const index = readFileSync(new URL('../forge/src/index.js', import.meta.url), 'utf8');
+  assert.match(index, /SELECT reach, guard_hops, deny_types, hub_cap, max_service_changes, max_high_risk, enforce FROM clearance_settings WHERE scope = \?/);
+  assert.match(index, /r\.enforce == null \? \{\} : \{ enforce: Number\(r\.enforce\) !== 0 \}/);
+  assert.match(index, /SELECT scope, [^']*\benforce\b[^']* FROM clearance_settings'/);
+  assert.match(index, /max_high_risk, enforce, updated_by, updated_at_ms\)\s*VALUES \((\?, ){9}\?\)/);
+  assert.match(index, /enforce = VALUES\(enforce\)/);
+  assert.match(index, /maxHighRisk, enforce \? 1 : 0, by, atMs\)/);
+  // The guard marker and the demo loader's guard install are wired.
+  assert.match(index, /tryAgentMove\(req, asUser, \{[^}]*\bguardSeen\b[^}]*\}\)/);
+  assert.match(index, /loadDemo\(req, asUser, \{ appContext: getAppContext, rawJira: rawAsUser \}\)/);
+  assert.match(index, /source = \? AND actor_id IS NULL/);
+});
+
+test('would-block: an observe-only hold reads like a stop with its reason, is counted, and never needs attention', () => {
+  const msg = stopMessage('PAY-12 → PAY-11 Decision: retries max 3', '', 'PAY-12');
+  const rows = toRows({ decisions: [
+    { id: 1, issue_key: 'PAY-12', actor_id: BOT.accountId, decision: 'would-block', source: 'stale', message: msg, ts: 100 },
+    { id: 2, issue_key: 'PAY-12', actor_id: null, decision: 'would-block', source: 'guard-check', message: msg, ts: 101 },
+    { id: 3, issue_key: 'PAY-13', actor_id: BOT.accountId, decision: 'blocked', source: 'stale', message: msg, ts: 99 },
+  ] });
+  assert.deepEqual(rows.map((r) => r.id), ['v1', 'v3'], 'the guard marker (no actor) is not a log row');
+  assert.equal(rows[0].outcome, 'would-block');
+  assert.equal(rows[0].reason, toRows({ decisions: [{ id: 3, actor_id: 'x', decision: 'blocked', message: msg, ts: 1 }] })[0].reason);
+  assert.ok(rows[0].reason && !/Approve it in the Ouch panel/.test(rows[0].reason));
+  assert.equal(summarize(rows, 7), 'Last 7 days: 0 agent checks, 1 stopped, 0 approved by a person, 1 would have been stopped (observe only).');
+  assert.deepEqual(needsAttention(rows).map((r) => r.issueKey), ['PAY-13']);
+  assert.equal(displayWhat(describeRow(rows[0])), 'Would stop');
 });
 
 test('oneLine picks the pause, then the clearance breach, then the first reason', () => {

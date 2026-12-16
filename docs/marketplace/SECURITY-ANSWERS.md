@@ -10,7 +10,7 @@ Answers for the Marketplace **Privacy & Security** tab, based on `forge/manifest
 
 **Where?** Only in Atlassian-hosted Forge storage: Forge SQL (`sql: main`, MySQL-compatible), one database per installation. Ouch has no external servers or databases, and stores nothing in the browser beyond the session.
 
-**What is stored?** (All tables are created in `forge/src/migrations.js`, plus `reviewer_picks` in `forge/src/teamwork.js`.)
+**What is stored?** (All tables are created in `forge/src/migrations.js`. The earlier `reviewer_picks` table from `forge/src/teamwork.js`, which held names, is dropped by migration v028.)
 
 | Table | Contents | Personal data |
 |---|---|---|
@@ -23,7 +23,8 @@ Answers for the Marketplace **Privacy & Security** tab, based on `forge/manifest
 | `agent_changes` | Daily change budget per agent | accountId |
 | `clearance_settings` | Admin policy per project, `updated_by` | accountId |
 | `app_accounts` | Admin list of which app accounts are AI agents | accountId |
-| `reviewer_picks` | Cached reviewer suggestion: `person` JSON = accountId, **display name**, recent item keys, **team names** | accountId, display name, team names |
+| `reviewer_accounts` | Cached reviewer suggestion (1 h TTL): issue key, reach hash, source, accountId, time. Names and teams are read live, never stored | accountId |
+| `comment_keys` | Dedupe key of the assignment comment: issue key, agent accountId, assignment id | accountId |
 | `__migrations` | Schema version | none |
 
 **Data written into Jira (stored by Jira, not by the app):**
@@ -99,7 +100,7 @@ When a change is risky, the issue panel suggests who should review it. It asks T
 
 ## 7. Personal data handling
 
-- **Personal data stored:** Atlassian account IDs in all audit tables. Display names and team names in `reviewer_picks.person`. Work item summaries can appear in `verdicts.reasons`.
+- **Personal data stored:** Atlassian account IDs only, in the audit tables and the reviewer cache (`reviewer_accounts`). No display names or team names are stored: the reviewer's name and teams are read from Jira and Teamwork Graph when shown. Work item summaries can appear in `verdicts.reasons`.
 - **Not stored:** email addresses, avatars, IP addresses, tokens or credentials.
 - **Purpose:** the audit trail (who checked, who approved, who paused) and the workflow validator's decisions.
 - **Access:** only Jira admins, through "Ouch: agents", with an `ADMINISTER` check on every resolver call. The panel shows approvals for the open item to people who can open it.
@@ -116,19 +117,19 @@ When a change is risky, the issue panel suggests who should review it. It asks T
 - Atlassian staff have said several times (2018, 2021, 2022) that an **accountId alone is not personal data**. A developer community thread from 13–14 Aug 2026 summarises this (community.developer.atlassian.com/t/102147). No staff member has restated it since 2022.
 - **Ouch today:**
   - Most tables store bare accountIds, which on Atlassian's stated position need no reporting.
-  - `reviewer_picks.person` stores **display names** and team names. Those are personal data, so Ouch **must report** today.
+  - DONE: Ouch no longer stores display names or team names. The reviewer cache (`reviewer_accounts`, migration v027) holds `{ source, accountId, atMs }` only, and migration v028 drops the old `reviewer_picks` table that held names. Recent work items and teams are kept only in function memory.
   - Ouch does **not** implement reporting yet. There is no `report:personal-data` scope and no scheduled trigger.
-- **ACTION (choose one before submitting; this is the likeliest rejection reason):**
-  1. **Preferred (about 1 h):** stop storing names in `reviewer_picks`. Cache `{ accountId, recentItems }` only and look up names when the panel renders. Team names are org data, but drop them too or look them up live. Ouch then stores only accountIds and issue data, and the answer becomes "stores Atlassian account IDs only; no reportable personal data".
-  2. **Belt and braces (about 3–4 h):** also implement reporting.
+- **Answer:** "stores Atlassian account IDs only; no reportable personal data" (option 1 below is done).
+  1. **Done:** stop storing names. The cache holds account IDs only; names are looked up when shown.
+  2. **Belt and braces (about 3–4 h, optional):** also implement reporting.
      - Add a weekly `scheduledTrigger` that collects distinct account IDs from all tables and calls `privacy.reportPersonalData` in batches of 90.
-     - On `closed`, replace the account ID with a placeholder such as `closed-account` in audit rows (or delete them), and delete `reviewer_picks` rows.
+     - On `closed`, replace the account ID with a placeholder such as `closed-account` in audit rows (or delete them), and delete `reviewer_accounts` and `comment_keys` rows.
      - Add the `report:personal-data` scope.
      - This also covers the open question of whether a closed account's ID must be erased.
 
 ## 8. Retention and deletion
 
-- **While installed:** rows are kept indefinitely. There is no prune job, and the activity page reads up to 90 days. ACTION (recommended): a scheduled prune of `verdicts`, `validator_decisions`, `lane_events` and `agent_changes` older than 180 days, and of `reviewer_picks` past their TTL. This also keeps the database under Forge SQL's 1 GiB per installation.
+- **While installed:** rows are kept indefinitely. There is no prune job, and the activity page reads up to 90 days. ACTION (recommended): a scheduled prune of `verdicts`, `validator_decisions`, `lane_events` and `agent_changes` older than 180 days, and of `reviewer_accounts` past their TTL and old `comment_keys`. This also keeps the database under Forge SQL's 1 GiB per installation.
 - **On uninstall:** Forge soft-deletes the hosted data, keeps it 28 days for recovery, then deletes it. Source: Forge storage reference / hosted storage data lifecycle (found by search). **UNVERIFIED for Forge SQL specifically:** the Forge SQL page (updated 25 Nov 2026) does not state this.
 - **On request:** the customer's admin can delete per-project settings and app account entries in the app. Full deletion means uninstalling. ACTION (optional): add a "Delete all Ouch data" button for admins.
 - **Data in Jira** (comments, labels, properties, the demo project) remains after uninstall. It is customer Jira data, and an admin can delete it.
@@ -143,7 +144,7 @@ When a change is risky, the issue panel suggests who should review it. It asks T
   - The admin resolvers check the module key and Jira admin permission on every call.
   - Approvals are accepted only from `accountType: atlassian` (a person).
 - **SQL:** every query uses bound parameters. The only inlined value is a numeric limit that Ouch clamps itself.
-- **ACTION, known gap (confused deputy):** `tryAgentMove` ("See what Jira does") checks that the user can view the item and is a person. It does **not** check `TRANSITION_ISSUES` before the app account moves the item. A view-only user could therefore make the app move it to In Progress and back. Marketplace security requirements say "you must verify the expected permissions" before acting as the app. Fix: call `/rest/api/3/mypermissions?issueKey=…&permissions=TRANSITION_ISSUES` as the user first. This is about 30 minutes of work, plus one test. Fix it before submitting.
+- **Fixed (confused deputy):** `tryAgentMove` ("See what Jira does") first checks, as the signed-in user, that they can view the item, are a person (`accountType: atlassian`) and hold `TRANSITION_ISSUES` on it (`GET /rest/api/3/mypermissions?issueKey=…&permissions=TRANSITION_ISSUES`). Only then does the app account move the item, so a view-only user cannot make the app move it. Marketplace security requirements say "you must verify the expected permissions" before acting as the app; this is that check, covered by tests.
 - **Realtime:** global channels are not signed. Pings carry no data, so this is low risk. Optional fix: `signRealtimeToken`.
 
 ## 10. Vulnerability handling

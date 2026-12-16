@@ -142,14 +142,19 @@ export function applyCollision(result, collision, graph) {
 
 const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16);
 
+/** The same words as validator.approveHint(key) (lanes.js does not import the validator, which imports it). */
+const approveHint = (key) => `Approve it in the Ouch panel on ${KEY_RE.test(String(key ?? '')) ? key : 'this work item'}.`;
+
 /**
  * The validator's message for a collision: the shared keys (no summaries: the message is shown to whoever moves the
- * item and stored in validator_decisions), the holding item, and how to proceed.
+ * item and stored in validator_decisions), the holding item, and how to proceed. key: the work item being moved,
+ * named in the approval hint (validator.approveHint wording, which the activity page strips as the hint). note: an
+ * optional " (…)" aside put before the hint.
  */
-export function collisionMessage(c) {
+export function collisionMessage(c, key = null, note = '') {
   const shared = sharedText(c.shared, null);
   return `Ouch: this change overlaps ${shared} with the lane held by another AI agent on ${c.with.itemKey} since ${hhmm(c.heldSince)} UTC. `
-    + `Wait until ${c.with.itemKey} is done, or a person can approve it in the Ouch panel on this work item to let it through and share the lane.`;
+    + `Wait until ${c.with.itemKey} is done, or let a person approve it to share the lane${note}. ${approveHint(key)}`;
 }
 
 /**
