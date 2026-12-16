@@ -29,12 +29,15 @@ async function getIssue(jira, key) {
 
 /**
  * Breadth-first over issue links, parents and subtasks, up to maxDepth link hops and maxIssues issues.
+ * signal: { aborted } (an AbortSignal or a plain flag): checked before every batch, so a caller that gave up (the
+ * workflow validator's deadline) stops the walk issuing requests. Throws an error with aborted: true.
  * Returns { graph, incidents, issues } ready for engine.assess().
  */
-export async function buildGraph(jira, rootKey, { maxDepth = 6, maxIssues = 80 } = {}) {
+export async function buildGraph(jira, rootKey, { maxDepth = 6, maxIssues = 80, signal = null } = {}) {
   const issues = new Map();
   let frontier = [rootKey];
   for (let depth = 0; depth <= maxDepth && frontier.length && issues.size < maxIssues; depth++) {
+    if (signal?.aborted) throw Object.assign(new Error('the graph walk was cancelled'), { aborted: true });
     const batch = frontier.filter((k) => !issues.has(k)).slice(0, maxIssues - issues.size);
     const fetched = await Promise.all(batch.map((k) => getIssue(jira, k).catch((e) => { if (e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e; return null; })));
     const next = new Set();
@@ -205,8 +208,13 @@ function withSettings(base, settings) {
 
 /**
  * An agent's clearance, anchored on the work it was really given (not on the item being checked):
- *   taskKey         the work item the agent says it was asked to do (MCP and Rovo). Anchors = that item,
- *                   if the caller can open it; otherwise fail closed.
+ *   taskKey         the work item the agent says it was asked to do (MCP and Rovo). Accepted only if a JQL search
+ *                   `key = "<taskKey>" AND assignee = <owner>` returns it, where owner is taskOwner:
+ *                     undefined (default)  currentUser(): the caller (an MCP client or Rovo acts as that user)
+ *                     an account id        that account (a delegator's item must be assigned to the delegator)
+ *                     false                no assignment check, only that the caller can open it (the panel's
+ *                                          what-if view, which is about the item itself, not a claim by an agent)
+ *                   A taskKey that is not assigned to the owner fails closed: a self-declared task clears nothing.
  *   agentAccountId  the agent's account (assignment trigger). Anchors = its open assigned work items.
  *   neither         the open work items assigned to the calling user (currentUser(): an MCP client or
  *                   Rovo acts as that user). Read with a user client, this is the caller.
@@ -218,13 +226,27 @@ function withSettings(base, settings) {
  * are empty and every change is outside clearance (fail closed). `basis` says which rule applied.
  * `jira(path, opts)` is the same injected client buildGraph takes.
  */
-export async function agentClearance(jira, { agentAccountId, taskKey, include = [], limit = ASSIGNMENT_LIMIT, settings = null } = {}) {
+export async function agentClearance(jira, { agentAccountId, taskKey, taskOwner, include = [], limit = ASSIGNMENT_LIMIT, settings = null } = {}) {
   const base = withSettings(defaultClearance(null), settings);
   if (taskKey != null && String(taskKey).trim() !== '') {
     const key = validKey(taskKey);
-    const visible = await jira(`/rest/api/3/issue/${encodeURIComponent(key)}?fields=summary`).then(() => true, () => false);
-    if (!visible) return noAssignment('task', `task ${key} was not found or cannot be opened, so every change is outside clearance`, { taskKey: key }, settings);
-    return { ...base, anchors: [key], basis: { source: 'task', taskKey: key, note: `clearance anchored on ${key}, the work item the agent says it was asked to do` } };
+    if (taskOwner === false) {
+      const visible = await jira(`/rest/api/3/issue/${encodeURIComponent(key)}?fields=summary`).then(() => true, () => false);
+      if (!visible) return noAssignment('task', `task ${key} was not found or cannot be opened, so every change is outside clearance`, { taskKey: key }, settings);
+      return { ...base, anchors: [key], basis: { source: 'task', taskKey: key, verified: false, note: `clearance anchored on ${key}, the work item this view is open on` } };
+    }
+    const owner = taskOwner == null ? null : validAccountId(taskOwner);
+    const jql = `key = "${key}" AND assignee = ${owner ? `"${owner}"` : 'currentUser()'}`;
+    // Jira answers 400 for a key that does not exist or that the caller cannot see: not assigned either way.
+    const assigned = await jira('/rest/api/3/search/jql', { method: 'POST', body: { jql, fields: ['summary'], maxResults: 1 } })
+      .then((res) => (res.issues || []).some((i) => String(i.key).toUpperCase() === key), () => false);
+    if (!assigned) {
+      const note = owner
+        ? `${key} is not assigned to the delegating AI agent, so it can't be that agent's task: every change is outside clearance`
+        : `${key} is not assigned to you, so it can't be your task: every change is outside clearance`;
+      return noAssignment('task', note, { taskKey: key }, settings);
+    }
+    return { ...base, anchors: [key], basis: { source: 'task', taskKey: key, verified: true, note: `clearance anchored on ${key}, the work item assigned to ${owner ? 'the delegating AI agent' : 'the caller'} that the agent says it was asked to do` } };
   }
   const who = agentAccountId != null && agentAccountId !== '' ? validAccountId(agentAccountId) : null;
   const source = who ? 'assignee' : 'caller';

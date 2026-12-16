@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { fakeJira, CLOUD_LINK_TYPES } from './fakeJira.js';
-import { memLaneStore, memBudget, recorder } from './memStores.js';
+import { memLaneStore, memBudget, recorder, memApprovals } from './memStores.js';
 import { seedDemo } from '../forge/src/seed.js';
 import { Graph } from '../engine/index.js';
 import { resolveActor, clearanceFor, runAssessment, summary, checkChangeVia, serialiseGraph, sharedNodeIds, HIDDEN_ITEM } from '../forge/src/assessment.js';
@@ -21,6 +21,8 @@ import { MIGRATIONS } from '../forge/src/migrations.js';
 
 const A = { accountId: '557058:aaaaaaaa-0000-0000-0000-000000000001', displayName: 'Agent A', accountType: 'app' };
 const B = { accountId: '557058:bbbbbbbb-0000-0000-0000-000000000002', displayName: 'Agent B', accountType: 'app' };
+const C = { accountId: '557058:cccccccc-0000-0000-0000-000000000003', displayName: 'Agent C', accountType: 'app' };
+const D = { accountId: '557058:dddddddd-0000-0000-0000-000000000004', displayName: 'Agent D', accountType: 'app' };
 const PERSON = { accountId: '712020:11111111-2222-3333-4444-555555555555', displayName: 'Dewi', accountType: 'atlassian' };
 const T0 = Date.parse('2026-12-16T03:00:00.000Z');
 const HOUR = 60 * 60 * 1000;
@@ -179,7 +181,9 @@ test('demo: the second agent’s guarded transition is blocked with the shared i
   const r = await move(f, 'PAY-5', IN_PROGRESS, deps);
   assert.equal(r.result, false);
   assert.equal(r.source, 'collision');
-  assert.match(r.errorMessage, /^Ouch: this change overlaps .*PAY-3 Payments API.* with the lane held by another AI agent on PAY-2 since 03:00 UTC\. Wait until PAY-2 is done, or a person can add the label ouch-approved to let it through and share the lane\.$/);
+  assert.equal(r.errorMessage, 'Ouch: this change overlaps PAY-3, PAY-4, PAY-5 and 3 more with the lane held by another AI agent on PAY-2 since 03:00 UTC. Wait until PAY-2 is done, or a person can approve it in the Ouch panel on this work item to let it through and share the lane.');
+  assert.equal(/Payments API|Notifications|Checkout/.test(r.errorMessage), false, 'keys only, no summaries');
+  assert.equal(reg.store.lanes.filter((l) => l.issueKey === 'PAY-5' && !l.releasedAtMs).length, 1, 'B keeps the lane it had from its assignment');
   assert.ok(r.errorMessage.length <= 400);
   // Moving back to To Do is never held.
   assert.equal((await move(f, 'PAY-5', TO_DO, { ...deps, lanes: reg.desk() })).result, true);
@@ -192,7 +196,7 @@ test('demo: a person is never blocked and sees the overlap as information', asyn
   const f = await site();
   const reg = registry();
   await assign(f, reg, 'PAY-2', A);
-  const human = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-5' }, 'rovo', { lanes: { open: await reg.desk().open(), nowMs: T0 } }));
+  const human = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-5', actorKind: 'human' }, 'rovo', { lanes: { open: await reg.desk().open(), nowMs: T0 } }));
   assert.equal(human.actor, 'human');
   assert.equal(human.verdict, 'pass');
   assert.equal(human.collision, null);
@@ -233,18 +237,23 @@ test('demo: a lane expires after 24 hours', async () => {
   assert.equal(r.result, true);
 });
 
-test('demo: a person’s ouch-approved lets the second agent through and opens its lane as shared', async () => {
+test('demo: a person’s approval in the panel lets the second agent through and opens its lane as shared', async () => {
   const f = await site();
   const reg = registry();
   await assign(f, reg, 'PAY-2', A);
   reg.clock.t = T0 + HOUR;
   await assign(f, reg, 'PAY-5', B);
-  f.approve('PAY-5');
-  const r = await move(f, 'PAY-5', IN_PROGRESS, { now: () => reg.clock.t, settingsFor: relaxed(), lanes: reg.desk(), cachedVerdict: async () => null });
+  f.approve('PAY-5'); // the label alone: not enough
+  const approvals = memApprovals();
+  const deps = { now: () => reg.clock.t, settingsFor: relaxed(), approvalsFor: approvals.list, cachedVerdict: async () => null };
+  assert.equal((await move(f, 'PAY-5', IN_PROGRESS, { ...deps, lanes: reg.desk() })).source, 'collision');
+  await approvals.add({ issueKey: 'PAY-5', agentId: B.accountId, approvedBy: PERSON.accountId, atMs: reg.clock.t });
+  const r = await move(f, 'PAY-5', IN_PROGRESS, { ...deps, lanes: reg.desk() });
   assert.equal(r.result, true);
   assert.equal(r.decision, 'overridden');
   assert.equal(reg.store.lanes.find((l) => l.issueKey === 'PAY-5').shared, true);
   // B's next check shows the overlap, but its verdict is not raised by it.
+  f.setCurrentUser(B.accountId); // B's own token: PAY-5 is assigned to the caller
   const s = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-5', taskKey: 'PAY-5' }, 'mcp', { callerId: B.accountId, settingsFor: relaxed(), lanes: { open: await reg.desk().open(), nowMs: reg.clock.t } }));
   assert.equal(s.collision.approved, true);
   assert.equal(s.verdict, 'pass');
@@ -253,10 +262,11 @@ test('demo: a person’s ouch-approved lets the second agent through and opens i
 
 test('collision: an agent fails closed when the lane registry cannot be read; a person does not', async () => {
   const f = await site();
+  f.setAssignee('PAY-5', PERSON); // the MCP caller's own task
   const agent = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-5', taskKey: 'PAY-5' }, 'mcp', { callerId: B.accountId, settingsFor: relaxed(), lanes: { open: null } }));
   assert.equal(agent.verdict, 'warn');
   assert.match(agent.reasons[0], /could not read the lane registry/);
-  const human = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-5' }, 'rovo', { lanes: { open: null } }));
+  const human = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-5', actorKind: 'human' }, 'rovo', { lanes: { open: null } }));
   assert.equal(human.verdict, 'pass');
   f.setAssignee('PAY-5', B);
   const broken = { open: async () => { throw new Error('sql down'); }, start: async () => {}, release: async () => {} };
@@ -285,7 +295,7 @@ test('lanes: opening again merges the nodes and extends the expiry; the lane nod
   assert.equal(reg.store.lanes[0].expiresAtMs, T0 + HOUR + LANE_TTL_MS);
   assert.equal(reg.store.events.filter((e) => e.kind === 'opened').length, 1);
   const f = await site();
-  const out = await runAssessment(f.jira, 'PAY-12', { actor: resolveActor({ via: 'rovo' }) });
+  const out = await runAssessment(f.jira, 'PAY-12', { actor: resolveActor({ via: 'rovo', actorKind: 'human' }) });
   const ids = laneNodes(out.graph, out.result, 'PAY-12').map((x) => x.id);
   assert.ok(ids.includes('PAY-12') && ids.includes('PAY-3') && ids.includes('PAY-11'));
   assert.equal(ids.some((id) => id.startsWith('demo:') || id === 'PAY-13' || id === 'PAY-14'), false);
@@ -307,7 +317,7 @@ test('budget: counts distinct agent changes per service and high-risk items per 
   const over = overBudget({ rows, issueKey: 'PAY-5', agentId: B.accountId, nodes, settings, label: (id) => (id === 'PAY-3' ? 'PAY-3 Payments API' : id) });
   assert.equal(over.kind, 'service');
   assert.equal(over.service, 'PAY-3');
-  assert.equal(over.message, 'Ouch: daily budget for PAY-3 Payments API reached (2 agent changes today, UTC). A person can approve with ouch-approved.');
+  assert.equal(over.message, 'Ouch: daily budget for PAY-3 Payments API reached (2 agent changes today, UTC). A person can approve it in the Ouch panel on this work item.');
   // An item already counted today moves on freely.
   assert.equal(overBudget({ rows, issueKey: 'PAY-4', agentId: B.accountId, nodes, settings }), null);
   // High-risk items per agent: 4 reached (max per item) + 2 more > 5.
@@ -340,12 +350,13 @@ test('budget: the validator blocks the change over the per-service budget, count
   const second = await move(f, 'PAY-4', IN_PROGRESS, deps());
   assert.equal(second.result, false);
   assert.equal(second.source, 'budget');
-  assert.match(second.errorMessage, /^Ouch: daily budget for PAY-\d+ [\w ]+ reached \(1 agent change today, UTC\)\. A person can approve with ouch-approved\.$/);
+  assert.match(second.errorMessage, /^Ouch: daily budget for PAY-\d+ reached \(1 agent change today, UTC\)\. A person can approve it in the Ouch panel on this work item\.$/);
   assert.equal(budget.rows.length, 1, 'a blocked move is not counted');
   // A person approves: let through and counted (with the radius recorded for the item).
   const verdicts = [];
-  f.approve('PAY-4');
-  const over = await move(f, 'PAY-4', IN_PROGRESS, { ...deps(), cachedVerdict: async () => ({ verdict: 'warn', score: 46, atMs: T0, nodes: [n('PAY-4', 'service'), n('PAY-3', 'service')] }), saveVerdict: async (v) => verdicts.push(v) });
+  const approvals = memApprovals();
+  await approvals.add({ issueKey: 'PAY-4', agentId: B.accountId, approvedBy: PERSON.accountId, atMs: T0 });
+  const over = await move(f, 'PAY-4', IN_PROGRESS, { ...deps(), approvalsFor: approvals.list, cachedVerdict: async () => ({ verdict: 'warn', score: 46, atMs: T0, nodes: [n('PAY-4', 'service'), n('PAY-3', 'service')] }), saveVerdict: async (v) => verdicts.push(v) });
   assert.equal(over.decision, 'overridden');
   assert.equal(budget.rows.length, 2);
   // Next UTC day: a fresh budget.
@@ -388,6 +399,7 @@ test('delegation: the chain is read from ouch.delegatedFrom or onBehalfOf, recor
   f.setAssignee('PAY-12', A);
   f.setAssignee('PAY-1', B);
   f.setProperty('PAY-1', { delegatedFrom: 'PAY-12' });
+  f.setCurrentUser(B.accountId); // B checks with its own token: PAY-1 is its task
   const out = await checkChangeVia(f.jira, { issueKey: 'PAY-1', taskKey: 'PAY-1' }, 'mcp', { callerId: B.accountId, settingsFor: relaxed() });
   const s = summary(out);
   assert.deepEqual(s.delegation.chain, [{ itemKey: 'PAY-1', accountId: B.accountId }, { itemKey: 'PAY-12', accountId: A.accountId }]);
@@ -402,6 +414,8 @@ test('delegation: the chain is read from ouch.delegatedFrom or onBehalfOf, recor
   assert.deepEqual(byAccount.delegation.chain[1], { itemKey: null, accountId: A.accountId });
   assert.deepEqual(byAccount.clearance.anchors, ['PAY-1', 'PAY-12'], 'A’s open assignment PAY-12 is its clearance');
   // A delegator whose reach does not cover the delegate's work: nothing is inside.
+  f.setAssignee('PAY-13', B);
+  f.setAssignee('PAY-6', C);
   const narrow = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-13', taskKey: 'PAY-13', onBehalfOf: 'PAY-6' }, 'mcp', { callerId: B.accountId, settingsFor: relaxed() }));
   assert.deepEqual(narrow.clearance.anchors, []);
   assert.match(narrow.breach.reason, /outside the agent's assignment|no assignment/);
@@ -411,8 +425,37 @@ test('delegation: the chain is read from ouch.delegatedFrom or onBehalfOf, recor
   assert.equal(row.what, 'Checked through MCP: warn (PAY-1 Agent B acting for PAY-12 Agent A)');
 });
 
+test('delegation: a delegatedFrom property counts only on an AI agent’s item, and a delegator item must be an AI agent’s', async () => {
+  const f = await site();
+  f.setProperty('PAY-13', { delegatedFrom: 'PAY-12' });
+  f.setAssignee('PAY-12', A);
+  // PAY-13 is not assigned to an app account: its property is not a delegation (Jira cannot tell who set it).
+  assert.equal((await delegationChain(f.jira, { delegateKey: 'PAY-13' })).links.length, 1);
+  f.setAssignee('PAY-13', B);
+  assert.equal((await delegationChain(f.jira, { delegateKey: 'PAY-13' })).links.length, 2);
+  // A delegator item held by a person (or nobody) is not an AI agent's task: rejected, fail closed.
+  f.setAssignee('PAY-12', PERSON);
+  const r = await delegationChain(f.jira, { delegateKey: 'PAY-13' });
+  assert.equal(r.error.code, 'unassigned');
+  assert.equal(r.error.message, 'PAY-12 in the delegation chain is not assigned to an AI agent');
+  f.setCurrentUser(B.accountId);
+  const s = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-13', taskKey: 'PAY-13', onBehalfOf: 'PAY-12' }, 'mcp', { callerId: B.accountId, settingsFor: relaxed() }));
+  assert.deepEqual(s.clearance.anchors, []);
+  assert.match(s.delegation.rejected, /not assigned to an AI agent/);
+  // The delegator's clearance is anchored on its item only after a search confirms that agent holds it.
+  f.setAssignee('PAY-12', A);
+  await checkChangeVia(f.jira, { issueKey: 'PAY-13', taskKey: 'PAY-13', onBehalfOf: 'PAY-12' }, 'mcp', { callerId: B.accountId, settingsFor: relaxed() });
+  assert.ok(f.jqls.includes(`key = "PAY-12" AND assignee = "${A.accountId}"`));
+});
+
 test('delegation: depth is capped at 3 hops and loops are rejected, both failing closed', async () => {
   const f = await site();
+  // Every item in the chain is an AI agent's: PAY-13 (B) -> PAY-12 (A) -> PAY-1 (C) -> PAY-2 (D).
+  f.setAssignee('PAY-13', B);
+  f.setAssignee('PAY-12', A);
+  f.setAssignee('PAY-1', C);
+  f.setAssignee('PAY-2', D);
+  f.setCurrentUser(B.accountId);
   // PAY-13 -> PAY-12 -> PAY-1 -> PAY-2: 3 hops, accepted.
   f.setProperty('PAY-13', { delegatedFrom: 'PAY-12' });
   f.setProperty('PAY-12', { delegatedFrom: 'PAY-1' });
@@ -464,7 +507,7 @@ test('handoff: a stopped change names the next expert, and an agent whose cleara
   assert.equal(coveringAgent({ graph: out.graph, issueKey: 'PAY-12', lanes: open, nowMs: T0 + LANE_TTL_MS + 1, checkerIds: [], settings: RELAXED }), null);
   // An assignment in the graph counts too.
   f.setAssignee('PAY-1', B);
-  const g2 = await runAssessment(f.jira, 'PAY-12', { actor: resolveActor({ via: 'rovo' }) });
+  const g2 = await runAssessment(f.jira, 'PAY-12', { actor: resolveActor({ via: 'rovo', actorKind: 'human' }) });
   assert.deepEqual(coveringAgent({ graph: g2.graph, issueKey: 'PAY-12', lanes: [], nowMs: T0, checkerIds: [A.accountId], settings: RELAXED }), { accountId: B.accountId, itemKey: 'PAY-1' });
   // Nobody: no person in the radius and no agent.
   const lone = new Graph();
@@ -473,7 +516,7 @@ test('handoff: a stopped change names the next expert, and an agent whose cleara
   assert.deepEqual([none.person, none.agent], [null, null]);
   assert.equal(handoffSentence(none), '');
   // Only a stopped verdict carries a handoff.
-  const human = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12' }, 'rovo'));
+  const human = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12', actorKind: 'human' }, 'rovo'));
   assert.equal(human.verdict, 'warn');
   assert.equal(human.handoff, null);
 });
@@ -482,18 +525,18 @@ test('handoff: a stopped change names the next expert, and an agent whose cleara
 
 test('hub cap: off by default (43 and 55 stay), on per project it makes big components count less and says so', async () => {
   const f = await site();
-  const human = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12' }, 'rovo', { settingsFor: settingsReader({ get: async () => null }) }));
+  const human = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12', actorKind: 'human' }, 'rovo', { settingsFor: settingsReader({ get: async () => null }) }));
   assert.equal(human.score, 43);
   const agent = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12', taskKey: 'PAY-12' }, 'mcp', { settingsFor: settingsReader({ get: async () => null }) }));
   assert.equal(agent.score, 55);
   const on = settingsReader({ get: async (s) => (s === 'PAY' ? { reach: 1, guardHops: 2, denyTypes: ['decision', 'customer', 'incident', 'goal'], hubCap: true } : null) });
-  const capped = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12' }, 'rovo', { settingsFor: on }));
+  const capped = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12', actorKind: 'human' }, 'rovo', { settingsFor: on }));
   assert.equal(capped.score, 40);
   const cappedAgent = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12', taskKey: 'PAY-12' }, 'mcp', { settingsFor: on }));
   assert.ok(cappedAgent.score < 55);
   assert.equal(cappedAgent.clearance.settings, 'project PAY settings: reach 1, guard 2 hops, protects decision, customer, incident, goal, big components count less');
   const other = settingsReader({ get: async (s) => (s === 'OPS' ? { ...RELAXED, hubCap: true } : null) });
-  assert.equal(summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12' }, 'rovo', { settingsFor: other })).score, 43, 'another project’s hub cap does not touch PAY');
+  assert.equal(summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12', actorKind: 'human' }, 'rovo', { settingsFor: other })).score, 43, 'another project’s hub cap does not touch PAY');
 });
 
 test('settings: hubCap and the daily budget are checked, optional, and kept when a page leaves them out', async () => {

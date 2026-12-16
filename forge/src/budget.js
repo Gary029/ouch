@@ -2,7 +2,7 @@
 // up what agents changed today, so many small changes around one service, or one agent reaching many high-risk
 // items, hit a cap that no single check sees. No Forge imports: usage rows are injected (Forge SQL in index.js).
 //
-// What counts: agent transitions the workflow validator allowed or that a person overrode with ouch-approved.
+// What counts: agent transitions the workflow validator allowed or that a person approved in the Ouch panel.
 // Blocked transitions do not count. One work item counts once per day however many statuses it moves through.
 // Two caps, from the project settings (settings.js; 0 turns a cap off):
 //   maxServiceChanges  most agent changes (distinct work items, any agent) whose radius touches one service per day
@@ -12,8 +12,8 @@
 // not the same for every user; UTC is one clock for every agent and every replica, and the message says "today (UTC)".
 import { HIGH_RISK } from './lanes.js';
 import { budgetFields } from './settings.js';
-// The label the workflow validator honours (validator.OVERRIDE_LABEL; not imported, the validator imports this module).
-const OVERRIDE_LABEL = 'ouch-approved';
+// How a person lets a held agent change through (the same words as validator.APPROVE_HINT).
+const APPROVE = 'A person can approve it in the Ouch panel on this work item.';
 
 const HIGH = new Set(HIGH_RISK);
 
@@ -34,7 +34,7 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /**
  * Whether one more agent change goes over today's budget. rows: today's usage rows (any agent).
  * Returns null (within budget, or the item already counted today) or { kind, service?, used, limit, message }.
- * label(id) names a service in the message (its key and summary when known).
+ * label(id) names a service in the message (the validator passes keys only: no summaries in its messages).
  */
 export function overBudget({ rows = [], issueKey, agentId, nodes = [], settings, label = (id) => id }) {
   const { maxServiceChanges, maxHighRisk } = budgetFields(settings);
@@ -47,7 +47,7 @@ export function overBudget({ rows = [], issueKey, agentId, nodes = [], settings,
       if (items.size >= maxServiceChanges) {
         return {
           kind: 'service', service: s, used: items.size, limit: maxServiceChanges,
-          message: `Ouch: daily budget for ${label(s)} reached (${plural(items.size, 'agent change')} today, UTC). A person can approve with ${OVERRIDE_LABEL}.`,
+          message: `Ouch: daily budget for ${label(s)} reached (${plural(items.size, 'agent change')} today, UTC). ${APPROVE}`,
         };
       }
     }
@@ -62,9 +62,33 @@ export function overBudget({ rows = [], issueKey, agentId, nodes = [], settings,
     if (used + mine.highRisk > maxHighRisk) {
       return {
         kind: 'agent', used, adding: mine.highRisk, limit: maxHighRisk,
-        message: `Ouch: daily budget for this AI agent reached (${plural(used, 'high-risk item')} reached today, UTC, and this change adds ${mine.highRisk}; the cap is ${maxHighRisk}). A person can approve with ${OVERRIDE_LABEL}.`,
+        message: `Ouch: daily budget for this AI agent reached (${plural(used, 'high-risk item')} reached today, UTC, and this change adds ${mine.highRisk}; the cap is ${maxHighRisk}). ${APPROVE}`,
       };
     }
   }
   return null;
+}
+
+/**
+ * Reserve, then check (no check-then-record race): records this change's usage row first, reads the day again and
+ * checks the budget against the rows recorded before it (lower id; rows without an id count, to stay strict). Over
+ * the budget, the row is removed again. Two agents moving at once are judged in insert order, so the second one
+ * over the cap is refused even if both read the day before either wrote.
+ * budget: { usage(day) -> rows (with id), record(row) -> id, remove(id) }. Returns { over: null | overBudget(),
+ * counted } (counted: false when the item was already counted today for this agent). Read or write errors throw.
+ */
+export async function reserveBudget(budget, { issueKey, agentId, nodes = [], settings, nowMs, label }) {
+  const day = utcDay(nowMs);
+  const before = await budget.usage(day);
+  if (before.some((r) => r.issueKey === issueKey && r.agentId === agentId)) return { over: null, counted: false };
+  const id = await budget.record(usageRow({ issueKey, agentId, nodes, atMs: nowMs }));
+  const after = await budget.usage(day);
+  const prior = after.filter((r) => !(r.issueKey === issueKey && r.agentId === agentId)
+    && (id == null || r.id == null || Number(r.id) < Number(id)));
+  const over = overBudget({ rows: prior, issueKey, agentId, nodes, settings, label });
+  if (over) {
+    if (id != null && budget.remove) await budget.remove(id);
+    return { over, counted: false };
+  }
+  return { over: null, counted: true };
 }

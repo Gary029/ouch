@@ -18,11 +18,14 @@ async function seeded() {
   return f;
 }
 const check = async (f, payload, via) => summary(await checkChangeVia(f.jira, payload, via));
+/** Assigns items to the calling user (ME): a taskKey counts only if it is assigned to the caller. */
+const mine = (f, ...keys) => { for (const k of keys) f.setAssignee(k, { accountId: ME, displayName: 'Me', accountType: 'atlassian' }); };
 
 // ---------- Upgrade 1: anything through MCP is an agent ----------
 
 test('MCP: a check is assessed as an agent even when the caller says human', async () => {
   const f = await seeded();
+  mine(f, 'PAY-12');
   for (const actorKind of ['human', 'HUMAN', undefined, 'agent', 'robot']) {
     const s = await check(f, { issueKey: 'PAY-12', taskKey: 'PAY-12', actorKind }, 'mcp');
     assert.equal(s.actor, 'agent', `actorKind ${actorKind}`);
@@ -36,6 +39,7 @@ test('MCP: a check is assessed as an agent even when the caller says human', asy
 
 test('MCP: the context pack is for an agent too, with its clearance and rule', async () => {
   const f = await seeded();
+  mine(f, 'PAY-12');
   const pack = await contextPackVia(f.jira, { issueKey: 'PAY-12', taskKey: 'PAY-12', actorKind: 'human' }, 'mcp');
   assert.match(pack.assessedAs, /called through MCP/);
   assert.deepEqual(pack.clearance.anchors, ['PAY-12']);
@@ -43,15 +47,21 @@ test('MCP: the context pack is for an agent too, with its clearance and rule', a
   assert.match(pack.rule, /outside PAY-12 and their direct links/);
 });
 
-test('Rovo: actorKind still decides, default human; the human demo verdict stays 43 warn', async () => {
+test('Rovo: a person only when Rovo says "human" explicitly, otherwise an agent; the human demo verdict stays 43 warn', async () => {
   const f = await seeded();
-  const human = await check(f, { issueKey: 'PAY-12' }, 'rovo');
+  const human = await check(f, { issueKey: 'PAY-12', actorKind: 'human' }, 'rovo');
   assert.equal(human.actor, 'human');
   assert.equal(human.score, 43);
   assert.equal(human.verdict, 'warn');
   assert.equal(human.clearance, null);
   assert.equal(human.breach, null);
-  assert.match(human.assessedAs, /no actor kind was given/);
+  assert.match(human.assessedAs, /Rovo said a person makes the whole change/);
+  for (const actorKind of [undefined, '', 'robot']) {
+    const d = await check(f, { issueKey: 'PAY-12', actorKind }, 'rovo');
+    assert.equal(d.actor, 'agent', `actorKind ${actorKind}: Rovo making or proposing the change is an agent`);
+    assert.match(d.assessedAs, /^assessed as an AI agent: Rovo did not say a person makes the whole change/);
+  }
+  mine(f, 'PAY-12');
   const agent = await check(f, { issueKey: 'PAY-12', actorKind: 'Agent', taskKey: 'PAY-12' }, 'rovo');
   assert.equal(agent.actor, 'agent');
   assert.match(agent.assessedAs, /Rovo said an AI agent makes the change/);
@@ -70,17 +80,33 @@ test('entry points are a closed set: an unknown one is refused, not treated as a
 
 test('demo: an agent whose task is PAY-12 is stopped at 55 by the decision breach', async () => {
   const f = await seeded();
+  mine(f, 'PAY-12');
   const s = await check(f, { issueKey: 'PAY-12', taskKey: 'pay-12' }, 'mcp');
   assert.equal(s.score, 55);
   assert.equal(s.verdict, 'stop');
   assert.deepEqual(s.breach.path, ['PAY-12', 'PAY-11']);
   assert.deepEqual(s.clearance.anchors, ['PAY-12']);
   assert.equal(s.clearance.basis, 'task');
-  assert.match(s.clearance.note, /^clearance anchored on PAY-12, the work item the agent says it was asked to do$/);
+  assert.match(s.clearance.note, /^clearance anchored on PAY-12, the work item assigned to the caller that the agent says it was asked to do$/);
+  assert.ok(f.jqls.includes('key = "PAY-12" AND assignee = currentUser()'), 'the task is checked as the caller');
+});
+
+test('a taskKey that is not assigned to the caller fails closed, even when it is the item being checked', async () => {
+  const f = await seeded();
+  for (const taskKey of ['PAY-12', 'PAY-13']) {
+    const s = await check(f, { issueKey: 'PAY-12', taskKey }, 'mcp');
+    assert.deepEqual(s.clearance.anchors, [], taskKey);
+    assert.equal(s.clearance.note, `${taskKey} is not assigned to you, so it can't be your task: every change is outside clearance`);
+    assert.equal(s.verdict, 'stop');
+  }
+  // Assigned to someone else (an agent): still not the caller's task.
+  f.setAssignee('PAY-12', { accountId: AGENT, displayName: 'Coding agent', accountType: 'app' });
+  assert.deepEqual((await check(f, { issueKey: 'PAY-12', taskKey: 'PAY-12' }, 'mcp')).clearance.anchors, []);
 });
 
 test('demo: an agent whose task is another work item (PAY-13) is stopped outside its assignment when it checks PAY-12', async () => {
   const f = await seeded();
+  mine(f, 'PAY-13');
   const s = await check(f, { issueKey: 'PAY-12', taskKey: 'PAY-13' }, 'mcp');
   assert.equal(s.verdict, 'stop');
   assert.equal(s.score, 55);
@@ -91,6 +117,7 @@ test('demo: an agent whose task is another work item (PAY-13) is stopped outside
 
 test('reach 1 still counts direct links as inside: task PAY-2 (retry.ts, linked to PAY-12) is stopped by the decision, not by the assignment', async () => {
   const f = await seeded();
+  mine(f, 'PAY-2');
   const s = await check(f, { issueKey: 'PAY-12', taskKey: 'PAY-2' }, 'mcp');
   assert.equal(s.verdict, 'stop');
   assert.deepEqual(s.breach.path, ['PAY-12', 'PAY-11']);
@@ -110,7 +137,7 @@ test('a taskKey the caller cannot open fails closed', async () => {
   const f = await seeded();
   const s = await check(f, { issueKey: 'PAY-12', taskKey: 'PAY-999' }, 'mcp');
   assert.deepEqual(s.clearance.anchors, []);
-  assert.match(s.clearance.note, /task PAY-999 was not found or cannot be opened, so every change is outside clearance/);
+  assert.equal(s.clearance.note, 'PAY-999 is not assigned to you, so it can\'t be your task: every change is outside clearance');
   assert.equal(s.verdict, 'stop');
 });
 

@@ -13,7 +13,8 @@ import { handoffFor } from './handoff.js';
  *   mcp      always an AI agent: the MCP server exists for AI clients, and the MCP tools are separate
  *            actions with their own handlers, so a caller cannot talk its way into a human check.
  *   trigger  actorKind decided by onChange from the assignee's account type.
- *   rovo     the Rovo agent says who makes the change (actorKind input); a person unless it says agent.
+ *   rovo     the Rovo agent says who makes the change (actorKind input); an AI agent unless it says "human"
+ *            explicitly (Rovo itself making or proposing any part of the change is an agent's change).
  *   panel    the person/agent switch in the issue panel.
  */
 export function resolveActor({ via, actorKind } = {}) {
@@ -27,9 +28,10 @@ export function resolveActor({ via, actorKind } = {}) {
         ? { kind: 'agent', why: 'assessed as an AI agent: the work item was assigned to an app account' }
         : { kind: 'human', why: 'assessed as a person: the work item was changed by a person' };
     case 'rovo':
+      if (said === 'human') return { kind: 'human', why: 'assessed as a person: Rovo said a person makes the whole change' };
       return agent
         ? { kind: 'agent', why: 'assessed as an AI agent: Rovo said an AI agent makes the change' }
-        : { kind: 'human', why: said === 'human' ? 'assessed as a person: Rovo said a person makes the whole change' : 'assessed as a person: no actor kind was given' };
+        : { kind: 'agent', why: `assessed as an AI agent: Rovo did not say a person makes the whole change${said ? ` (it said "${said.slice(0, 20)}")` : ''}` };
     case 'panel':
       return agent
         ? { kind: 'agent', why: 'assessed as an AI agent: the panel’s agent view (an agent assigned this work item)' }
@@ -52,14 +54,17 @@ export function resolveActor({ via, actorKind } = {}) {
  * work item (taskKey, else issueKey) makes the clearance the intersection of the chain's clearances; the result
  * then carries `delegation`, resolved on the graph by runAssessment. A rejected chain fails closed.
  */
-export async function clearanceFor(client, via, { issueKey, taskKey, agentAccountId, settingsFor, onBehalfOf } = {}) {
+export async function clearanceFor(client, via, { issueKey, taskKey, agentAccountId, settingsFor, onBehalfOf, includeIssue = true } = {}) {
   const project = projectOf(issueKey);
   const settings = settingsFor ? await settingsFor(project) : builtInFor(project);
   const c = await (async () => {
-    if (via === 'panel') return agentClearance(client, { taskKey: issueKey, settings });
+    // The panel's what-if is about the item itself, not a task an agent claims: no assignment check.
+    if (via === 'panel') return agentClearance(client, { taskKey: issueKey, taskOwner: false, settings });
     if (via === 'trigger') {
       if (!agentAccountId) return noAssignment('assignee', 'the agent’s account is unknown, so every change is outside clearance', {}, settings);
-      return agentClearance(client, { agentAccountId, include: [issueKey], settings });
+      // includeIssue: the item was just assigned to this agent (the search index may lag). The validator passes
+      // false when the agent moving the item is not its assignee.
+      return agentClearance(client, { agentAccountId, include: includeIssue ? [issueKey] : [], settings });
     }
     return agentClearance(client, { taskKey, settings });
   })();
@@ -80,9 +85,12 @@ export function assignedAgents(graph, issueKey) {
     .map((n) => n.id.slice(5));
 }
 
-/** A result turned to stop because the agent is paused. The score and reasons of the graph stay. */
-export function pausedResult(result) {
-  return { ...result, verdict: 'stop', paused: true, reasons: [`${PAUSED_MESSAGE}.`, ...result.reasons] };
+/** Said when the kill switch cannot be read for an agent's MCP/Rovo check: treated as paused (fail closed). */
+export const PAUSE_UNREADABLE = 'Ouch could not read whether this AI agent is paused, so it is treated as paused: make no changes and try again later';
+
+/** A result turned to stop because the agent is paused (or its pause state could not be read). The score and reasons of the graph stay. */
+export function pausedResult(result, { unreadable = false } = {}) {
+  return { ...result, verdict: 'stop', paused: true, ...(unreadable ? { pauseUnreadable: true } : {}), reasons: [`${unreadable ? PAUSE_UNREADABLE : PAUSED_MESSAGE}.`, ...result.reasons] };
 }
 
 /**
@@ -98,10 +106,10 @@ export function pausedResult(result) {
  * registry could not be read: an agent's verdict is then at least warn (fail closed), a person's is unchanged.
  * A stopped verdict gets a handoff (handoff.js) in extras.handoff.
  */
-export async function runAssessment(client, issueKey, { actor, clearance = null, graphLimits, pausedFor, settings = null, lanes = null } = {}) {
+export async function runAssessment(client, issueKey, { actor, clearance = null, graphLimits, pausedFor, settings = null, lanes = null, signal = null } = {}) {
   if (!actor || !['human', 'agent'].includes(actor.kind)) throw new Error('runAssessment needs an actor');
   if (actor.kind === 'agent' && !clearance) throw new Error('an agent is always assessed against a clearance');
-  const { graph, incidents } = await buildGraph(client, issueKey, graphLimits);
+  const { graph, incidents } = await buildGraph(client, issueKey, { ...(graphLimits || {}), signal });
   if (!graph.nodes.has(issueKey)) throw new Error(`Ouch cannot open ${issueKey}: it does not exist or you cannot see it`);
   const effective = actor.kind === 'agent' ? resolveDelegated(graph, clearance) : null;
   const engineActor = { kind: actor.kind, clearance: effective };
@@ -149,7 +157,8 @@ export async function runAssessment(client, issueKey, { actor, clearance = null,
   if (actor.kind === 'agent' && pausedFor) {
     const ids = agentIds;
     const states = await Promise.all(ids.map((id) => pausedFor(id)));
-    if (states.some((s) => s?.paused)) out = pausedResult(out);
+    // pausedFor may answer { paused: true, unreadable: true } (MCP/Rovo: an unreadable kill switch fails closed).
+    if (states.some((s) => s?.paused)) out = pausedResult(out, { unreadable: states.some((s) => s?.paused && s.unreadable) });
   }
   if (out.verdict === 'stop') {
     extras.handoff = handoffFor({ graph, result: out, extras, issueKey, lanes: lanes?.open || [], nowMs, checkerIds: agentIds, settings: applied ?? builtInFor(projectOf(issueKey)) });
@@ -209,7 +218,7 @@ export const summary = ({ key, graph, result, extras, actor, clearance }) => ({
   breach: result.breach ? { reason: result.breach.reason, path: result.breach.path } : null,
   incidents: result.incidents,
   stale: extras.stale,
-  ...(result.paused ? { paused: PAUSED_MESSAGE } : {}),
+  ...(result.paused ? { paused: result.pauseUnreadable ? PAUSE_UNREADABLE : PAUSED_MESSAGE } : {}),
   collision: collisionOut(result.collision),
   lanes: lanesOut(extras.lanes, graph),
   handoff: result.verdict === 'stop' ? extras.handoff ?? null : null,
@@ -266,12 +275,12 @@ export async function contextPackVia(client, payload = {}, via, { settingsFor, p
     onlyExperts: extras.singlePoints.map((s) => ({ person: s.label, only: s.sole.map((x) => x.label), next: s.next?.label })),
     pastIncidents: result.incidents,
     customerImpact: result.hits.filter((h) => h.type === 'customer').map((h) => ({ what: h.label, hops: h.hops })),
-    ...(result.paused ? { paused: PAUSED_MESSAGE } : {}),
+    ...(result.paused ? { paused: result.pauseUnreadable ? PAUSE_UNREADABLE : PAUSED_MESSAGE } : {}),
     lanes: lanesOut(extras.lanes, graph),
     collision: collisionOut(result.collision),
     delegation: delegationOut(clearance, nameIn(graph)),
     rule: result.paused
-      ? `${PAUSED_MESSAGE}. Make no changes until an admin resumes it.`
+      ? (result.pauseUnreadable ? `${PAUSE_UNREADABLE}.` : `${PAUSED_MESSAGE}. Make no changes until an admin resumes it.`)
       : clearance.anchors.length
       ? `Ask a human before changing anything outside ${clearance.anchors.join(', ')} and their direct links.`
       : 'No assignment was found: ask a human before changing anything.',
@@ -288,4 +297,41 @@ export async function explainPathWith(client, payload = {}) {
   const id = graph.nodes.has(target) ? target : target ? [...graph.nodes.values()].find((n) => n.label.toLowerCase().includes(target.toLowerCase()))?.id : undefined;
   if (!id || !w.dist.has(id)) return { workItem: key, target, reachable: false };
   return { workItem: key, target: graph.node(id).label, hops: w.dist.get(id), path: pathTo(w, id).map((x) => graph.node(x).label) };
+}
+
+/** Whether an MCP/Rovo agent check may open a lane: a verified task, no clearance breach, not stopped, lanes read. */
+export function laneMayOpen(out) {
+  const basis = out?.clearance?.basis;
+  return out?.actor?.kind === 'agent' && basis?.source === 'task' && basis.verified === true && !!basis.taskKey
+    && (out.clearance.anchors || []).length > 0 && !out.result.breach && out.result.verdict !== 'stop' && !out.result.lanesUnreadable;
+}
+
+const countOf = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+/** The comment the assignment trigger posts on an agent's item that is not a pass: counts only, no keys or names. */
+export function verdictComment(result, actor, clearance) {
+  // No labels of linked items here: readers of this comment may not be allowed to see them.
+  const title = result.verdict === 'stop' ? 'Ouch stopped this change' : 'Ouch: check before you ship';
+  const high = ['customer', 'incident', 'decision', 'goal'].map((t) => (result.counts[t] ? `${result.counts[t]} ${t}` : null)).filter(Boolean);
+  const lines = [
+    ...(result.paused ? [`${PAUSED_MESSAGE}.`] : []),
+    `Risk ${result.score}/100.${result.breach ? ' The change reaches outside the agent\u2019s clearance.' : ''}`,
+    // Counts only: no keys, names or chains (readers of this comment may not be allowed to see those items).
+    ...(result.collision ? [`Overlaps ${countOf(result.collision.shared.length, 'item')} with another AI agent\u2019s lane.`] : []),
+    ...(clearance?.delegation?.links?.length > 1 ? [`Delegation: this AI agent acts for ${countOf(clearance.delegation.links.length - 1, 'other AI agent')}; its clearance is the overlap of theirs.`] : []),
+    `${actor.why[0].toUpperCase()}${actor.why.slice(1)}.`,
+    clearance?.anchors.length
+      ? `Clearance anchored on ${clearance.anchors.length} open work item(s) assigned to the agent.`
+      : 'No assignment found for the agent, so every change is outside clearance.',
+    high.length ? `Within the blast radius: ${high.join(', ')}.` : 'No customer, incident, decision or goal in the blast radius.',
+    'Open the Ouch panel on this work item for the paths and who to hand it to.',
+    'Posted automatically by Ouch when this work item was assigned to an AI agent.',
+  ];
+  return {
+    type: 'doc', version: 1,
+    content: [
+      { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: title }] },
+      { type: 'bulletList', content: lines.map((t) => ({ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] })) },
+    ],
+  };
 }

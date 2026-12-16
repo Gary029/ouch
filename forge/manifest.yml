@@ -44,15 +44,16 @@ modules:
           type: string
           required: false
           description: >-
-            agent if an AI agent (including Rovo) makes or proposes any part of the change, human if a person makes
-            all of it. Agents are checked against their clearance. Default human.
+            agent if an AI agent (including Rovo) makes or proposes any part of the change, human only if a person
+            says they make all of it. Agents are checked against their clearance. Default agent.
         taskKey:
           title: Task work item key
           type: string
           required: false
           description: >-
-            The Jira work item the agent was asked to do, for example PAY-301. The agent's clearance is anchored
-            on it. Leave it out to anchor on the open work items assigned to the calling user; if there are none,
+            The Jira work item the agent was asked to do, for example PAY-301, assigned to the calling user. The
+            agent's clearance is anchored on it; one not assigned to the caller clears nothing. Leave it out
+            to anchor on the open work items assigned to the calling user; if there are none,
             every change is outside clearance.
         onBehalfOf:
           title: Acting for
@@ -79,8 +80,9 @@ modules:
           type: string
           required: false
           description: >-
-            The Jira work item the agent was asked to do, for example PAY-301. The agent's clearance is anchored
-            on it. Leave it out to anchor on the open work items assigned to the calling user; if there are none,
+            The Jira work item the agent was asked to do, for example PAY-301, assigned to the calling user. The
+            agent's clearance is anchored on it; one not assigned to the caller clears nothing. Leave it out
+            to anchor on the open work items assigned to the calling user; if there are none,
             every change is outside clearance.
         onBehalfOf:
           title: Acting for
@@ -126,8 +128,9 @@ modules:
           type: string
           required: false
           description: >-
-            The Jira work item the agent was asked to do, for example PAY-301. The agent's clearance is anchored
-            on it. Leave it out to anchor on the open work items assigned to the calling user; if there are none,
+            The Jira work item the agent was asked to do, for example PAY-301, assigned to the calling user. The
+            agent's clearance is anchored on it; one not assigned to the caller clears nothing. Leave it out
+            to anchor on the open work items assigned to the calling user; if there are none,
             every change is outside clearance.
         onBehalfOf:
           title: Acting for
@@ -154,8 +157,9 @@ modules:
           type: string
           required: false
           description: >-
-            The Jira work item the agent was asked to do, for example PAY-301. The agent's clearance is anchored
-            on it. Leave it out to anchor on the open work items assigned to the calling user; if there are none,
+            The Jira work item the agent was asked to do, for example PAY-301, assigned to the calling user. The
+            agent's clearance is anchored on it; one not assigned to the caller clears nothing. Leave it out
+            to anchor on the open work items assigned to the calling user; if there are none,
             every change is outside clearance.
         onBehalfOf:
           title: Acting for
@@ -231,9 +235,9 @@ modules:
     - key: ouch-agent-guard
       name: 'Ouch: stop unsafe agent changes'
       description: >-
-        Blocks this transition for a work item assigned to an AI agent (an app account) while Ouch's verdict
-        for it is stop. Work items assigned to people always pass. A person can let an agent's item through
-        by adding the label ouch-approved.
+        Blocks this transition when an AI agent (an app account) makes it, or when the item is assigned to an AI
+        agent and the mover is unknown, while Ouch's verdict for it is stop. A person's own move always passes.
+        A person can let an agent's item through by approving it in the Ouch panel.
       function: validate
       projectTypes:
         - company-managed

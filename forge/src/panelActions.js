@@ -1,6 +1,7 @@
-// Actions on the Jira issue panel: ask the next expert to review, and a person's approval for an AI agent's
-// work item (the ouch-approved label the workflow validator honours). No Forge imports: index.js passes a Jira
-// request function that runs as the signed-in user, so Jira's own permission checks apply and the comment or
+// Actions on the Jira issue panel: ask the next expert to review, a person's approval for an AI agent's work item
+// (an approvals row the workflow validator honours, mirrored by the ouch-approved label), and a simulated AI agent
+// move (tryAgentMove) so anyone can see the workflow guard refuse an agent. No Forge imports: index.js passes a
+// Jira request function that runs as the signed-in user, so Jira's own permission checks apply and the comment or
 // label change shows as the person who clicked.
 //
 // The work item is always the one the panel is open on (context), never a key from the browser. The payload
@@ -8,7 +9,7 @@
 // choose whom Ouch mentions.
 import { validKey } from './graphSource.js';
 import { resolveActor, clearanceFor, runAssessment } from './assessment.js';
-import { OVERRIDE_LABEL } from './validator.js';
+import { OVERRIDE_LABEL, ANY_AGENT, honouredApproval, changelogTail, lastAssigneeChangeMs } from './validator.js';
 import { reviewerOf } from './handoff.js';
 import { projectOf } from './settings.js';
 
@@ -90,30 +91,51 @@ export async function askReview({ payload, context } = {}, jira, { settingsFor, 
   }
 }
 
+/** The signed-in person, or an error result: only accountType 'atlassian' is a person (not an app or a customer). */
+async function signedInPerson(jira, context) {
+  const me = await jira('/rest/api/3/myself');
+  if (!me || me.accountType !== 'atlassian' || (context?.accountId && me.accountId !== context.accountId)) {
+    return { error: me?.accountType === 'app' ? 'An AI agent cannot approve its own changes. A person has to approve this work item.' : 'Only a signed-in person can approve this work item.' };
+  }
+  return { me };
+}
+
 /**
  * Resolver "approval": payload { action: 'status' | 'approve' | 'undo' }.
- *   status   { approved, assignedToAgent }
- *   approve  adds ouch-approved as the signed-in person; refused for app accounts, so an agent cannot approve itself
- *   undo     removes it again (people only, too)
+ *   status   { approved, assignedToAgent }: approved means an approval the validator would honour now (not revoked,
+ *            for the assigned agent or any agent, newer than the last reassignment)
+ *   approve  as a signed-in person (accountType atlassian, the panel's own account): adds the ouch-approved label as
+ *            that person (so Jira checks they may edit the item), then records the approval: { issueKey, agentId: the
+ *            assigned app account or '*' when no AI agent holds it, approvedBy, atMs }
+ *   undo     removes the label and revokes every open approval on the item (people only, too)
+ * deps.approvals: { list(issueKey) -> [{ agentId, approvedBy, atMs, revokedAtMs }], add(row), revoke({ issueKey, by, atMs }) }.
+ * The label alone approves nothing: only the recorded approval does.
  */
-export async function approval({ payload, context } = {}, jira) {
+export async function approval({ payload, context } = {}, jira, { approvals, now = Date.now } = {}) {
   const key = panelKey(context);
   if (!key) return { ok: false, error: 'Ouch can only change approval from the work item panel.' };
   const action = payload?.action;
   if (!['status', 'approve', 'undo'].includes(action)) return { ok: false, error: 'Unknown action.' };
+  if (!approvals) return { ok: false, error: 'Approvals are not available right now. Try again.' };
   const path = `/rest/api/3/issue/${encodeURIComponent(key)}`;
   try {
+    const issue = await jira(`${path}?fields=labels,assignee`);
+    const f = issue?.fields || {};
+    const agentId = f.assignee?.accountType === 'app' ? f.assignee.accountId : null;
     if (action === 'status') {
-      const issue = await jira(`${path}?fields=labels,assignee`);
-      const f = issue?.fields || {};
-      return { ok: true, approved: (f.labels || []).includes(OVERRIDE_LABEL), assignedToAgent: f.assignee?.accountType === 'app' };
+      const list = await approvals.list(key);
+      let approved = false;
+      if (honouredApproval(list, { agentIds: [agentId], lastChangeMs: -Infinity })) {
+        approved = !!honouredApproval(list, { agentIds: [agentId], lastChangeMs: lastAssigneeChangeMs(await changelogTail(jira, key)) });
+      }
+      return { ok: true, approved, assignedToAgent: !!agentId };
     }
-    const me = await jira('/rest/api/3/myself');
-    if (!me || me.accountType !== 'atlassian') {
-      return { ok: false, error: me?.accountType === 'app' ? 'An AI agent cannot approve its own changes. A person has to approve this work item.' : 'Only a signed-in person can approve this work item.' };
-    }
+    const who = await signedInPerson(jira, context);
+    if (who.error) return { ok: false, error: who.error };
     const op = action === 'approve' ? 'add' : 'remove';
     await jira(path, { method: 'PUT', body: { update: { labels: [{ [op]: OVERRIDE_LABEL }] } } });
+    if (action === 'approve') await approvals.add({ issueKey: key, agentId: agentId ?? ANY_AGENT, approvedBy: who.me.accountId, atMs: now() });
+    else await approvals.revoke({ issueKey: key, by: who.me.accountId, atMs: now() });
     return { ok: true, approved: action === 'approve' };
   } catch (e) {
     if (e?.name === NEEDS_AUTH) throw e;
@@ -125,5 +147,86 @@ export async function approval({ payload, context } = {}, jira) {
         : s === 404 ? 'Ouch cannot open this work item, or you cannot see it.'
           : action === 'status' ? 'Could not read the approval.' : 'Could not save the approval. Try again.',
     };
+  }
+}
+
+/** The message of a refused transition: Jira puts a validator's errorMessage in errorMessages (or errors). */
+export function transitionError(body) {
+  const list = [...(Array.isArray(body?.errorMessages) ? body.errorMessages : []), ...Object.values(body?.errors || {})].map(String).filter(Boolean);
+  return list.join(' ').slice(0, 600);
+}
+
+/**
+ * Resolver "tryAgentMove": lets a person see what Ouch's workflow guard does with an AI agent's move, without
+ * owning an AI agent. payload { action: 'move' | 'back' }.
+ *   move  as Ouch's own app account (asApp), POST /rest/api/3/issue/{key}/transitions with the first transition
+ *         available from the current status into a status of category In Progress. The validator sees Ouch's app
+ *         account as the transitioner and checks it as an AI agent whose task is this item (the panel's agent view).
+ *         -> { ok: true, refused: true, message }   Jira refused it (message: the validator's errorMessage)
+ *         -> { ok: true, refused: false, moved: true, to, message }   it moved (verdict not stop, or approved, or the
+ *            workflow does not use the Ouch guard on that transition)
+ *   back  only if Ouch's app account made the item's last status change: moves it back to the status it came from
+ *         (else to the first To Do category status). -> { ok: true, movedBack: true, to } | { ok: false, error }
+ * Errors: { ok: false, error } (not a person, no In Progress transition, Jira failure). Only from the panel
+ * context (moduleKey ouch-panel, key from the context, never the payload); the caller must be a signed-in person.
+ * deps: asApp(path, opts) -> { status, body } (raw: refused transitions are data here), selfAccountId(),
+ *   recordSimulated({ issueKey, transitionTo, actorId, decision, message, simulatedBy }) (activity log), now().
+ */
+export async function tryAgentMove({ payload, context } = {}, jira, { asApp, selfAccountId, recordSimulated = async () => {} } = {}) {
+  const key = panelKey(context);
+  if (!key) return { ok: false, error: 'Ouch can only try an agent move from the work item panel.' };
+  const action = payload?.action ?? 'move';
+  if (!['move', 'back'].includes(action)) return { ok: false, error: 'Unknown action.' };
+  if (!asApp) return { ok: false, error: 'Trying an agent move is not available right now.' };
+  const path = `/rest/api/3/issue/${encodeURIComponent(key)}`;
+  try {
+    // As the person first: they must be able to open the item, and be a person.
+    await jira(`${path}?fields=status`);
+    const me = await jira('/rest/api/3/myself');
+    if (!me || me.accountType !== 'atlassian' || (context?.accountId && me.accountId !== context.accountId)) {
+      return { ok: false, error: 'Only a signed-in person can try an AI agent move.' };
+    }
+    const list = await asApp(`${path}/transitions`);
+    if (list.status >= 300) return { ok: false, error: 'Ouch could not read the transitions of this work item. Try again.' };
+    const transitions = list.body?.transitions || [];
+    if (action === 'move') {
+      const t = transitions.find((x) => x?.to?.statusCategory?.key === 'indeterminate' && x.isAvailable !== false);
+      if (!t) return { ok: false, error: 'This work item has no transition into an In Progress status from where it is now.' };
+      const res = await asApp(`${path}/transitions`, { method: 'POST', body: { transition: { id: String(t.id) } } });
+      let selfId = null;
+      try { selfId = selfAccountId ? await selfAccountId() : null; } catch { selfId = null; }
+      const toName = t.to?.name ?? 'In Progress';
+      if (res.status === 204 || res.status === 200) {
+        const message = `An AI agent's move to ${toName} went through: Ouch did not stop it.`;
+        await recordSimulated({ issueKey: key, transitionTo: String(t.to?.id ?? ''), actorId: selfId, decision: 'allowed', message: null, simulatedBy: me.accountId }).catch((e) => console.warn('simulated move not recorded', e?.message));
+        return { ok: true, refused: false, moved: true, to: toName, message };
+      }
+      if (res.status === 400 || res.status === 409) {
+        const message = transitionError(res.body) || 'Jira refused the move.';
+        await recordSimulated({ issueKey: key, transitionTo: String(t.to?.id ?? ''), actorId: selfId, decision: 'blocked', message, simulatedBy: me.accountId }).catch((e) => console.warn('simulated move not recorded', e?.message));
+        return { ok: true, refused: true, message };
+      }
+      console.error('tryAgentMove failed', key, res.status);
+      return { ok: false, error: res.status === 403 ? 'Ouch is not allowed to move this work item.' : 'Could not try the move. Try again.' };
+    }
+    // back: only an item Ouch moved last.
+    const selfId = selfAccountId ? await selfAccountId() : null;
+    const log = await asApp(`${path}/changelog?startAt=0&maxResults=100`);
+    let entries = log.body?.values || [];
+    const total = Number(log.body?.total) || 0;
+    if (total > entries.length) entries = (await asApp(`${path}/changelog?startAt=${Math.max(0, total - 100)}&maxResults=100`)).body?.values || [];
+    const lastMove = [...entries].reverse().find((h) => (h.items || []).some((it) => it.field === 'status'));
+    if (!selfId || lastMove?.author?.accountId !== selfId) return { ok: false, error: 'Ouch can only move it back if Ouch moved it.' };
+    const from = String(lastMove.items.find((it) => it.field === 'status').from ?? '');
+    const t = transitions.find((x) => String(x?.to?.id) === from) ?? transitions.find((x) => x?.to?.statusCategory?.key === 'new');
+    if (!t) return { ok: false, error: 'This work item has no transition back to where it was.' };
+    const res = await asApp(`${path}/transitions`, { method: 'POST', body: { transition: { id: String(t.id) } } });
+    if (res.status === 204 || res.status === 200) return { ok: true, movedBack: true, to: t.to?.name ?? 'To Do' };
+    return { ok: false, error: transitionError(res.body) || 'Could not move it back. Try again.' };
+  } catch (e) {
+    if (e?.name === NEEDS_AUTH) throw e;
+    console.error('tryAgentMove failed', key, action, e?.message);
+    const s = statusOf(e);
+    return { ok: false, error: s === 404 ? 'Ouch cannot open this work item, or you cannot see it.' : 'Could not try the move. Try again.' };
   }
 }

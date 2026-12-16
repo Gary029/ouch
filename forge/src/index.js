@@ -2,19 +2,18 @@ import api, { assumeTrustedRoute } from '@forge/api';
 import Resolver from '@forge/resolver';
 import { Queue } from '@forge/events';
 import { publishGlobal } from '@forge/realtime';
-import { sql, migrationRunner } from '@forge/sql';
+import { sql } from '@forge/sql';
 import { agentClearance, validKey, validAccountId } from './graphSource.js';
-import { resolveActor, clearanceFor, runAssessment, summary, serialiseGraph, sharedNodeIds, checkChangeVia, contextPackVia, explainPathWith } from './assessment.js';
+import { resolveActor, clearanceFor, runAssessment, summary, serialiseGraph, sharedNodeIds, checkChangeVia, contextPackVia, explainPathWith, verdictComment, laneMayOpen } from './assessment.js';
 import { loadDemo } from './admin.js';
-import { withRetry } from './retry.js';
-import { askReview, approval } from './panelActions.js';
-import { validateTransition, stopReason } from './validator.js';
+import { withRetry, VALIDATOR_RETRY } from './retry.js';
+import { askReview, approval, tryAgentMove } from './panelActions.js';
+import { validateTransition, stopReason, verdictInputs } from './validator.js';
 import { settingsReader, projectOf } from './settings.js';
-import { MIGRATIONS } from './migrations.js';
-import { laneDesk, collisionReason } from './lanes.js';
+import { MIGRATIONS, runMigrations, once } from './migrations.js';
+import { laneDesk } from './lanes.js';
 import { handoffSentence, reviewerOf } from './handoff.js';
 import { teamworkPick, applyPick } from './teamwork.js';
-import { chainText } from './delegation.js';
 import { listActivity, setPause, getSettings, saveSettings, removeSettings, pausedFrom, PAUSED_MESSAGE } from './activity.js';
 
 // Re-exported for modules that reuse Ouch's checks (for example a workflow validator).
@@ -26,6 +25,28 @@ export { agentClearance, validKey, resolveActor, clearanceFor, runAssessment };
 // shows a work item the caller cannot open. The app identity is used only for the assignment trigger's walker.
 const asUser = (path, opts) => request(api.asUser(), path, opts);
 const jira = (path, opts) => request(api.asApp(), path, opts);
+// The workflow validator's client: at most one retry, Retry-After capped at 1 s (the person moving the item waits).
+const validatorJira = (path, opts) => request(api.asApp(), path, opts, VALIDATOR_RETRY);
+
+/** As the app, without throwing on a Jira refusal: { status, body } (a refused transition is data for tryAgentMove). */
+async function rawAsApp(path, { method = 'GET', body } = {}) {
+  const res = await withRetry(() => api.asApp().requestJira(assumeTrustedRoute(path), {
+    method,
+    headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  }));
+  const text = res.status === 204 ? '' : await res.text();
+  let parsed = {};
+  try { parsed = text ? JSON.parse(text) : {}; } catch { parsed = {}; }
+  return { status: res.status, body: parsed };
+}
+
+// Ouch's own app account (GET /rest/api/3/myself as the app returns the app user), once per function instance.
+let selfPromise = null;
+const selfAccountId = () => {
+  selfPromise ??= jira('/rest/api/3/myself').then((me) => validAccountId(me?.accountId)).catch((e) => { selfPromise = null; throw e; });
+  return selfPromise;
+};
 
 // Teamwork Graph (Preview), as the signed-in user only: @forge/api offers requestTeamworkGraph on asUser() and not
 // on asApp(). Returns the parsed JSON; teamwork.js treats a GraphQL `errors` array as a failure.
@@ -36,12 +57,12 @@ async function twgAsUser(query, variables, operationName) {
   return text ? JSON.parse(text) : {};
 }
 
-async function request(client, path, { method = 'GET', body } = {}) {
+async function request(client, path, { method = 'GET', body } = {}, retry = {}) {
   const res = await withRetry(() => client.requestJira(assumeTrustedRoute(path), {
     method,
     headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-  }));
+  }), retry);
   if (res.status === 204) return {};
   const text = await res.text();
   if (!res.ok) {
@@ -51,13 +72,10 @@ async function request(client, path, { method = 'GET', body } = {}) {
   return text ? JSON.parse(text) : {};
 }
 
-// Migrations run lazily, once per function instance, before the first write or read. The runner records which
-// named migrations have run; the list is in migrations.js (append only, never edited once deployed).
-const migrations = MIGRATIONS.reduce((runner, [name, statement]) => runner.enqueue(name, statement), migrationRunner);
-let migrated = false;
-async function migrate() {
-  if (!migrated) { await migrations.run(); migrated = true; }
-}
+// Migrations run lazily, once per function instance, before the first write or read: concurrent callers share one
+// in-flight run, and a failed run is retried by the next call. runMigrations records which named migrations have
+// run (in @forge/sql's __migrations table) and treats "already exists" DDL errors as applied (migrations.js).
+const migrate = once(() => runMigrations(sql, MIGRATIONS, { log: (m) => console.warn(m) }));
 // actorId: the account the check was for (the MCP/Rovo caller, the assigned agent on the trigger); via: the entry point.
 // clearance: the agent's clearance; its delegation chain (if any) is recorded with the check.
 const chainOf = (clearance) => {
@@ -76,11 +94,11 @@ async function recordVerdict(issueKey, actorKind, r, { actorId = null, via = nul
   }
 }
 
-async function saveAgentVerdict({ issueKey, accountId, verdict, score, reason, atMs, nodes = null, handoff = null }) {
+async function saveAgentVerdict({ issueKey, accountId, verdict, score, reason, atMs, nodes = null, handoff = null, inputsHash = null }) {
   await migrate();
   await sql
-    .prepare('INSERT INTO agent_verdicts (issue_key, actor_id, verdict, score, reason, at_ms, lane_nodes, handoff) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .bindParams(issueKey, accountId, verdict, score, reason, atMs, nodes ? JSON.stringify(nodes) : null, handoff || null)
+    .prepare('INSERT INTO agent_verdicts (issue_key, actor_id, verdict, score, reason, at_ms, lane_nodes, handoff, inputs_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bindParams(issueKey, accountId, verdict, score, reason, atMs, nodes ? JSON.stringify(nodes) : null, handoff || null, inputsHash)
     .execute();
 }
 const parseJson = (v, fallback) => { try { return v == null ? fallback : JSON.parse(v); } catch { return fallback; } };
@@ -88,13 +106,46 @@ const parseJson = (v, fallback) => { try { return v == null ? fallback : JSON.pa
 async function cachedAgentVerdict({ issueKey, accountId }) {
   await migrate();
   const { rows } = await sql
-    .prepare('SELECT verdict, score, reason, at_ms, lane_nodes, handoff FROM agent_verdicts WHERE issue_key = ? AND actor_id = ? ORDER BY at_ms DESC LIMIT 1')
+    .prepare('SELECT verdict, score, reason, at_ms, lane_nodes, handoff, inputs_hash FROM agent_verdicts WHERE issue_key = ? AND actor_id = ? ORDER BY at_ms DESC, id DESC LIMIT 1')
     .bindParams(issueKey, accountId)
     .execute();
   const r = rows?.[0];
   if (!r) return null;
   const nodes = parseJson(r.lane_nodes, null);
-  return { verdict: r.verdict, score: Number(r.score), reason: r.reason, atMs: Number(r.at_ms), nodes: Array.isArray(nodes) ? nodes : null, handoff: r.handoff || '' };
+  return { verdict: r.verdict, score: Number(r.score), reason: r.reason, atMs: Number(r.at_ms), nodes: Array.isArray(nodes) ? nodes : null, handoff: r.handoff || '', inputsHash: r.inputs_hash ?? null };
+}
+
+// ---------- approvals (Forge SQL): written only by the panel's approval resolver ----------
+
+const approvalStore = {
+  async list(issueKey) {
+    await migrate();
+    const { rows } = await sql.prepare('SELECT agent_id, approved_by, at_ms, revoked_at_ms FROM approvals WHERE issue_key = ? ORDER BY at_ms DESC, id DESC LIMIT 50').bindParams(issueKey).execute();
+    return (rows || []).map((r) => ({ agentId: r.agent_id, approvedBy: r.approved_by, atMs: Number(r.at_ms), revokedAtMs: r.revoked_at_ms == null ? null : Number(r.revoked_at_ms) }));
+  },
+  async add({ issueKey, agentId, approvedBy, atMs }) {
+    await migrate();
+    await sql.prepare('INSERT INTO approvals (issue_key, agent_id, approved_by, at_ms) VALUES (?, ?, ?, ?)').bindParams(issueKey, agentId, approvedBy, atMs).execute();
+  },
+  async revoke({ issueKey, by, atMs }) {
+    await migrate();
+    await sql.prepare('UPDATE approvals SET revoked_at_ms = ?, revoked_by = ? WHERE issue_key = ? AND revoked_at_ms IS NULL').bindParams(atMs, by, issueKey).execute();
+  },
+};
+
+/** An account Ouch has already seen as an AI agent: a lane holder (not on a person's token) or an agent verdict. */
+async function knownAgent(accountId) {
+  await migrate();
+  const { rows } = await sql.prepare(`SELECT 1 AS hit FROM lanes WHERE agent_id = ? AND (via IS NULL OR via NOT IN ('mcp', 'rovo'))
+                                      UNION ALL SELECT 1 AS hit FROM agent_verdicts WHERE actor_id = ? LIMIT 1`).bindParams(accountId, accountId).execute();
+  return (rows || []).length > 0;
+}
+
+/** The panel's simulated agent move, on the activity page with the person who clicked. */
+async function recordSimulated({ issueKey, transitionTo, actorId, decision, message, simulatedBy }) {
+  await migrate();
+  await sql.prepare('INSERT INTO validator_decisions (issue_key, transition_to, actor_id, decision, verdict, source, message, simulated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bindParams(issueKey, transitionTo || null, actorId ?? null, decision, null, 'simulated', message ?? null, simulatedBy ?? null).execute();
 }
 
 // approvedBy: on an override, the account that added ouch-approved (the changelog author at decision time).
@@ -173,13 +224,19 @@ const openLanesOrNull = (desk) => desk.open().catch((e) => { console.warn('lanes
 const budgetStore = {
   async usage(day) {
     await migrate();
-    const { rows } = await sql.prepare('SELECT issue_key, agent_id, services, high_risk, at_ms FROM agent_changes WHERE day = ? LIMIT 5000').bindParams(day).execute();
-    return (rows || []).map((r) => ({ issueKey: r.issue_key, agentId: r.agent_id, services: parseJson(r.services, []), highRisk: Number(r.high_risk) || 0, atMs: Number(r.at_ms) }));
+    const { rows } = await sql.prepare('SELECT id, issue_key, agent_id, services, high_risk, at_ms FROM agent_changes WHERE day = ? ORDER BY id LIMIT 5000').bindParams(day).execute();
+    return (rows || []).map((r) => ({ id: Number(r.id), issueKey: r.issue_key, agentId: r.agent_id, services: parseJson(r.services, []), highRisk: Number(r.high_risk) || 0, atMs: Number(r.at_ms) }));
   },
   async record(r) {
     await migrate();
-    await sql.prepare('INSERT INTO agent_changes (issue_key, agent_id, day, services, high_risk, at_ms) VALUES (?, ?, ?, ?, ?, ?)')
+    const res = await sql.prepare('INSERT INTO agent_changes (issue_key, agent_id, day, services, high_risk, at_ms) VALUES (?, ?, ?, ?, ?, ?)')
       .bindParams(r.issueKey, r.agentId, r.day, JSON.stringify(r.services), r.highRisk, r.atMs).execute();
+    const id = Number(res.rows?.insertId);
+    return Number.isFinite(id) && id > 0 ? id : null;
+  },
+  async remove(id) {
+    await migrate();
+    await sql.prepare('DELETE FROM agent_changes WHERE id = ?').bindParams(id).execute();
   },
 };
 
@@ -192,8 +249,10 @@ async function pausedFor(accountId) {
     .execute();
   return pausedFrom(rows?.[0] ?? null);
 }
-/** For checks where a failed read must not break the check: logged, treated as not paused. */
+/** For the panel's what-if and the assignment walk, where a failed read must not break the check: logged, treated as not paused. */
 const pausedOrNot = (accountId) => pausedFor(accountId).catch((e) => { console.warn('pause state not read', e.message); return null; });
+/** For an AI agent's MCP/Rovo check: an unreadable kill switch counts as paused (fail closed), with its own reason. */
+const pausedOrStop = (accountId) => pausedFor(accountId).catch((e) => { console.warn('pause state not read; treated as paused', e.message); return { paused: true, unreadable: true }; });
 
 /** The account a Forge function runs as (the Rovo or MCP caller), from the platform context, never the payload. */
 function callerOf(context) {
@@ -229,7 +288,9 @@ resolver.define('assess', async ({ payload, context }) => {
 
 // Panel actions: ask the next expert to review, and a person's ouch-approved for an agent's item. Run as the user.
 resolver.define('askReview', (req) => askReview(req, asUser, { settingsFor: newSettingsFor(), pausedFor: pausedOrNot }));
-resolver.define('approval', (req) => approval(req, asUser));
+resolver.define('approval', (req) => approval(req, asUser, { approvals: approvalStore }));
+// "Try an AI agent move": moves the item as Ouch's own app account so the workflow guard checks it as an agent's.
+resolver.define('tryAgentMove', (req) => tryAgentMove(req, asUser, { asApp: rawAsApp, selfAccountId, recordSimulated }));
 
 export const resolverHandler = resolver.getDefinitions();
 
@@ -253,7 +314,7 @@ async function readActivity({ sinceMs, limit }) {
     sql.prepare(`SELECT id, issue_key, actor_kind, actor_id, via, score, verdict, reasons, chain, UNIX_TIMESTAMP(created_at) AS ts
                  FROM verdicts WHERE created_at >= FROM_UNIXTIME(?) AND (via IS NULL OR via <> 'panel')
                  ORDER BY created_at DESC, id DESC LIMIT ${cap}`).bindParams(sinceParam(sinceMs)).execute(),
-    sql.prepare(`SELECT id, issue_key, actor_id, decision, verdict, source, message, approved_by, score, UNIX_TIMESTAMP(created_at) AS ts
+    sql.prepare(`SELECT id, issue_key, actor_id, decision, verdict, source, message, approved_by, score, simulated_by, UNIX_TIMESTAMP(created_at) AS ts
                  FROM validator_decisions WHERE created_at >= FROM_UNIXTIME(?) AND actor_id IS NOT NULL
                  ORDER BY created_at DESC, id DESC LIMIT ${cap}`).bindParams(sinceParam(sinceMs)).execute(),
     sql.prepare(`SELECT id, account_id, action, by_account, at_ms FROM agent_pause_events WHERE at_ms >= ? ORDER BY at_ms DESC, id DESC LIMIT ${cap}`)
@@ -326,48 +387,22 @@ export async function walker(event) {
     await desk.start({ issueKey: key, agentId: agentAccountId, nodes: extras.laneNodes, via: 'trigger' }).catch((e) => console.warn('lane not opened', e.message));
   }
   if (comment && result.verdict !== 'pass') {
-    await jira(`/rest/api/3/issue/${encodeURIComponent(key)}/comment`, { method: 'POST', body: { body: verdictComment(result, actor, clearance, { graph, extras }) } });
+    await jira(`/rest/api/3/issue/${encodeURIComponent(key)}/comment`, { method: 'POST', body: { body: verdictComment(result, actor, clearance) } });
   }
   // Cached for the workflow validator. Saved after the comment: the comment updates the item, and the
   // validator reuses a verdict only if the item has not been updated since it was recorded. The verdict before
   // any pause is cached: the validator checks the pause itself, so a resume takes effect at once.
   if (actor.kind === 'agent' && agentAccountId) {
+    // Keys only and no display names: the validator shows these in its message.
     const reason = rawResult.verdict === 'stop' ? stopReason(graph, rawResult) : null;
-    const handoff = rawResult.verdict === 'stop' ? handoffSentence(extras.handoff) : null;
-    await saveAgentVerdict({ issueKey: key, accountId: agentAccountId, verdict: rawResult.verdict, score: rawResult.score, reason, handoff, nodes: extras.laneNodes, atMs: Date.now() })
+    const handoff = rawResult.verdict === 'stop' ? handoffSentence(extras.handoff, { names: false }) : null;
+    await saveAgentVerdict({ issueKey: key, accountId: agentAccountId, verdict: rawResult.verdict, score: rawResult.score, reason, handoff, nodes: extras.laneNodes, inputsHash: verdictInputs(clearance), atMs: Date.now() })
       .catch((e) => console.warn('agent verdict not cached', e.message));
   }
   // Tell open panels to re-check. Only a signal: each panel re-reads with its own user's permissions.
   await publishGlobal(`ouch-issue-${key}`, { phase: 'verdict' });
 }
 
-function verdictComment(result, actor, clearance, { graph, extras } = {}) {
-  // No labels of linked items here: readers of this comment may not be allowed to see them.
-  const title = result.verdict === 'stop' ? 'Ouch stopped this change' : 'Ouch: check before you ship';
-  const high = ['customer', 'incident', 'decision', 'goal'].map((t) => (result.counts[t] ? `${result.counts[t]} ${t}` : null)).filter(Boolean);
-  const lines = [
-    ...(result.paused ? [`${PAUSED_MESSAGE}.`] : []),
-    `Risk ${result.score}/100.${result.breach ? ' The change reaches outside the agent\u2019s clearance.' : ''}`,
-    // Keys and names only: the shared items and the item whose lane was there first.
-    ...(result.collision ? [`${collisionReason(result.collision, null)}.`] : []),
-    ...(clearance?.delegation?.links?.length > 1 ? [`Delegation: ${chainText(clearance.delegation.links, () => null)}.`] : []),
-    `${actor.why[0].toUpperCase()}${actor.why.slice(1)}.`,
-    clearance?.anchors.length
-      ? `Clearance anchored on ${clearance.anchors.length} open work item(s) assigned to the agent.`
-      : 'No assignment found for the agent, so every change is outside clearance.',
-    high.length ? `Within the blast radius: ${high.join(', ')}.` : 'No customer, incident, decision or goal in the blast radius.',
-    ...(result.verdict === 'stop' && handoffSentence(extras?.handoff) ? [handoffSentence(extras.handoff)] : []),
-    'Open the Ouch panel on this work item for the paths and who to hand it to.',
-    'Posted automatically by Ouch when this work item was assigned to an AI agent.',
-  ];
-  return {
-    type: 'doc', version: 1,
-    content: [
-      { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: title }] },
-      { type: 'bulletList', content: lines.map((t) => ({ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] })) },
-    ],
-  };
-}
 // ---------- triggers ----------
 
 export async function onChange(event) {
@@ -400,19 +435,18 @@ async function releaseOnChange(event, key, assignee) {
 // point is fixed by which function runs. Everything that arrives through MCP is checked as an AI agent.
 
 // Settings and the kill switch take the same path as the panel, the trigger and the validator.
-const checkOpts = (context) => ({ settingsFor: newSettingsFor(), pausedFor: pausedOrNot, callerId: callerOf(context) });
+const checkOpts = (context) => ({ settingsFor: newSettingsFor(), pausedFor: pausedOrStop, callerId: callerOf(context) });
 
 async function checkAndRecord(payload, context, via) {
   const opts = checkOpts(context);
   const desk = newLanes();
   const out = await checkChangeVia(asUser, payload, via, { ...opts, lanes: { open: await openLanesOrNull(desk) } });
   await recordVerdict(out.key, out.actor.kind, out.result, { actorId: opts.callerId, via, clearance: out.clearance });
-  // An agent that checks its change against a stated task and is not stopped has started work on that task: its
-  // lane opens (or refreshes) on the task item.
-  let task = null;
-  try { task = payload?.taskKey ? validKey(payload.taskKey) : null; } catch { task = null; }
-  if (out.actor.kind === 'agent' && opts.callerId && task && out.result.verdict !== 'stop' && !out.result.lanesUnreadable) {
-    await desk.start({ issueKey: task, agentId: opts.callerId, nodes: out.extras.laneNodes, via }).catch((e) => console.warn('lane not opened', e.message));
+  // An agent that checks its change against its verified task (assigned to the caller), inside its clearance and
+  // not stopped, has started work on that task: its lane opens (or refreshes) on the task item. The lane is held on
+  // the caller's (a person's) token, so it never blocks an app agent in the workflow validator (lanes.blocksAgents).
+  if (laneMayOpen(out) && opts.callerId) {
+    await desk.start({ issueKey: out.clearance.basis.taskKey, agentId: opts.callerId, nodes: out.extras.laneNodes, via }).catch((e) => console.warn('lane not opened', e.message));
   }
   return summary(out);
 }
@@ -427,11 +461,14 @@ export const explainPath = (payload) => explainPathWith(asUser, payload);
 // ---------- workflow validator ----------
 // Runs as the app (the validator has no user to act as). The decision logic is in validator.js.
 
-export const validate = (payload) => validateTransition(payload, jira, {
+export const validate = (payload) => validateTransition(payload, validatorJira, {
   cachedVerdict: cachedAgentVerdict,
   saveVerdict: saveAgentVerdict,
   recordDecision,
   pausedFor,
+  approvalsFor: (key) => approvalStore.list(key),
+  selfAccountId,
+  knownAgent,
   settingsFor: newSettingsFor(),
   lanes: newLanes(),
   budget: budgetStore,

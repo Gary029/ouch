@@ -4,7 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeJira } from './fakeJira.js';
 import { seedDemo } from '../forge/src/seed.js';
-import { validateTransition, lastLabelAdd, parseJiraTime, OVERRIDE_LABEL, FRESH_MS } from '../forge/src/validator.js';
+import { validateTransition, parseJiraTime, verdictInputs, lastAssigneeChangeMs, OVERRIDE_LABEL, FRESH_MS, ANY_AGENT } from '../forge/src/validator.js';
+import { clearanceFor } from '../forge/src/assessment.js';
+import { buildGraph } from '../forge/src/graphSource.js';
+import { memApprovals } from './memStores.js';
 
 const BOT = { accountId: '557058:0d1e2f3a-aaaa-bbbb-cccc-1234567890ab', displayName: 'Coding agent', accountType: 'app' };
 const PERSON = { accountId: '712020:11111111-2222-3333-4444-555555555555', displayName: 'Dewi', accountType: 'atlassian' };
@@ -39,12 +42,20 @@ async function site() {
     list.push({ id: String(list.length + 1), author, created: '2026-12-16T09:30:00.000+0700', items: [{ field: 'labels', fieldtype: 'jira', fromString: from, toString: fields.labels.join(' ') }] });
     changelog.set(key, list);
   };
+  // A reassignment by `author` at `created` (Jira time), recorded in the changelog and applied to the item.
+  const reassign = (key, to, author, created = '2026-12-16T09:40:00.000+0700') => {
+    const fields = f.issues.get(key).fields;
+    const list = changelog.get(key) || [];
+    list.push({ id: String(list.length + 1), author, created, items: [{ field: 'assignee', fieldtype: 'jira', from: fields.assignee?.accountId ?? null, to: to?.accountId ?? null }] });
+    changelog.set(key, list);
+    fields.assignee = to;
+  };
   const noise = (key, n, author) => {
     const list = changelog.get(key) || [];
     for (let i = 0; i < n; i++) list.push({ id: String(list.length + 1), author, items: [{ field: 'summary', fromString: 'a', toString: 'b' }] });
     changelog.set(key, list);
   };
-  return { ...f, jira, addLabel, noise };
+  return { ...f, jira, addLabel, noise, reassign, changelog };
 }
 
 /** In-memory stand-ins for the Forge SQL tables. */
@@ -63,24 +74,27 @@ function store({ now = () => T0 } = {}) {
   };
 }
 
-const run = (f, s, key, extra = {}) => validateTransition({ issue: { key, id: '1' }, transition: { from: { id: '1' }, to: { id: '31' } }, user: { accountId: BOT.accountId } }, f.jira, { ...s.deps, ...extra });
+const run = (f, s, key, extra = {}, user = BOT) => validateTransition({ issue: { key, id: '1' }, transition: { from: { id: '1' }, to: { id: '31' } }, ...(user ? { user: { accountId: user.accountId } } : {}) }, f.jira, { ...s.deps, ...extra });
+/** The inputs hash the validator computes for an agent's verdict on key (the agent is the item's assignee). */
+const hashFor = async (f, key, agent = BOT) => verdictInputs(await clearanceFor(f.jira, 'trigger', { issueKey: key, agentAccountId: agent.accountId }));
+const STOP_MSG = 'Ouch stopped this: PAY-12 → PAY-11 (a decision outside the agent\'s clearance). A person can approve it in the Ouch panel on this work item. Hand it to the person the Ouch panel names on this work item.';
 const walked = (f) => f.calls.some((c) => c === 'POST /rest/api/3/search/jql');
 
 test('a work item assigned to a person always passes, even with a stop-level graph', async () => {
   const f = await site();
   const s = store();
   f.setAssignee('PAY-12', PERSON);
-  const r = await run(f, s, 'PAY-12');
+  const r = await run(f, s, 'PAY-12', {}, PERSON);
   assert.equal(r.result, true);
   assert.equal(r.decision, 'allowed');
-  assert.equal(r.source, 'human');
+  assert.equal(r.source, 'person');
   assert.equal(walked(f), false, 'no graph walk for a person');
   f.setAssignee('PAY-13', null);
-  assert.equal((await run(f, s, 'PAY-13')).result, true, 'unassigned passes too');
+  assert.equal((await run(f, s, 'PAY-13', {}, null)).result, true, 'unassigned, mover unknown: passes too');
   assert.deepEqual(s.decisions.map((d) => d.decision), ['allowed', 'allowed']);
 });
 
-test('an agent item with a stop verdict is blocked, and the message names the path', async () => {
+test('an agent item with a stop verdict is blocked, and the message names the path by keys', async () => {
   const f = await site();
   const s = store();
   f.setAssignee('PAY-12', BOT);
@@ -88,27 +102,28 @@ test('an agent item with a stop verdict is blocked, and the message names the pa
   assert.equal(r.result, false);
   assert.equal(r.decision, 'blocked');
   assert.equal(r.source, 'computed');
-  assert.equal(r.errorMessage, 'Ouch stopped this: PAY-12 → PAY-11 Decision: retries max 3 (a decision outside the agent\'s clearance). A person can review and add the label ouch-approved to let it through. Hand it to Budi.');
+  assert.equal(r.errorMessage, STOP_MSG);
   assert.deepEqual(s.decisions, [{ transitionTo: '31', issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'stop', score: 55, decision: 'blocked', source: 'computed', message: r.errorMessage }]);
   assert.equal(s.verdicts.length, 1, 'the computed verdict is cached for a retry');
-  assert.match(f.jqls.at(-1), new RegExp(`^assignee = "${BOT.accountId}"`), 'clearance anchored on the agent’s own assignments');
+  assert.equal(s.verdicts[0].inputsHash, await hashFor(f, 'PAY-12'), 'with the hash of its inputs');
+  assert.ok(f.jqls.some((q) => q.startsWith(`assignee = "${BOT.accountId}"`)), 'clearance anchored on the agent’s own assignments');
 });
 
-test('the message carries nothing from outside the blocking path', async () => {
+test('the message and the stored decision carry no summaries and no display names', async () => {
   const f = await site();
   const s = store();
   f.setAssignee('PAY-12', BOT);
   f.setAssignee('PAY-13', BOT); // another assignment of the agent: an anchor, not on the path
   const r = await run(f, s, 'PAY-12');
   const onPath = new Set(['PAY-12', 'PAY-11']);
-  for (const [k, i] of f.issues) {
-    if (onPath.has(k)) continue;
-    assert.equal(r.errorMessage.includes(`${k} `) || r.errorMessage.includes(`${k})`), false, `${k} not in the message`);
-    assert.equal(r.errorMessage.includes(i.fields.summary), false, `summary of ${k} not in the message`);
+  for (const text of [r.errorMessage, s.decisions[0].message, s.verdicts[0].reason, s.verdicts[0].handoff]) {
+    for (const [k, i] of f.issues) {
+      if (!onPath.has(k)) assert.equal(text.includes(`${k} `) || text.includes(`${k})`), false, `${k} not in "${text}"`);
+      assert.equal(text.includes(i.fields.summary), false, `summary of ${k} not in "${text}"`);
+    }
+    for (const name of [BOT.displayName, 'Budi', 'Sarah', 'Dewi']) assert.equal(text.includes(name), false, `${name} not in "${text}"`);
+    assert.equal(text.includes(BOT.accountId), false);
   }
-  assert.equal(r.errorMessage.includes(f.issues.get('PAY-12').fields.summary), false, 'only the end of the path carries a summary');
-  assert.equal(r.errorMessage.includes(BOT.displayName), false);
-  assert.equal(r.errorMessage.includes(BOT.accountId), false);
 });
 
 test('an agent item with a pass verdict is allowed', async () => {
@@ -122,39 +137,44 @@ test('an agent item with a pass verdict is allowed', async () => {
   assert.equal(s.decisions[0].decision, 'allowed');
 });
 
-test('an agent item with a fresh warn verdict is allowed without walking the graph', async () => {
+test('an agent item with a fresh warn verdict for the same inputs is allowed without walking the graph', async () => {
   const f = await site();
   const s = store();
   f.setAssignee('PAY-12', BOT);
-  s.verdicts.push({ issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'warn', score: 40, reason: null, atMs: T0 - 60_000 });
+  s.verdicts.push({ issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'warn', score: 40, reason: null, atMs: T0 - 60_000, inputsHash: await hashFor(f, 'PAY-12') });
+  f.calls.length = 0;
   const r = await run(f, s, 'PAY-12');
   assert.equal(r.result, true);
   assert.equal(r.source, 'cache');
   assert.equal(r.verdict, 'warn');
-  assert.equal(walked(f), false);
+  assert.equal(f.calls.some((c) => c === 'GET /rest/api/3/issue/PAY-11'), false, 'no graph walk');
 });
 
 test('a fresh cached stop blocks without walking, with the recorded reason', async () => {
   const f = await site();
   const s = store();
   f.setAssignee('PAY-12', BOT);
-  s.verdicts.push({ issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'stop', score: 55, reason: 'PAY-12 → PAY-11 Decision: retries max 3 (a decision outside the agent\'s clearance)', atMs: T0 - 60_000 });
+  s.verdicts.push({ issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'stop', score: 55, reason: 'PAY-12 → PAY-11 (a decision outside the agent\'s clearance)', atMs: T0 - 60_000, inputsHash: await hashFor(f, 'PAY-12') });
   const before = f.calls.length;
   const r = await run(f, s, 'PAY-12');
   assert.equal(r.result, false);
   assert.equal(r.source, 'cache');
-  assert.match(r.errorMessage, /^Ouch stopped this: PAY-12 → PAY-11 Decision: retries max 3/);
-  assert.deepEqual(f.calls.slice(before), ['GET /rest/api/3/issue/PAY-12'], 'one issue read, nothing else');
+  assert.match(r.errorMessage, /^Ouch stopped this: PAY-12 → PAY-11 \(a decision/);
+  assert.deepEqual(f.calls.slice(before), ['GET /rest/api/3/issue/PAY-12', 'POST /rest/api/3/search/jql', 'GET /rest/api/3/issue/PAY-12'], 'the item, the clearance search and the delegation read: no walk');
 });
 
-test('a cached verdict is not reused when it is old, belongs to another agent, or the item changed since', async () => {
+test('a cached verdict is not reused when it is old, belongs to another agent, the item changed, or its inputs differ', async () => {
   const f = await site();
   f.setAssignee('PAY-12', BOT);
-  const cachedPass = (over) => ({ issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'pass', score: 0, reason: null, atMs: T0 - 60_000, ...over });
+  const hash = await hashFor(f, 'PAY-12');
+  const cachedPass = (over) => ({ issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'pass', score: 0, reason: null, atMs: T0 - 60_000, inputsHash: hash, ...over });
+  assert.equal(FRESH_MS, 2 * 60 * 1000);
   for (const [name, row] of [
     ['too old', cachedPass({ atMs: T0 - FRESH_MS - 1 })],
     ['other agent', cachedPass({ accountId: OTHER_APP.accountId })],
     ['item updated after it', cachedPass({ atMs: parseJiraTime(f.issues.get('PAY-12').fields.updated) - 1 })],
+    ['computed with other settings or anchors', cachedPass({ inputsHash: 'something else' })],
+    ['saved before inputs were hashed', cachedPass({ inputsHash: null })],
   ]) {
     const s = store();
     s.verdicts.push(row);
@@ -164,54 +184,138 @@ test('a cached verdict is not reused when it is old, belongs to another agent, o
   }
 });
 
-test('override: ouch-approved added by a person lets the agent item through', async () => {
+test('verdict inputs: a settings change, another anchor or a delegation changes the hash', async () => {
+  const f = await site();
+  f.setAssignee('PAY-12', BOT);
+  const base = await clearanceFor(f.jira, 'trigger', { issueKey: 'PAY-12', agentAccountId: BOT.accountId });
+  const h = verdictInputs(base);
+  assert.equal(verdictInputs({ ...base, anchors: [...base.anchors].reverse() }), h, 'order does not matter');
+  assert.notEqual(verdictInputs({ ...base, reach: 2 }), h);
+  assert.notEqual(verdictInputs({ ...base, denyTypes: ['decision'] }), h);
+  assert.notEqual(verdictInputs({ ...base, settings: { ...base.settings, hubCap: true } }), h);
+  assert.notEqual(verdictInputs({ ...base, anchors: [...base.anchors, 'PAY-13'] }), h);
+  assert.notEqual(verdictInputs({ ...base, delegation: { links: [{ itemKey: 'PAY-12', accountId: BOT.accountId }, { itemKey: 'PAY-1', accountId: OTHER_APP.accountId }], parts: [], error: null } }), h);
+});
+
+// ---------- who is moving the item (fix #1) ----------
+
+test('a person moving a paused or stopped agent’s item is allowed (people are never blocked), and it is logged', async () => {
   const f = await site();
   const s = store();
   f.setAssignee('PAY-12', BOT);
-  f.noise('PAY-12', 3, PERSON);
+  f.reassign('PAY-13', PERSON, PERSON); // Dewi appears in a changelog: her account type is known from there
+  const logs = [];
+  const paused = async (id) => (id === BOT.accountId ? { paused: true } : null);
+  const r = await run(f, s, 'PAY-12', { pausedFor: paused, log: (m) => logs.push(m) }, PERSON);
+  assert.equal(r.result, true);
+  assert.equal(r.source, 'person');
+  assert.equal(f.calls.includes('GET /rest/api/3/issue/PAY-11'), false, 'no graph walk');
+  assert.ok(logs.some((l) => /PAY-12 moved by a person, allowed/.test(l)));
+  assert.deepEqual(s.decisions.map((d) => [d.decision, d.source, d.accountId]), [['allowed', 'person', null]]);
+});
+
+test('an agent that reassigns its item to a person and then moves it is still checked as the agent', async () => {
+  const f = await site();
+  const s = store();
+  f.setAssignee('PAY-12', BOT);
+  f.reassign('PAY-12', PERSON, BOT); // the agent hands the item to a person: the changelog shows the app account
+  const r = await run(f, s, 'PAY-12', {}, BOT);
+  assert.equal(r.result, false, 'the move is the agent’s, whoever the assignee is');
+  assert.equal(r.decision, 'blocked');
+  assert.equal(s.decisions[0].accountId, BOT.accountId);
+  // Its pause applies too.
+  const p = await run(f, store(), 'PAY-12', { pausedFor: async (id) => (id === BOT.accountId ? { paused: true } : null) }, BOT);
+  assert.equal(p.source, 'paused');
+});
+
+test('an app account found only through a JQL search or the known-agent list is checked as an agent', async () => {
+  const f = await site();
+  f.setAssignee('PAY-12', PERSON);
+  f.setAssignee('PAY-6', OTHER_APP); // OTHER_APP holds another item: the search finds its account type
+  const r = await run(f, store(), 'PAY-12', {}, OTHER_APP);
+  assert.equal(r.result, false);
+  assert.equal(r.decision, 'blocked');
+  assert.ok(f.jqls.includes(`assignee = "${OTHER_APP.accountId}" OR reporter = "${OTHER_APP.accountId}" ORDER BY updated DESC`));
+  const GHOST = { accountId: '557058:99999999-0000-0000-0000-000000000009' };
+  const known = await run(f, store(), 'PAY-12', { knownAgent: async (id) => id === GHOST.accountId }, GHOST);
+  assert.equal(known.result, false, 'a known agent account with nothing assigned');
+});
+
+test('an unknown mover falls back to the assignee: an agent’s item is checked, anything else passes', async () => {
+  const f = await site();
+  const GHOST = { accountId: '557058:99999999-0000-0000-0000-000000000009' };
+  f.setAssignee('PAY-12', BOT);
+  const logs = [];
+  const agentItem = await run(f, store(), 'PAY-12', { log: (m) => logs.push(m) }, GHOST);
+  assert.equal(agentItem.result, false, 'checked as the assigned agent');
+  assert.ok(logs.some((l) => /of unknown type .* checked as the assigned AI agent/.test(l)));
+  assert.equal((await run(f, store(), 'PAY-12', {}, null)).result, false, 'no user in the payload: the assignee decides');
+  f.setAssignee('PAY-12', PERSON);
+  const personItem = await run(f, store(), 'PAY-12', {}, GHOST);
+  assert.equal(personItem.result, true);
+  assert.equal(personItem.source, 'human');
+  // A customer account is not a person: the assignee rule applies.
+  const CUSTOMER = { accountId: 'qm:1234:5678', displayName: 'Customer', accountType: 'customer' };
+  f.setAssignee('PAY-12', BOT);
+  f.issues.get('PAY-12').fields.reporter = CUSTOMER;
+  assert.equal((await run(f, store(), 'PAY-12', {}, CUSTOMER)).result, false, 'a customer moving an agent’s item is not a person');
+});
+
+// ---------- approvals (fix #4) ----------
+
+test('approval: a person’s recorded approval for this agent lets the item through; the label alone does not', async () => {
+  const f = await site();
+  f.setAssignee('PAY-12', BOT);
+  const approvals = memApprovals();
+  // The label added by a person through the REST API, with no approval recorded by the panel: not enough.
   f.addLabel('PAY-12', OVERRIDE_LABEL, PERSON);
-  const r = await run(f, s, 'PAY-12');
+  const labelled = await run(f, store(), 'PAY-12', { approvalsFor: approvals.list });
+  assert.equal(labelled.result, false);
+  assert.match(labelled.errorMessage, /\(the ouch-approved label alone does not approve it\)/);
+  // The panel's approval.
+  await approvals.add({ issueKey: 'PAY-12', agentId: BOT.accountId, approvedBy: PERSON.accountId, atMs: T0 - 1000 });
+  const s = store();
+  f.calls.length = 0;
+  const r = await run(f, s, 'PAY-12', { approvalsFor: approvals.list });
   assert.equal(r.result, true);
   assert.equal(r.decision, 'overridden');
-  assert.equal(walked(f), false);
-  assert.equal(s.decisions[0].decision, 'overridden');
+  assert.equal(walked(f), false, 'no clearance search, no walk');
+  assert.equal(s.decisions[0].approvedBy, PERSON.accountId);
+  // Approval is for one agent: another app moving the item is not let through by it.
+  f.setAssignee('PAY-6', OTHER_APP);
+  assert.equal((await run(f, store(), 'PAY-12', { approvalsFor: approvals.list }, OTHER_APP)).result, false);
+  // Undo revokes it.
+  await approvals.revoke({ issueKey: 'PAY-12', by: PERSON.accountId, atMs: T0 });
+  assert.equal((await run(f, store(), 'PAY-12', { approvalsFor: approvals.list })).result, false);
 });
 
-test('override: the label added by an app account (the agent or another app) does not count', async () => {
-  for (const author of [BOT, OTHER_APP]) {
-    const f = await site();
-    const s = store();
-    f.setAssignee('PAY-12', BOT);
-    f.addLabel('PAY-12', OVERRIDE_LABEL, author);
-    const r = await run(f, s, 'PAY-12');
-    assert.equal(r.result, false, author.displayName);
-    assert.equal(r.decision, 'blocked');
-    assert.match(r.errorMessage, /the ouch-approved label on it was not added by a person, so it does not count/);
-  }
+test('approval: an approval given before the item was reassigned is ignored', async () => {
+  const f = await site();
+  f.setAssignee('PAY-12', OTHER_APP);
+  const approvals = memApprovals();
+  await approvals.add({ issueKey: 'PAY-12', agentId: ANY_AGENT, approvedBy: PERSON.accountId, atMs: Date.parse('2026-12-16T02:30:00.000Z') });
+  f.reassign('PAY-12', BOT, PERSON, '2026-12-16T09:45:00.000+0700'); // 02:45 UTC, after the approval
+  const r = await run(f, store(), 'PAY-12', { approvalsFor: approvals.list });
+  assert.equal(r.result, false);
+  assert.match(r.errorMessage, /its approval was given before the work item was last reassigned/);
+  await approvals.add({ issueKey: 'PAY-12', agentId: BOT.accountId, approvedBy: PERSON.accountId, atMs: Date.parse('2026-12-16T02:50:00.000Z') });
+  assert.equal((await run(f, store(), 'PAY-12', { approvalsFor: approvals.list })).decision, 'overridden', 'a new approval after the reassignment counts');
+  assert.equal(lastAssigneeChangeMs({ entries: [], complete: true }), 0);
+  assert.equal(lastAssigneeChangeMs({ entries: [{ created: '2026-12-16T09:00:00.000+0700', items: [] }], complete: false }), Date.parse('2026-12-16T02:00:00.000Z'), 'an incomplete tail without a reassignment: newer than all of it');
 });
 
-test('override: only the most recent add counts, and it is found past the first changelog page', async () => {
+test('approval: an approval does not lift a pause', async () => {
   const f = await site();
   f.setAssignee('PAY-12', BOT);
-  f.addLabel('PAY-12', OVERRIDE_LABEL, PERSON);
-  // removed by someone, then re-added by the agent, after 150 other changes
-  const fields = f.issues.get('PAY-12').fields;
-  fields.labels = fields.labels.filter((l) => l !== OVERRIDE_LABEL);
-  f.noise('PAY-12', 150, PERSON);
-  f.addLabel('PAY-12', OVERRIDE_LABEL, BOT);
-  assert.equal((await lastLabelAdd(f.jira, 'PAY-12')).accountType, 'app');
-  assert.equal((await run(f, store(), 'PAY-12')).result, false);
+  const approvals = memApprovals();
+  await approvals.add({ issueKey: 'PAY-12', agentId: BOT.accountId, approvedBy: PERSON.accountId, atMs: T0 });
+  const r = await run(f, store(), 'PAY-12', { approvalsFor: approvals.list, pausedFor: async () => ({ paused: true }) });
+  assert.equal(r.source, 'paused');
 });
 
-test('override: a label with no recorded add (set at creation) does not count', async () => {
-  const f = await site();
-  f.setAssignee('PAY-12', BOT);
-  f.issues.get('PAY-12').fields.labels.push(OVERRIDE_LABEL);
-  assert.equal(await lastLabelAdd(f.jira, 'PAY-12'), null);
-  assert.equal((await run(f, store(), 'PAY-12')).result, false);
-});
+// ---------- failures, deadline, pause read (fixes #12, #13) ----------
 
-test('a failing assessment blocks the agent item and says why and how to override', async () => {
+test('a failing assessment blocks the agent item and says why and how to approve', async () => {
   const f = await site();
   const s = store();
   f.setAssignee('PAY-12', BOT);
@@ -224,7 +328,7 @@ test('a failing assessment blocks the agent item and says why and how to overrid
   const r = await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } } }, broken, { ...s.deps, log: (m) => logs.push(m) });
   assert.equal(r.result, false);
   assert.equal(r.source, 'error');
-  assert.equal(r.errorMessage, 'Ouch couldn\'t check this change (the check failed), so an AI agent\'s work item is held. A person can review and add the label ouch-approved to let it through.');
+  assert.equal(r.errorMessage, 'Ouch couldn\'t check this change (the check failed), so an AI agent\'s work item is held. A person can approve it in the Ouch panel on this work item.');
   assert.ok(logs.some((l) => /assessment of PAY-12 failed: Ouch cannot open PAY-12/.test(l)), 'the detail is logged, not shown');
   assert.equal(s.decisions[0].source, 'error');
 });
@@ -241,6 +345,69 @@ test('a slow assessment times out and blocks the agent item', async () => {
   assert.equal(r.result, false);
   assert.equal(r.source, 'timeout');
   assert.match(r.errorMessage, /^Ouch couldn't check this change \(the check took longer than 0 s\)/);
+});
+
+test('overall deadline: an agent’s move is held, a person’s item passes, and no request is sent after it', async () => {
+  const f = await site();
+  f.setAssignee('PAY-12', BOT);
+  let after = 0;
+  let late = false;
+  const hang = (ms) => async (path, opts) => {
+    if (late) after++;
+    if (path.includes('/rest/api/3/issue/PAY-12?fields=summary,')) await new Promise((r) => setTimeout(r, ms));
+    return f.jira(path, opts);
+  };
+  const s = store();
+  const r = await validateTransition({ issue: { key: 'PAY-12' }, user: { accountId: BOT.accountId } }, hang(80), { ...s.deps, deadlineMs: 30, timeoutMs: 5000 });
+  late = true;
+  assert.equal(r.result, false);
+  assert.equal(r.source, 'deadline');
+  assert.match(r.errorMessage, /^Ouch couldn't check this change \(the check took longer than 0 s\)/);
+  assert.deepEqual(s.decisions.map((d) => d.source), ['deadline'], 'recorded once');
+  await new Promise((res) => setTimeout(res, 150));
+  assert.equal(after, 0, 'the abandoned walk sent nothing more');
+  assert.equal(s.decisions.length, 1, 'and recorded nothing more');
+  // The issue read itself hangs: Ouch cannot tell whose item it is, so it lets it through.
+  const slowIssue = async (path, opts) => { await new Promise((res) => setTimeout(res, 80)); return f.jira(path, opts); };
+  const p = await validateTransition({ issue: { key: 'PAY-12' }, user: { accountId: PERSON.accountId } }, slowIssue, { ...store().deps, deadlineMs: 20 });
+  assert.equal(p.result, true);
+  assert.equal(p.source, 'deadline');
+});
+
+test('the graph walk stops between batches once it is cancelled', async () => {
+  const f = await site();
+  const signal = { aborted: false };
+  let reads = 0;
+  const counting = async (path, opts) => { reads++; signal.aborted = true; return f.jira(path, opts); };
+  await assert.rejects(buildGraph(counting, 'PAY-12', { signal }), (e) => e.aborted === true);
+  assert.equal(reads, 1, 'one batch (the root), then it stopped');
+});
+
+test('a pause state that cannot be read holds an agent’s move, on every target status', async () => {
+  const f = await site();
+  f.setAssignee('PAY-6', BOT); // a pass item
+  for (const to of ['11', '21', '31']) {
+    const r = await validateTransition({ issue: { key: 'PAY-6' }, transition: { to: { id: to } }, user: { accountId: BOT.accountId } }, f.jira, { ...store().deps, pausedFor: async () => { throw new Error('sql down'); } });
+    assert.equal(r.result, false, to);
+    assert.equal(r.source, 'pause-unreadable');
+    assert.equal(r.errorMessage, 'Ouch couldn\'t read whether this AI agent is paused, so its move is held. Try again shortly; a Jira admin can check the Ouch agent activity page (Apps).');
+  }
+});
+
+// ---------- the panel's simulated agent move (Ouch's own app account) ----------
+
+test('Ouch’s own app account is checked as an agent whose task is this item, and is not recorded by the validator', async () => {
+  const f = await site();
+  const OUCH = { accountId: '557058:0ac40000-0000-0000-0000-00000000ac40', accountType: 'app' };
+  f.setAssignee('PAY-12', PERSON);
+  const s = store();
+  const r = await run(f, s, 'PAY-12', { selfAccountId: async () => OUCH.accountId }, OUCH);
+  assert.equal(r.result, false);
+  assert.equal(r.errorMessage, STOP_MSG, 'the same decision path as the panel’s agent view');
+  assert.deepEqual(s.decisions, [], 'recorded by the panel resolver, with who clicked');
+  f.setAssignee('PAY-6', PERSON);
+  const ok = await run(f, store(), 'PAY-6', { selfAccountId: async () => OUCH.accountId }, OUCH);
+  assert.equal(ok.result, true);
 });
 
 test('a work item that cannot be found or has no key is let through (Ouch cannot tell an agent holds it)', async () => {
@@ -261,7 +428,7 @@ test('a broken decision store never changes the outcome', async () => {
   const f = await site();
   f.setAssignee('PAY-12', BOT);
   const fail = async () => { throw new Error('sql down'); };
-  const r = await run(f, store(), 'PAY-12', { cachedVerdict: fail, saveVerdict: fail, recordDecision: fail });
+  const r = await run(f, store(), 'PAY-12', { cachedVerdict: fail, saveVerdict: fail, recordDecision: fail, approvalsFor: fail });
   assert.equal(r.result, false);
   assert.equal(r.source, 'computed');
 });

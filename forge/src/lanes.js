@@ -16,8 +16,16 @@
 //   - The first agent holds the lane. Another agent whose change overlaps it on a shared node collides: its verdict
 //     is at least warn, and stop if a shared node is a service or a high-risk item. The workflow validator blocks
 //     the second agent's guarded transitions while the collision lasts.
-//   - A person's ouch-approved on the second agent's item lets it through and opens its lane as shared: the
+//   - A person's approval (Ouch panel) of the second agent's item lets it through and opens its lane as shared: the
 //     overlap is then shown, not enforced.
+//   - Lanes opened by an MCP or Rovo check (via 'mcp' / 'rovo') run on a person's token: their holder is the calling
+//     user's account, not an app. They never block an app agent in the workflow validator (blocksAgents), and are
+//     only opened for a verified task (graphSource.agentClearance) with a check inside clearance that did not stop.
+//   - The validator decides a lane lock by insert, re-read, decide: a move into In Progress opens its lane first,
+//     re-reads the open lanes and then applies "earliest lane holds" (openedAtMs, then the auto-increment id), so two
+//     agents moving at once see the same order and exactly one goes through; the other drops the lane it opened.
+//     There is no unique index on (issue, agent, open): a duplicate open lane of one agent on one item (two inserts
+//     at once) is released on the next start, keeping the earliest.
 //   - People are never blocked: a person's check shows the overlap as information only.
 //   - Realtime pings carry no issue data, only { phase: 'lanes' } on the channel of each item involved.
 
@@ -29,6 +37,10 @@ export const LANE_TYPES = new Set(['service', 'code', ...HIGH_RISK]);
 const STOP_TYPES = new Set(['service', ...HIGH_RISK]);
 export const MAX_LANE_NODES = 120;
 export const LANES_PHASE = 'lanes';
+/** Entry points whose lanes are held by a person's token (the MCP/Rovo caller), not by an app account. */
+export const USER_VIAS = new Set(['mcp', 'rovo']);
+/** Whether a lane can hold against an app agent in the workflow validator: not one opened on a person's token. */
+export const blocksAgents = (lane) => !USER_VIAS.has(lane.via);
 const KEY_RE = /^[A-Z][A-Z0-9_]{0,9}-\d{1,9}$/;
 const RANK = { pass: 0, warn: 1, stop: 2 };
 
@@ -130,11 +142,14 @@ export function applyCollision(result, collision, graph) {
 
 const hhmm = (ms) => new Date(ms).toISOString().slice(11, 16);
 
-/** The validator's message for a collision: the shared nodes, the holding item, and how to proceed. */
-export function collisionMessage(c, graph) {
-  const shared = sharedText(c.shared, graph);
+/**
+ * The validator's message for a collision: the shared keys (no summaries: the message is shown to whoever moves the
+ * item and stored in validator_decisions), the holding item, and how to proceed.
+ */
+export function collisionMessage(c) {
+  const shared = sharedText(c.shared, null);
   return `Ouch: this change overlaps ${shared} with the lane held by another AI agent on ${c.with.itemKey} since ${hhmm(c.heldSince)} UTC. `
-    + `Wait until ${c.with.itemKey} is done, or a person can add the label ouch-approved to let it through and share the lane.`;
+    + `Wait until ${c.with.itemKey} is done, or a person can approve it in the Ouch panel on this work item to let it through and share the lane.`;
 }
 
 /**
@@ -148,7 +163,8 @@ export function lanesOut(info, graph) {
   return {
     holding: h ? {
       agent: { accountId: h.agentId, name: name(h.agentId) }, itemKey: h.issueKey, since: h.openedAtMs, expiresAt: h.expiresAtMs,
-      shared: h.shared === true, nodes: (h.nodes || []).map((n) => n.id),
+      // Only nodes the caller's own graph holds: a lane's other nodes may be items the caller cannot open.
+      shared: h.shared === true, nodes: (h.nodes || []).map((n) => n.id).filter((id) => !!graph?.node(id)),
     } : null,
     overlapping: info.overlapping.map((o) => ({
       agent: { accountId: o.lane.agentId, name: name(o.lane.agentId) }, itemKey: o.lane.issueKey,
@@ -185,12 +201,19 @@ export function laneDesk(store, { publish = async () => {}, log = () => {}, now 
     }
   };
 
-  /** Opens (or refreshes) the lane of agentId on issueKey and reports new collisions with lanes held before it. */
+  /** The open lanes read again from the store (after a write, to see what other instances wrote meanwhile). */
+  const refresh = async () => { cache = null; return open(); };
+
+  /**
+   * Opens (or refreshes) the lane of agentId on issueKey and reports new collisions with lanes held before it.
+   * Returns { lane, collision, created } (created: a new row was inserted by this call).
+   */
   async function start({ issueKey, agentId, nodes, via, shared = false }) {
     if (!issueKey || !agentId) return null;
     const t = now();
     const lanes = await open();
     let lane = lanes.find((l) => l.issueKey === issueKey && l.agentId === agentId && isOpen(l, t));
+    let created = false;
     if (lane) {
       const merged = [...new Map([...(lane.nodes || []), ...nodes].map((n) => [n.id, n])).values()].slice(0, MAX_LANE_NODES);
       lane = { ...lane, nodes: merged, expiresAtMs: t + ttlMs, shared: lane.shared || shared };
@@ -199,6 +222,7 @@ export function laneDesk(store, { publish = async () => {}, log = () => {}, now 
     } else {
       lane = { issueKey, agentId, nodes: nodes.slice(0, MAX_LANE_NODES), shared, via, openedAtMs: t, expiresAtMs: t + ttlMs, releasedAtMs: null, collided: [] };
       lane.id = await store.insert(lane);
+      created = true;
       cache = [...lanes, lane];
       await store.event({ kind: 'opened', issueKey, agentId, otherIssue: null, otherAgent: null, shared: null, via, atMs: t });
       // Lanes held by others on the same nodes: their panels show this new overlap.
@@ -214,7 +238,27 @@ export function laneDesk(store, { publish = async () => {}, log = () => {}, now 
       });
       await ping([issueKey, collision.with.itemKey]);
     }
-    return { lane, collision };
+    return { lane, collision, created };
+  }
+
+  /** Releases one lane by id (the validator dropping the lane it just opened when it lost a race). */
+  async function drop(lane, why = 'collision') {
+    const t = now();
+    await store.release([lane.id], { atMs: t, why });
+    if (cache) cache = cache.map((l) => (l.id === lane.id ? { ...l, releasedAtMs: t } : l));
+    await store.event({ kind: 'released', issueKey: lane.issueKey, agentId: lane.agentId, otherIssue: null, otherAgent: null, shared: null, via: why, atMs: t });
+    await ping([lane.issueKey]);
+  }
+
+  /** Releases duplicate open lanes of one agent on one item (two inserts at once), keeping the earliest. */
+  async function dedupe({ issueKey, agentId }) {
+    const t = now();
+    const mine = (await refresh()).filter((l) => l.issueKey === issueKey && l.agentId === agentId && isOpen(l, t)).sort((a, b) => (earlier(a, b) ? -1 : 1));
+    if (mine.length < 2) return mine[0] ?? null;
+    const extra = mine.slice(1);
+    await store.release(extra.map((l) => l.id), { atMs: t, why: 'duplicate' });
+    cache = cache.map((l) => (extra.some((x) => x.id === l.id) ? { ...l, releasedAtMs: t } : l));
+    return mine[0];
   }
 
   /**
@@ -237,5 +281,5 @@ export function laneDesk(store, { publish = async () => {}, log = () => {}, now 
     return gone;
   }
 
-  return { open, start, release };
+  return { open, refresh, start, release, drop, dedupe };
 }

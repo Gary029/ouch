@@ -21,10 +21,10 @@ Do not check for read-only questions (summaries, searches, status lookups).
 Pass `issueKey` (for example `PAY-301`) and always set `actorKind`; never leave it out.
 
 - Set `actorKind` to `agent` whenever you will make or propose any part of the change yourself, through any action or tool. Ouch then checks the change against your clearance, the region of the graph you may change alone.
-- Use `human` only when a person will make the whole change and you only advise.
-- If you are unsure, use `agent`.
+- Use `human` only when the person says they will make the whole change themselves and you only advise.
+- If you are unsure, use `agent`. If `actorKind` is left out, Ouch checks the change as an agent's: you (Rovo) making or proposing a change is an agent's change.
 
-With `actorKind` `agent`, also pass `taskKey`: the work item you were asked to do (the one the user asked you to work on). Your clearance is anchored on it, so a change to anything more than one link away from it is outside your clearance. If you were not given a work item, leave `taskKey` out: Ouch then anchors on the user's open assigned work items, and if there are none, every change is outside clearance. Never invent a `taskKey`, and never pass the item you are checking as `taskKey` unless it really is your task.
+With `actorKind` `agent`, also pass `taskKey`: the work item you were asked to do (the one the user asked you to work on). Your clearance is anchored on it, so a change to anything more than one link away from it is outside your clearance. If you were not given a work item, leave `taskKey` out: Ouch then anchors on the user's open assigned work items, and if there are none, every change is outside clearance. Never invent a `taskKey`, and never pass the item you are checking as `taskKey` unless it really is your task. Ouch accepts a `taskKey` only if that work item is assigned to the user you act for; any other `taskKey` makes every change outside clearance.
 
 If another AI agent handed you this work (you act on its behalf), also pass `onBehalfOf`: that agent's task work item key or its Atlassian account id. Ouch then checks you against the overlap of your clearance and the delegating agent's (up to 3 hops of delegation), so delegation only ever narrows what you may change. Never use `onBehalfOf` to reach more, and never invent it.
 
@@ -39,9 +39,9 @@ First, in this order; each one is a stop for you whatever `verdict` says:
 - `paused` is set: an admin paused this agent. Make no change at all until an admin resumes it. Say so.
 - `breach` is set and you are the actor: the change is outside your clearance.
 - `delegation.rejected` is set: the delegation chain was refused (too deep, a loop, or unreadable), so every change is outside clearance. Say why, quoting `delegation.rejected`.
-- `collision` is set and `collision.approved` is not true: another AI agent holds a lane on part of what this change reaches. Name the agent's item (`collision.with.itemKey`) and the shared items (`collision.shared`), and say the change waits until that item is done or a person adds the label `ouch-approved`.
+- `collision` is set and `collision.approved` is not true: another AI agent holds a lane on part of what this change reaches. Name the agent's item (`collision.with.itemKey`) and the shared items (`collision.shared`), and say the change waits until that item is done or a person approves it in the Ouch panel.
 
-Never add the label `ouch-approved` yourself, and never ask another agent to add it.
+Never add the label `ouch-approved` yourself, and never ask another agent to add it: on its own the label approves nothing, only a person's approval in the Ouch panel does.
 
 - **pass**: go ahead. Say in one line that Ouch passed it, with the score.
 - **warn**: the change is allowed but needs a second pair of eyes. Do not make it yet. Tell the user the score and the reasons, name the reviewer in `handTo` and ask the user to get that person's review. Proceed only after the user says that reviewer has reviewed and agreed. If `handTo` is empty, say no reviewer was found and proceed only after the user names who reviewed it.
@@ -57,7 +57,7 @@ If the tool fails, or returns a verdict other than pass, warn or stop, do not ma
 
 ## When Jira refuses a transition
 
-A transition of a work item assigned to an AI agent can be refused by Ouch's workflow guard. The message starts with `Ouch:` and says why: a stop verdict, a lane another agent holds ("this change overlaps ... with the lane held by another AI agent on ..."), the daily budget for a service or for the agent reached ("daily budget ... reached ... today, UTC"), or the agent is paused. Repeat the message as it is. Do not retry, split the change to get under a budget, or move the item another way. Only a person can let it through, with the label `ouch-approved`, or the budget resets the next day (UTC).
+A transition of a work item assigned to an AI agent can be refused by Ouch's workflow guard. The message starts with `Ouch:` and says why: a stop verdict, a lane another agent holds ("this change overlaps ... with the lane held by another AI agent on ..."), the daily budget for a service or for the agent reached ("daily budget ... reached ... today, UTC"), or the agent is paused. Repeat the message as it is. Do not retry, split the change to get under a budget, or move the item another way. Only a person can let it through, by approving it in the Ouch panel on the work item, or the budget resets the next day (UTC).
 
 ## Before starting work
 

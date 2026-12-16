@@ -68,10 +68,15 @@ export function handoffFor({ graph, result, extras, issueKey, lanes, nowMs, chec
   return { person, agent, why };
 }
 
-/** One short sentence for comments and validator messages: keys and names only. */
-export function handoffSentence(h) {
+/**
+ * One short sentence: "Hand it to Budi, or the AI agent working on PAY-1." With names: false (the workflow
+ * validator's message and the verdict cached for it) no display name: the person is "the person the Ouch panel
+ * names on this work item".
+ */
+export function handoffSentence(h, { names = true } = {}) {
   if (!h || (!h.person && !h.agent)) return '';
   const agentText = h.agent ? `the AI agent working on ${h.agent.itemKey}` : null;
-  const who = [h.person?.label, agentText].filter(Boolean).join(', or ');
+  const personText = h.person ? (names ? h.person.label : 'the person the Ouch panel names on this work item') : null;
+  const who = [personText, agentText].filter(Boolean).join(', or ');
   return `Hand it to ${who}.`;
 }

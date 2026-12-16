@@ -94,6 +94,7 @@ export function describeSettings(s) {
     case 'project': return `project ${s.projectKey} settings: ${values(s)}`;
     case 'default': return `default settings for all projects${s.projectKey ? ` (${s.projectKey} has none of its own)` : ''}: ${values(s)}`;
     case 'unreadable': return `settings could not be read, so the strictest apply: ${values(s)}`;
+    case 'invalid': return `saved settings are not valid, so the strictest apply: ${values(s)}`;
     default: return `built-in settings: ${values(s)}`;
   }
 }
@@ -112,16 +113,17 @@ export const builtInFor = (projectKey = null) => resolved('built-in', projectKey
 /**
  * A settings reader for one invocation. `store.get(scope)` returns saved { reach, guardHops, denyTypes } or null.
  * Each scope is read at most once per reader (cache per invocation), so a check that resolves settings in several
- * places costs one or two reads. A saved value that no longer validates is ignored (treated as not saved).
- * A store that throws gives the strictest settings (fail closed), never wider ones.
+ * places costs one or two reads. A saved value that no longer validates gives the strictest settings (scope
+ * 'invalid'), never the default or built-in ones. A store that throws gives the strictest settings (fail closed).
  */
+const INVALID = Symbol('invalid settings');
 export function settingsReader(store, { log = () => {} } = {}) {
   const cache = new Map();
   const read = (scope) => {
     if (!cache.has(scope)) {
       cache.set(scope, Promise.resolve().then(() => store.get(scope)).then((v) => {
         if (v == null) return null;
-        try { return validateSettings(v); } catch (e) { log(`saved settings for ${scope} ignored: ${e.message}`); return null; }
+        try { return validateSettings(v); } catch (e) { log(`saved settings for ${scope} are not valid (${e.message}); the strictest apply`); return INVALID; }
       }));
     }
     return cache.get(scope);
@@ -131,8 +133,10 @@ export function settingsReader(store, { log = () => {} } = {}) {
     try { key = projectKey ? validProjectKey(projectKey) : null; } catch { key = null; }
     try {
       const own = key ? await read(key) : null;
+      if (own === INVALID) return resolved('invalid', key, STRICTEST);
       if (own) return resolved('project', key, own);
       const def = await read(DEFAULT_SCOPE);
+      if (def === INVALID) return resolved('invalid', key, STRICTEST);
       if (def) return resolved('default', key, def);
       return builtInFor(key);
     } catch (e) {

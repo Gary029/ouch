@@ -94,9 +94,9 @@ export function oneLine(reasons) {
   return cut(pick);
 }
 
-const HINT_RE = /\s*A person can review and add the label [\w-]+ to let it through\.?/;
+const HINT_RE = /\s*(A person can review and add the label [\w-]+ to let it through|A person can approve it in the Ouch panel on this work item)\.?/;
 const decisionReason = (d) => {
-  if (d.decision === 'overridden') return 'The ouch-approved label was added by a person';
+  if (d.decision === 'overridden') return 'A person approved it in the Ouch panel';
   if (d.decision === 'blocked') return cut(String(d.message ?? '').replace(HINT_RE, ''));
   return d.verdict ? `Ouch verdict ${d.verdict}` : '';
 };
@@ -106,7 +106,8 @@ const tsMs = (v) => (num(v) == null ? null : Math.round(Number(v) * 1000));
 /**
  * Rows from the three tables, newest first:
  *   checks     verdicts:            { id, issue_key, actor_kind, actor_id, via, score, verdict, reasons, ts (epoch s) }
- *   decisions  validator_decisions: { id, issue_key, actor_id, decision, verdict, source, message, approved_by, score, ts }
+ *   decisions  validator_decisions: { id, issue_key, actor_id, decision, verdict, source, message, approved_by, score, simulated_by, ts }
+ *              simulated_by: the person who clicked the panel's "try an AI agent move" (source 'simulated')
  *   pauses     agent_pause_events:  { id, account_id, action, by_account, at_ms }
  *   lanes      lane_events:         { id, issue_key, agent_id, kind, other_issue, other_agent, shared, via, at_ms }
  * A check's chain (verdicts.chain, JSON [{ itemKey, accountId }]) is the delegation chain, the delegate first.
@@ -133,7 +134,8 @@ export function toRows({ checks = [], decisions = [], pauses = [], lanes = [] } 
     rows.push({
       id: `v${d.id}`, kind: 'validator', atMs: tsMs(d.ts), issueKey: d.issue_key ?? null,
       actorKind: 'agent', actorId: d.actor_id ?? null, via: 'validator',
-      outcome: d.decision, score: num(d.score), reason: decisionReason(d), approvedBy: d.approved_by ?? null, by: null,
+      outcome: d.decision, score: num(d.score), reason: decisionReason(d), approvedBy: d.approved_by ?? null, by: d.simulated_by ?? null,
+      ...(d.source === 'simulated' ? { simulated: true } : {}),
     });
   }
   for (const p of pauses) {
@@ -147,7 +149,7 @@ export function toRows({ checks = [], decisions = [], pauses = [], lanes = [] } 
 }
 
 const LANE_OUTCOME = { opened: 'lane opened', collision: 'collision', released: 'lane released' };
-const RELEASE_WHY = { done: 'the work item is done', reassigned: 'the work item was assigned to someone else', expired: 'it expired' };
+const RELEASE_WHY = { done: 'the work item is done', reassigned: 'the work item was assigned to someone else', expired: 'it expired', collision: 'another AI agent’s lane was there first, so the move was refused', duplicate: 'a duplicate of the same agent’s lane' };
 function jsonList(v) {
   if (Array.isArray(v)) return v;
   try { const x = JSON.parse(v ?? '[]'); return Array.isArray(x) ? x : []; } catch { return []; }
@@ -195,7 +197,10 @@ export function describeRow(r, names = new Map()) {
     what = r.outcome === 'lane opened' ? `Lane opened ${VIA[r.via] ?? ''}`.trim()
       : r.outcome === 'collision' ? `Collision with ${names.get(r.otherAgent) || 'another AI agent'} on ${r.otherIssue ?? 'another work item'}`
         : 'Lane released';
-  } else if (r.kind === 'validator') what = r.outcome === 'overridden' ? `Validator: overridden, approved by ${person(r.approvedBy, names)}` : `Validator: ${r.outcome}`;
+  } else if (r.kind === 'validator') {
+    what = r.simulated ? `Validator: ${r.outcome} (simulated AI agent move, tried by ${person(r.by, names)})`
+      : r.outcome === 'overridden' ? `Validator: overridden, approved by ${person(r.approvedBy, names)}` : `Validator: ${r.outcome}`;
+  }
   else what = r.outcome === 'paused' ? `Paused by ${person(r.by, names)}` : `Resumed by ${person(r.by, names)}`;
   return {
     atMs: r.atMs, issueKey: r.issueKey, actor, actorKind: r.actorKind, actorId: r.actorId, kind: r.kind, outcome: r.outcome,

@@ -19,6 +19,8 @@ async function seeded() {
   const f = fakeJira({ currentUser: ME });
   const { keys } = await seedDemo(f.jira, {});
   assert.equal(keys.pay301, 'PAY-12');
+  // The MCP/Rovo task PAY-12 is the caller's: a taskKey counts only if it is assigned to the caller.
+  f.setAssignee('PAY-12', { accountId: ME, displayName: 'Me', accountType: 'atlassian' });
   return f;
 }
 
@@ -94,7 +96,7 @@ test('settings: built-in defaults are exactly the demo clearance', () => {
   assert.deepEqual([...BUILT_IN.denyTypes], PROTECTABLE_TYPES);
 });
 
-test('settings: a store that fails gives the strictest settings, and a saved value that no longer validates is ignored', async () => {
+test('settings: a store that fails, or a saved value that no longer validates, gives the strictest settings', async () => {
   const logs = [];
   const broken = settingsReader({ get: async () => { throw new Error('sql down'); } }, { log: (m) => logs.push(m) });
   const s = await broken('PAY');
@@ -103,7 +105,16 @@ test('settings: a store that fails gives the strictest settings, and a saved val
   assert.match(s.text, /could not be read, so the strictest apply/);
   assert.ok(logs.some((l) => /sql down/.test(l)));
   const odd = settingsReader(memStore({ PAY: { reach: 9, guardHops: 2, denyTypes: [] } }));
-  assert.equal((await odd('PAY')).scope, 'built-in');
+  const inv = await odd('PAY');
+  assert.equal(inv.scope, 'invalid', 'never the default or built-in values');
+  assert.deepEqual([inv.reach, inv.guardHops, inv.denyTypes, inv.maxServiceChanges, inv.maxHighRisk], [STRICTEST.reach, STRICTEST.guardHops, [...STRICTEST.denyTypes], 1, 1]);
+  assert.match(inv.text, /^saved settings are not valid, so the strictest apply: reach 0, guard 4 hops/);
+  // An invalid default row too, even when the project has none of its own.
+  const badDefault = settingsReader(memStore({ [DEFAULT_SCOPE]: { reach: 1, guardHops: 99, denyTypes: [] } }));
+  assert.equal((await badDefault('PAY')).scope, 'invalid');
+  // A valid project row still wins over an invalid default.
+  const projectOk = settingsReader(memStore({ PAY: { reach: 2, guardHops: 2, denyTypes: [] }, [DEFAULT_SCOPE]: { reach: 9 } }));
+  assert.equal((await projectOk('PAY')).scope, 'project');
 });
 
 // ---------- applied by every entry point ----------
@@ -116,7 +127,7 @@ test('defaults unchanged: PAY-12 stays 55 stop for an agent and 43 warn for a pe
     assert.equal(agent.verdict, 'stop');
     assert.deepEqual(agent.breach.path, ['PAY-12', 'PAY-11']);
     assert.equal(agent.clearance.settings, 'built-in settings: reach 1, guard 2 hops, protects decision, customer, incident, goal');
-    const human = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12' }, 'rovo', { settingsFor }));
+    const human = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12', actorKind: 'human' }, 'rovo', { settingsFor }));
     assert.equal(human.score, 43);
     assert.equal(human.verdict, 'warn');
     assert.equal(human.clearance, null, 'a person has no clearance, so no settings');

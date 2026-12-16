@@ -16,7 +16,24 @@ export function memLaneStore() {
 
 export function memBudget() {
   const rows = [];
-  return { rows, async usage(day) { return rows.filter((r) => r.day === day).map((r) => structuredClone(r)); }, async record(r) { rows.push(structuredClone(r)); } };
+  let seq = 0;
+  return {
+    rows,
+    async usage(day) { return rows.filter((r) => r.day === day).map((r) => structuredClone(r)); },
+    async record(r) { const id = ++seq; rows.push(structuredClone({ ...r, id })); return id; },
+    async remove(id) { const i = rows.findIndex((r) => r.id === id); if (i >= 0) rows.splice(i, 1); },
+  };
+}
+
+/** The approvals table (written by the panel's approval resolver only). */
+export function memApprovals() {
+  const rows = [];
+  return {
+    rows,
+    async list(issueKey) { return rows.filter((r) => r.issueKey === issueKey).map((r) => structuredClone(r)).sort((a, b) => b.atMs - a.atMs); },
+    async add(r) { rows.push(structuredClone({ ...r, revokedAtMs: null })); },
+    async revoke({ issueKey, by, atMs }) { for (const r of rows) if (r.issueKey === issueKey && !r.revokedAtMs) Object.assign(r, { revokedAtMs: atMs, revokedBy: by }); },
+  };
 }
 
 export function recorder() {

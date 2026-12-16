@@ -47,6 +47,21 @@ export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy', current
     }
     if (method === 'POST' && p === '/rest/api/3/search/jql') {
       jqls.push(body.jql);
+      // Task check: key = "<KEY>" AND assignee = currentUser() | "<accountId>". Jira answers 400 for a key that does
+      // not exist (or that the caller cannot see).
+      const tk = /^key = "([A-Z][A-Z0-9_]*-\d+)" AND assignee = (?:"([A-Za-z0-9:_-]+)"|currentUser\(\))$/.exec(body.jql);
+      if (tk) {
+        const i = issues.get(tk[1]);
+        if (!i) fail(400);
+        const who = tk[2] ?? currentUser;
+        return { issues: i.fields.assignee?.accountId === who ? [{ key: i.key, fields: { summary: i.fields.summary } }] : [] };
+      }
+      // Account type lookup: assignee = "<id>" OR reporter = "<id>".
+      const ar = /^assignee = "([A-Za-z0-9:_-]+)" OR reporter = "\1" ORDER BY updated DESC$/.exec(body.jql);
+      if (ar) {
+        const hit = [...issues.values()].find((i) => i.fields.assignee?.accountId === ar[1] || i.fields.reporter?.accountId === ar[1]);
+        return { issues: hit ? [{ key: hit.key, fields: { assignee: hit.fields.assignee ?? null, reporter: hit.fields.reporter ?? null } }] : [] };
+      }
       // Assignment search: assignee = "<accountId>" | currentUser(), AND statusCategory != Done. Anything else
       // in an assignee query (for example a broken-out quote) is a JQL error, as in Jira.
       if (/^assignee /.test(body.jql)) {
@@ -111,5 +126,5 @@ export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy', current
     }
     throw new Error(`fake jira: unhandled ${method} ${path}`);
   };
-  return { jira, issues, calls, jqls, created, projectProps, writes: () => calls.filter((c) => !c.startsWith('GET ') && !c.startsWith('POST /rest/api/3/search/jql')), setAssignee(key, assignee) { issues.get(key).fields.assignee = assignee; }, setStatus(key, name) { issues.get(key).fields.status = { name }; }, setProperty(key, value) { const i = issues.get(key); i.properties.ouch = { ...(i.properties.ouch || {}), ...value }; } };
+  return { jira, issues, calls, jqls, created, projectProps, setCurrentUser(id) { currentUser = id; }, get currentUser() { return currentUser; }, writes: () => calls.filter((c) => !c.startsWith('GET ') && !c.startsWith('POST /rest/api/3/search/jql')), setAssignee(key, assignee) { issues.get(key).fields.assignee = assignee; }, setStatus(key, name) { issues.get(key).fields.status = { name }; }, setProperty(key, value) { const i = issues.get(key); i.properties.ouch = { ...(i.properties.ouch || {}), ...value }; } };
 }

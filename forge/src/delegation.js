@@ -11,6 +11,14 @@
 // per language), and is set by the agent through the REST API it already uses. A forged or wrong claim cannot widen
 // anything: the effective clearance is the intersection of every clearance in the chain, so a claim only narrows.
 //
+// Who may state a delegation:
+//   - ouch.delegatedFrom is honoured only on a work item assigned to an app account (an AI agent). Jira does not
+//     record who set an entity property (property changes are not in the changelog), so Ouch cannot check that the
+//     agent or the item's assignee set it; this is a known limitation. A claim still only narrows.
+//   - A delegator's work item (onBehalfOf PAY-2, or a delegatedFrom key) must be assigned to an app account, and its
+//     clearance is anchored on it only after a JQL search `key = "PAY-2" AND assignee = "<that app>"` confirms it.
+//     An item assigned to a person or to nobody is not an AI agent's task: the chain is rejected (fail closed).
+//   - onBehalfOf as an account id: that account's open assigned work items are its clearance.
 // The chain is followed through each delegator's own work item (its delegatedFrom property) up to
 // MAX_DELEGATION_DEPTH hops. A loop (an item or an agent seen twice), a chain that is too deep, a malformed
 // onBehalfOf or a delegator item that cannot be read fails closed: every change is outside clearance.
@@ -42,14 +50,16 @@ function parseRef(ref) {
 /**
  * The delegation chain for an agent working on delegateKey: [{ itemKey, accountId }], the delegate first.
  * Returns { links, error } — links has one entry (no delegation) when nothing says the agent acts for another,
- * error is null or { code: 'cycle' | 'depth' | 'invalid' | 'unreadable', message }.
+ * error is null or { code: 'cycle' | 'depth' | 'invalid' | 'unreadable' | 'unassigned', message }.
  */
 export async function delegationChain(jira, { delegateKey, delegateAgentId = null, onBehalfOf = null, maxDepth = MAX_DELEGATION_DEPTH } = {}) {
   const links = [];
   try {
     const first = await readItem(jira, delegateKey).catch(() => ({ accountId: null, delegatedFrom: null }));
     links.push({ itemKey: delegateKey, accountId: delegateAgentId ?? first.accountId });
-    let next = onBehalfOf != null && String(onBehalfOf).trim() !== '' ? parseRef(onBehalfOf) : first.delegatedFrom ? parseRef(first.delegatedFrom) : null;
+    // The property counts only on an item an AI agent holds (see the header).
+    const fromProperty = first.accountId ? first.delegatedFrom : null;
+    let next = onBehalfOf != null && String(onBehalfOf).trim() !== '' ? parseRef(onBehalfOf) : fromProperty ? parseRef(fromProperty) : null;
     while (next) {
       if (links.length - 1 >= maxDepth) throw new ChainError('depth', `the delegation chain is longer than ${maxDepth} hops`);
       if (next.itemKey && links.some((l) => l.itemKey === next.itemKey)) throw new ChainError('cycle', `the delegation chain loops back to ${next.itemKey}`);
@@ -60,6 +70,7 @@ export async function delegationChain(jira, { delegateKey, delegateAgentId = nul
       }
       let item;
       try { item = await readItem(jira, next.itemKey); } catch { throw new ChainError('unreadable', `${next.itemKey} in the delegation chain cannot be opened`); }
+      if (!item.accountId) throw new ChainError('unassigned', `${next.itemKey} in the delegation chain is not assigned to an AI agent`);
       if (item.accountId && links.some((l) => l.accountId === item.accountId)) throw new ChainError('cycle', 'the delegation chain loops back to an agent already in it');
       links.push({ itemKey: next.itemKey, accountId: item.accountId });
       next = item.delegatedFrom ? parseRef(item.delegatedFrom) : null;
@@ -114,7 +125,7 @@ export async function withDelegation(jira, clearance, { delegateKey, delegateAge
     const project = projectOf(l.itemKey ?? delegateKey);
     const settings = settingsFor ? await settingsFor(project) : builtInFor(project);
     const c = l.itemKey
-      ? await agentClearance(jira, { taskKey: l.itemKey, settings })
+      ? await agentClearance(jira, { taskKey: l.itemKey, taskOwner: l.accountId, settings })
       : await agentClearance(jira, { agentAccountId: l.accountId, settings });
     parts.push(engineFields(c));
   }

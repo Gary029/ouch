@@ -6,7 +6,8 @@ import { readFileSync } from 'node:fs';
 import { fakeJira } from './fakeJira.js';
 import { seedDemo } from '../forge/src/seed.js';
 import { validateTransition, OVERRIDE_LABEL } from '../forge/src/validator.js';
-import { checkChangeVia, contextPackVia, summary, runAssessment, resolveActor, clearanceFor } from '../forge/src/assessment.js';
+import { checkChangeVia, contextPackVia, summary, runAssessment, resolveActor, clearanceFor, PAUSE_UNREADABLE } from '../forge/src/assessment.js';
+import { memApprovals } from './memStores.js';
 import {
   ACTIVITY_MODULE, PAUSED_MESSAGE, listActivity, setPause, getSettings, saveSettings, removeSettings, parseQuery,
   toRows, filterRows, summarize, describeRow, pauseState, pausedFrom, paginate, csvCell, toCsv, oneLine, ROW_CAP, PAGE_SIZE,
@@ -260,12 +261,14 @@ async function siteWithChangelog() {
   return { ...f, jira, addLabel };
 }
 
-test('override: the person who added ouch-approved is recorded at decision time and shown on the page', async () => {
+test('override: the person who approved in the panel is recorded at decision time and shown on the page', async () => {
   const f = await siteWithChangelog();
   f.setAssignee('PAY-12', BOT);
   f.addLabel('PAY-12', OVERRIDE_LABEL, PERSON);
+  const approvals = memApprovals();
+  await approvals.add({ issueKey: 'PAY-12', agentId: BOT.accountId, approvedBy: PERSON.accountId, atMs: T0 - 1000 });
   const decisions = [];
-  const r = await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } } }, f.jira, { now: () => T0, recordDecision: async (d) => decisions.push(d) });
+  const r = await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } } }, f.jira, { now: () => T0, approvalsFor: approvals.list, recordDecision: async (d) => decisions.push(d) });
   assert.equal(r.result, true);
   assert.equal(decisions.length, 1);
   assert.equal(decisions[0].decision, 'overridden');
@@ -277,6 +280,12 @@ test('override: the person who added ouch-approved is recorded at decision time 
   assert.equal(page.rows[0].approvedBy, PERSON.accountId);
   assert.equal(page.rows[0].what, 'Validator: overridden, approved by a person');
   assert.equal(describeRow(toRows(t)[0], new Map([[PERSON.accountId, 'Dewi']])).what, 'Validator: overridden, approved by Dewi');
+  assert.equal(page.rows[0].reason, 'A person approved it in the Ouch panel');
+  // The panel's simulated agent move: shown with who tried it.
+  const sim = toRows({ decisions: [{ id: 2, issue_key: 'PAY-12', actor_id: '557058:ouch', decision: 'blocked', verdict: null, source: 'simulated', score: null, approved_by: null, simulated_by: PERSON.accountId, message: 'Ouch stopped this: PAY-12 → PAY-11 (a decision outside the agent\'s clearance). A person can approve it in the Ouch panel on this work item.', ts: sec(T0) }] });
+  const simRow = describeRow(sim[0], new Map([[PERSON.accountId, 'Dewi']]));
+  assert.equal(simRow.what, 'Validator: blocked (simulated AI agent move, tried by Dewi)');
+  assert.equal(simRow.reason, 'Ouch stopped this: PAY-12 → PAY-11 (a decision outside the agent\'s clearance).', 'the approve hint is left out');
 
   // Blocked and allowed decisions carry no approver.
   const f2 = await siteWithChangelog();
@@ -331,10 +340,11 @@ const pausedSet = (...ids) => async (id) => (ids.includes(id) ? { paused: true, 
 test('kill switch: the validator blocks every guarded transition of a paused agent, before the override and the graph', async () => {
   const f = await siteWithChangelog();
   f.setAssignee('PAY-12', BOT);
-  f.addLabel('PAY-12', OVERRIDE_LABEL, PERSON); // a person's override does not lift a pause
+  const approvals = memApprovals();
+  await approvals.add({ issueKey: 'PAY-12', agentId: BOT.accountId, approvedBy: PERSON.accountId, atMs: T0 - 1000 }); // an approval does not lift a pause
   f.calls.length = 0;
   const decisions = [];
-  const r = await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } } }, f.jira, { now: () => T0, pausedFor: pausedSet(BOT.accountId), recordDecision: async (d) => decisions.push(d) });
+  const r = await validateTransition({ issue: { key: 'PAY-12' }, transition: { to: { id: '31' } } }, f.jira, { now: () => T0, approvalsFor: approvals.list, pausedFor: pausedSet(BOT.accountId), recordDecision: async (d) => decisions.push(d) });
   assert.equal(r.result, false);
   assert.equal(r.source, 'paused');
   assert.match(r.errorMessage, /^Ouch: this agent is paused by an admin\./);
@@ -346,16 +356,18 @@ test('kill switch: the validator blocks every guarded transition of a paused age
   assert.equal((await validateTransition({ issue: { key: 'PAY-13' } }, f.jira, { now: () => T0, pausedFor: pausedSet(BOT.accountId) })).result, false);
   f.setAssignee('PAY-13', PERSON);
   assert.equal((await validateTransition({ issue: { key: 'PAY-13' } }, f.jira, { now: () => T0, pausedFor: pausedSet(PERSON.accountId) })).result, true, 'Ouch never blocks people');
-  // An unreadable pause state does not let anything through that the normal check would stop.
+  // An unreadable pause state holds the agent's move (it is not checked as usual).
   const f2 = await siteWithChangelog();
   f2.setAssignee('PAY-12', BOT);
   const broken = await validateTransition({ issue: { key: 'PAY-12' } }, f2.jira, { now: () => T0, pausedFor: async () => { throw new Error('sql down'); } });
   assert.equal(broken.result, false);
-  assert.equal(broken.source, 'computed');
+  assert.equal(broken.source, 'pause-unreadable');
 });
 
 test('kill switch: MCP and Rovo checks return stop for a paused caller; others are unchanged', async () => {
   const f = await siteWithChangelog();
+  // The tasks are assigned to the calling user (an MCP client or Rovo acts as that user).
+  for (const k of ['PAY-12', 'PAY-7']) f.setAssignee(k, { accountId: f.currentUser, displayName: 'Me', accountType: 'atlassian' });
   const opts = { pausedFor: pausedSet(BOT.accountId), callerId: BOT.accountId };
   const free = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12', taskKey: 'PAY-12' }, 'mcp', { ...opts, callerId: BOT2.accountId }));
   assert.equal(free.paused, undefined);
@@ -373,12 +385,18 @@ test('kill switch: MCP and Rovo checks return stop for a paused caller; others a
   assert.equal(lowPaused.result.verdict, 'stop');
   assert.equal(lowPaused.rawResult.verdict, low.result.verdict, 'the verdict before the pause is kept for the cache');
   // A person checking through Rovo is never paused.
-  const human = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12' }, 'rovo', opts));
+  const human = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-12', actorKind: 'human' }, 'rovo', opts));
   assert.equal(human.verdict, 'warn');
   assert.equal(human.paused, undefined);
   const pack = await contextPackVia(f.jira, { issueKey: 'PAY-12', taskKey: 'PAY-12' }, 'mcp', opts);
   assert.equal(pack.paused, PAUSED_MESSAGE);
   assert.match(pack.rule, /paused by an admin\. Make no changes/);
+  // A pause state that cannot be read is treated as paused, with its own reason (index.js pausedOrStop).
+  const unreadable = { pausedFor: async () => ({ paused: true, unreadable: true }), callerId: BOT2.accountId };
+  const u = summary(await checkChangeVia(f.jira, { issueKey: 'PAY-7', taskKey: 'PAY-7' }, 'mcp', unreadable));
+  assert.equal(u.verdict, 'stop');
+  assert.equal(u.paused, PAUSE_UNREADABLE);
+  assert.equal(u.reasons[0], `${PAUSE_UNREADABLE}.`);
 });
 
 test('kill switch: the panel agent view and the trigger stop for the paused agent assigned the item', async () => {

@@ -1,7 +1,14 @@
-// Forge SQL migrations, in order. index.js enqueues them on @forge/sql's migrationRunner, which records the name
-// of every migration it has run and skips it next time, so running the list again is a no-op. Rules: append only;
-// never edit or reorder a deployed entry; one statement per entry; a CREATE TABLE says IF NOT EXISTS.
-// No Forge imports, so tests can check these rules (test/multiagent.test.js).
+// Forge SQL migrations, in order. index.js runs them with runMigrations below, which records the name of every
+// migration it has run in @forge/sql's own __migrations table (the table migrationRunner uses) and skips it next
+// time, so running the list again is a no-op. Rules: append only; never edit or reorder a deployed entry; one
+// statement per entry; a CREATE TABLE says IF NOT EXISTS.
+//
+// Why not migrationRunner.run() itself (@forge/sql 4.0.13): it re-runs every entry not yet recorded, and an entry
+// that fails stops the run and is never recorded. Two function instances starting at once both run the same
+// ALTER TABLE ... ADD COLUMN / CREATE INDEX; the slower one fails with "Duplicate column name" / "Duplicate key
+// name", and from then on every invocation retries that entry and fails, so every later migration is stuck.
+// runMigrations treats those two errors as "already applied" and records the name, which makes every DDL entry
+// idempotent without editing a deployed entry. No Forge imports, so tests can check these rules.
 export const MIGRATIONS = [
   ['v001_verdicts', `CREATE TABLE IF NOT EXISTS verdicts (
        id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -113,4 +120,76 @@ export const MIGRATIONS = [
        at_ms BIGINT NOT NULL,
        INDEX idx_agent_changes_day (day, agent_id)
      )`],
+  // Approvals: a person's approval of an AI agent's work item, written only by the panel's approval resolver (a
+  // signed-in person, accountType atlassian). agent_id is the AI agent the approval is for (the app account the item
+  // was assigned to when the person approved), or '*' when no AI agent held it (any agent, until it is reassigned).
+  // The workflow validator honours an approval only if it is not revoked, matches the agent, and is newer than the
+  // item's last assignee change. The ouch-approved label is only a visible mirror of it.
+  ['v021_approvals', `CREATE TABLE IF NOT EXISTS approvals (
+       id BIGINT AUTO_INCREMENT PRIMARY KEY,
+       issue_key VARCHAR(64) NOT NULL,
+       agent_id VARCHAR(128) NOT NULL,
+       approved_by VARCHAR(128) NOT NULL,
+       at_ms BIGINT NOT NULL,
+       revoked_at_ms BIGINT,
+       revoked_by VARCHAR(128),
+       INDEX idx_approvals_issue (issue_key, at_ms)
+     )`],
+  // A cached agent verdict is reused only for the same inputs: a hash of the resolved settings, the clearance
+  // anchors and the delegation chain (validator.verdictInputs).
+  ['v022_agent_verdicts_inputs', 'ALTER TABLE agent_verdicts ADD COLUMN inputs_hash VARCHAR(64)'],
+  // The person who clicked the panel's "try an AI agent move" (panelActions.tryAgentMove), on its decision row.
+  ['v023_decisions_simulated_by', 'ALTER TABLE validator_decisions ADD COLUMN simulated_by VARCHAR(128)'],
 ];
+
+/** The errors a DDL statement gives when what it adds is already there (MySQL / TiDB 1060 and 1061). */
+const ALREADY_APPLIED = /ER_DUP_FIELDNAME|ER_DUP_KEYNAME|Duplicate column|Duplicate key name|\b106[01]\b/i;
+export function alreadyApplied(error) {
+  const parts = [];
+  for (let e = error, i = 0; e && i < 4; e = e.cause, i++) {
+    parts.push(e.message, e.code, e.sqlMessage);
+    try { parts.push(JSON.stringify(e.context ?? null)); } catch { /* ignore */ }
+  }
+  return ALREADY_APPLIED.test(parts.filter(Boolean).join(' '));
+}
+
+const SCHEMA_TABLE = 'CREATE TABLE IF NOT EXISTS __migrations (id BIGINT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(255) NOT NULL, migratedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);';
+
+/**
+ * Runs the migrations not yet recorded, in order, on a @forge/sql client ({ executeDDL(q), prepare(q).bindParams(...).execute() }).
+ * A statement that fails because its column or index already exists (another instance ran it first) counts as
+ * applied and is recorded. Any other failure stops the run (the next call tries again). Returns the names run.
+ */
+export async function runMigrations(client, list = MIGRATIONS, { log = () => {} } = {}) {
+  await client.executeDDL(SCHEMA_TABLE);
+  const done = new Set(((await client.executeDDL('SELECT name FROM __migrations;')).rows || []).map((r) => r.name));
+  const ran = [];
+  for (const [name, statement] of list) {
+    if (done.has(name)) continue;
+    try {
+      await client.executeDDL(statement);
+    } catch (e) {
+      if (!alreadyApplied(e)) throw Object.assign(new Error(`migration ${name} failed: ${e.message}`), { cause: e });
+      log(`migration ${name} was already applied (${e.message}); recorded`);
+    }
+    // Two instances may both record a name: harmless, the list is read as a set.
+    await client.prepare('INSERT INTO __migrations (name) VALUES (?);').bindParams(name).execute();
+    done.add(name);
+    ran.push(name);
+  }
+  return ran;
+}
+
+/**
+ * One in-flight run per function instance: concurrent callers share the same promise; a failed run is forgotten,
+ * so the next call tries again. (migrating ??= run().catch(e => { migrating = null; throw e; }))
+ */
+export function once(run) {
+  let migrating = null;
+  let ok = false;
+  return () => {
+    if (ok) return Promise.resolve();
+    migrating ??= run().then(() => { ok = true; }, (e) => { migrating = null; throw e; });
+    return migrating;
+  };
+}
