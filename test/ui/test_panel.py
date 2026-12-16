@@ -213,6 +213,97 @@ with sync_playwright() as pw:
                 if case == 'assigned': p.screenshot(path=f'{OUT}/actions_{w}_agent{"_dark" if dark else ""}.png', full_page=True)
                 p.context.close()
 
+    # --- lanes: collision radar, handoff to an agent, delegation ---
+    AMBER = '''() => { const probe = document.createElement('span'); probe.style.color = 'var(--ds-icon-warning, #e56910)'; document.body.appendChild(probe); const want = getComputedStyle(probe).color; probe.remove();
+      const svg = document.getElementById('g'); const sh = [...document.querySelectorAll('#g .n.sh')];
+      return { want, svg: !svg.hasAttribute('hidden'), shared: sh.map(g => g.dataset.id), fills: sh.map(g => getComputedStyle(g.querySelector('circle')).fill),
+        labels: [...document.querySelectorAll('.lbl, #g text')].map(t => t.textContent), dot: (() => { const m = document.querySelector('.lanemark'); return m ? getComputedStyle(m).backgroundColor : null; })() }; }'''
+    def lane_page(case, agent=True, w=560, dark=False, gl='', reduced=False, wait=4500):
+        p, errs = newpage(b, w=w, dark=dark, reduced=reduced)
+        p.goto(f'{BASE}?case={case}{gl}{"&theme=dark" if dark else ""}'); p.wait_for_selector('#verdict .vt', timeout=10000)
+        if agent: p.click('#agent'); p.wait_for_function("() => window.__ouchLast && document.querySelector('#verdict').className.includes('stop')", timeout=5000)
+        p.wait_for_timeout(wait)
+        return p, errs
+    lane_text = lambda p: p.locator('#verdict .lane').all_inner_texts()
+
+    p, errs = lane_page('collision', gl='&nogl=1')
+    a = p.evaluate(AMBER)
+    check('collision 2D: shared nodes amber (warning icon token)', sorted(a['shared']) == ['checkout', 'payments-api'] and all(f == a['want'] for f in a['fills']), str(a))
+    check('collision: shared nodes labelled', 'Checkout' in a['labels'] and 'Payments API' in a['labels'], str(a['labels']))
+    check('collision: lane line with amber marker', lane_text(p) == ['Lane held by Triage agent on PAY-305 since 03:00 UTC. Shared: Payments API and Checkout.'] and a['dot'] == a['want'], f"{lane_text(p)} dot={a['dot']}")
+    lis = p.locator('#verdict li').all_inner_texts()
+    check('collision: overlap reason not repeated under the lane line', not any(t.startswith('Overlaps') for t in lis), str(lis))
+    check('collision: lead sentence names the other lane', p.locator('#verdict .lead').inner_text().startswith("An AI agent changing this would reach another AI agent's lane on PAY-305"), p.locator('#verdict .lead').inner_text())
+    check('collision: stop keeps "Ask … to review"', vis(p, '#ask'))
+    check('collision 2D console clean', not errs, '; '.join(errs)[:300])
+    p.context.close()
+
+    p, errs = lane_page('collision', agent=False, gl='&nogl=1', wait=2500)
+    check('person view: lane line from the overlap, "For information" folded into it', lane_text(p) == ['Lane held by Triage agent on PAY-305 since 03:00 UTC. Shared: Payments API and Checkout.'] and not any('For information' in t for t in p.locator('#verdict li').all_inner_texts()), str(lane_text(p)))
+    check('person view: shared nodes amber too', len(p.evaluate(AMBER)['shared']) == 2)
+    p.context.close()
+
+    p, errs = lane_page('collision', wait=1300)
+    pulse = p.evaluate("() => document.getElementById('stage').dataset.pulse2")
+    check('3D collision: second pulse from the other lane runs mid-wave', pulse == 'on', f'pulse2={pulse}')
+    p.screenshot(path=f'{OUT}/collision_midwave_560.png', full_page=True)
+    p.wait_for_timeout(4000)
+    pulse = p.evaluate("() => document.getElementById('stage').dataset.pulse2")
+    check('3D collision: second pulse ends with the main wave', pulse == 'done', f'pulse2={pulse}')
+    lab = p.evaluate("() => [...document.querySelectorAll('.lbl')].filter(l => +l.style.opacity > 0).map(l => l.textContent)")
+    check('3D collision: shared nodes labelled', 'Checkout' in lab and 'Payments API' in lab, str(lab))
+    check('3D collision console clean', not errs, '; '.join(errs)[:300])
+    p.context.close()
+    p, errs = lane_page('collision', reduced=True, wait=1200)
+    pulse = p.evaluate("() => document.getElementById('stage').dataset.pulse2")
+    check('reduced motion: no second pulse animation', pulse == 'still', f'pulse2={pulse}')
+    p.context.close()
+
+    p, errs = lane_page('collisionapproved', wait=1500)
+    check('collision approved: lane line says a person approved sharing', lane_text(p) and lane_text(p)[0].endswith('A person approved sharing this lane.'), str(lane_text(p)))
+    check('collision approved: lead does not call it a collision', "another AI agent's lane" not in p.locator('#verdict .lead').inner_text())
+    p.context.close()
+    p, errs = lane_page('lanehold', wait=1500)
+    check('lane held by this item: says so and names the overlap', lane_text(p) == ['This item holds the lane for Coding agent since 02:00 UTC. Triage agent on PAY-305 overlaps it on Payments API.'], str(lane_text(p)))
+    p.context.close()
+    p, errs = lane_page('delegated', wait=800)
+    dl = p.locator('#verdict .dele').all_inner_texts()
+    check('delegation: one muted line', dl == ['Acting for PAY-2 (Triage agent): clearance narrowed to both.'] and 'bad' not in (p.get_attribute('#verdict .dele', 'class') or ''), str(dl))
+    check('no lane line without lanes', p.locator('#verdict .lane').count() == 0)
+    p.context.close()
+    p, errs = lane_page('delegationrejected', wait=800)
+    dl = p.locator('#verdict .dele').all_inner_texts()
+    check('delegation rejected: the refusal, in the danger colour', dl == ['Delegation refused: the chain loops back to PAY-13, so Ouch refuses it and every change is outside clearance.'] and 'bad' in p.get_attribute('#verdict .dele', 'class'), str(dl))
+    p.context.close()
+    p, errs = lane_page('handoffagent', wait=800)
+    alt = p.locator('#actions .alt').all_inner_texts()
+    check('handoff: ask button stays, "or hand to the AI agent" line added', vis(p, '#ask') and alt == ['or hand to the AI agent on PAY-305 (Triage agent)'], str(alt))
+    p.click('#handagent'); p.wait_for_timeout(100)
+    check('handoff: the item key opens the work item', p.evaluate('window.__ouchNavigated') == '/browse/PAY-305', str(p.evaluate('window.__ouchNavigated')))
+    p.context.close()
+    p, errs = lane_page('handoffagent', agent=False, wait=800)
+    check('handoff line only on stop', p.locator('#actions .alt').count() == 0)
+    p.context.close()
+    p, errs = lane_page('demo', wait=600)
+    check('demo: no lane, delegation or handoff lines (fields absent)', p.locator('#verdict .lane, #verdict .dele, #actions .alt').count() == 0 and p.evaluate("() => document.getElementById('stage').dataset.pulse2") == 'none')
+    p.evaluate("() => window.__ouchRealtime({ phase: 'lanes' })"); p.wait_for_timeout(600)
+    check("realtime 'lanes' ping re-runs the check", p.inner_text('#live').startswith('Updated live'), p.inner_text('#live'))
+    p.context.close()
+    for w in (320, 340, 560):
+        for dark in (False, True):
+            for gl in ('', '&nogl=1'):
+                for case in ('collision', 'lanehold', 'handoffagent', 'delegationrejected'):
+                    if case != 'collision' and (gl or w == 560): continue
+                    tag = f'{case} {"2D" if gl else "3D"} {"dark" if dark else "light"} @ {w}'
+                    p, errs = lane_page(case, w=w, dark=dark, gl=gl, wait=4500 if case == 'collision' else 1500)
+                    bad = p.evaluate(OVERFLOW_JS) + p.evaluate(LBL_OVER) + p.evaluate(SVG_OVER)
+                    check(f'lanes no overflow {tag}', not bad, ' | '.join(bad)[:500])
+                    if not gl and case == 'collision':
+                        coll = p.evaluate(LBL_COLLIDE); check(f'lanes 3D labels do not overlap {tag}', not coll, ' | '.join(coll))
+                    if case == 'collision' and w != 560: p.screenshot(path=f'{OUT}/collision_{w}{"_2d" if gl else ""}{"_dark" if dark else ""}.png', full_page=True)
+                    if errs: check(f'lanes console clean {tag}', False, '; '.join(errs)[:300])
+                    p.context.close()
+
     # --- reasons: each node named once, merged with its hop count ---
     for kind in ('human', 'agent'):
         p, errs = newpage(b)
@@ -408,6 +499,58 @@ with sync_playwright() as pw:
     p.context.close()
     p, errs = newpage(b, w=560)
     p.goto(BASE); p.wait_for_selector('#verdict .vt'); p.wait_for_timeout(5000); p.screenshot(path=f'{OUT}/motion_human_settled_560.png', full_page=True)
+    p.context.close()
+    # --- agent activity admin page ---
+    ABASE = BASE.rsplit('/', 1)[0] + '/activity.html'
+    A_OVER = '''() => { const vw = document.documentElement.clientWidth; const bad = [];
+     if (document.documentElement.scrollWidth > vw) bad.push('document scrollWidth ' + document.documentElement.scrollWidth + ' > ' + vw);
+     for (const el of document.querySelectorAll('body *')) { if (el.closest('.scroll') && !el.classList.contains('scroll')) continue; const r = el.getBoundingClientRect(); if (!r.width) continue;
+       if (r.right > vw + 0.5) bad.push(el.tagName + '#' + el.id + '.' + el.className + ' right=' + Math.round(r.right)); } return bad.slice(0, 10); }'''
+    def apage(w=1000, dark=False, case=''):
+        p, errs = newpage(b, w=w, dark=dark)
+        p.goto(f'{ABASE}?{"theme=dark&" if dark else ""}case={case or "demo"}')
+        if case != 'notadmin': p.wait_for_selector('#rows tr', timeout=10000); p.wait_for_selector('#settingsRows tr', timeout=10000); p.wait_for_timeout(200)
+        else: p.wait_for_timeout(800)
+        return p, errs
+    p, errs = apage()
+    check('activity: loads clean', not errs, '; '.join(errs)[:300])
+    check('activity: summary counts lane collisions', 'lane collision' in p.inner_text('#summary'), p.inner_text('#summary'))
+    rows = p.evaluate("() => [...document.querySelectorAll('#rows tr')].map(tr => ({ what: tr.querySelector('td.what span').textContent, cls: tr.querySelector('td.what span').className, chain: tr.querySelector('.chain')?.textContent || '', reason: tr.querySelector('td.reason').textContent }))")
+    by = {r['what']: r for r in rows}
+    check('activity: collision row in the warning colour', by.get('Collision with Triage agent on PAY-5', {}).get('cls') == 'collision', str([r['what'] for r in rows]))
+    check('activity: lane opened and released rows are quiet', by.get('Lane opened on assignment', {}).get('cls') == 'ev' and by.get('Lane released', {}).get('cls') == 'ev', str(by.get('Lane released')))
+    deleg = [r for r in rows if r['chain']]
+    check('activity: delegation chain on its own line', len(deleg) == 1 and deleg[0]['what'] == 'Checked through Rovo: pass' and deleg[0]['chain'] == 'Delegated: PAY-13 Coding agent acting for PAY-2 Triage agent', str(deleg))
+    check('activity: no "(s)" in reasons', not any('(s)' in r['reason'] for r in rows), str([r['reason'] for r in rows]))
+    f = p.evaluate("() => ({ svc: [sService.value, sService.min, sService.max], hr: [sHighRisk.value, sHighRisk.min, sHighRisk.max], hub: sHubCap.checked, row: [...document.querySelectorAll('#settingsRows tr')[0].querySelectorAll('td')].map(t => t.textContent) })")
+    check('settings form: budgets from built-in values, ranges from the resolver, hub cap off', f['svc'] == ['5', '0', '100'] and f['hr'] == ['20', '0', '500'] and f['hub'] is False, str(f))
+    check('settings table: daily budget and big components columns', '5 per service, 20 high-risk per agent' in f['row'] and 'Off' in f['row'], str(f['row']))
+    p.fill('#sProject', 'PAY'); p.fill('#sService', '0'); p.fill('#sHighRisk', '7'); p.check('#sHubCap'); p.click('#settingsForm button[type=submit]')
+    p.wait_for_function("() => document.getElementById('settingsMsg').textContent.startsWith('Saved')", timeout=3000); p.wait_for_timeout(200)
+    saved = p.evaluate('window.__ouchSaved')
+    check('settings save sends hubCap and both budgets', saved and saved['scope'] == 'PAY' and saved['hubCap'] is True and saved['maxServiceChanges'] == 0 and saved['maxHighRisk'] == 7, str(saved))
+    pay = p.evaluate("() => [...document.querySelectorAll('#settingsRows tr')].map(tr => tr.textContent).find(t => t.includes('Project PAY'))")
+    check('settings table shows the saved project: 0 = off, hub cap on', pay and '7 high-risk per agent' in pay and 'per service' not in pay and 'Count less' in pay, str(pay))
+    p.click('#settingsRows tr:has-text("Project PAY") button:has-text("Edit")')
+    f = p.evaluate("() => [sService.value, sHighRisk.value, sHubCap.checked]")
+    check('settings Edit loads the budgets and hub cap back into the form', f == ['0', '7', True], str(f))
+    p.evaluate("() => { window.__ouchSaved = null; }")
+    p.fill('#sService', '101'); p.click('#settingsForm button[type=submit]'); p.wait_for_timeout(300)
+    msg = p.inner_text('#settingsMsg')
+    check('settings: out-of-range budget refused in the page, field marked', msg.startswith('Agent changes per service per day must be a whole number from 0 to 100') and p.get_attribute('#sService', 'aria-invalid') == 'true' and p.evaluate('window.__ouchSaved') is None, msg)
+    p.fill('#sService', '2.5'); p.click('#settingsForm button[type=submit]'); p.wait_for_timeout(200)
+    check('settings: fractional budget refused', p.evaluate('window.__ouchSaved') is None and 'whole number' in p.inner_text('#settingsMsg'))
+    check('activity: console clean after edits', not errs, '; '.join(errs)[:300])
+    p.context.close()
+    for w in (340, 1000):
+        for dark in (False, True):
+            p, errs = apage(w=w, dark=dark)
+            bad = p.evaluate(A_OVER)
+            check(f'activity no overflow @ {w} {"dark" if dark else "light"}', not bad, ' | '.join(bad)[:400])
+            p.screenshot(path=f'{OUT}/activity_{w}{"_dark" if dark else ""}.png', full_page=True)
+            p.context.close()
+    p, errs = apage(case='notadmin')
+    check('activity: non-admin gets the refusal, no rows', 'Only Jira admins' in p.inner_text('#listMsg') and p.locator('#rows tr').count() == 0, p.inner_text('#listMsg'))
     p.context.close()
     b.close()
 

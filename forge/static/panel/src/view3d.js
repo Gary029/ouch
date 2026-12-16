@@ -51,6 +51,7 @@ function palette(el) {
     sub: cssColor(el, 'var(--ds-text-subtlest, #626f86)'),
     hi: cssColor(el, 'var(--ds-icon-danger, #c9372c)'),
     lo: cssColor(el, 'var(--ds-icon-success, #22a06b)'),
+    sh: cssColor(el, 'var(--ds-icon-warning, #e56910)'),
   };
   P.idle = P.sub.clone().lerp(P.bg, 0.3);
   P.dark = P.bg.getHSL({}).l < 0.5;
@@ -187,6 +188,26 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     wave.scale.setScalar(0.01);
     world.add(wave);
 
+    // Another AI agent's lane: a second, smaller amber pulse from its work item, so the two waves meet at the
+    // shared nodes. Only when that item is in the graph and some node is shared; never with reduced motion.
+    let wave2 = null;
+    const other = opts.other;
+    const sharedIds = nodes.filter((n) => n.shared && pos[n.id]).map((n) => n.id);
+    if (other && pos[other.itemKey] && other.itemKey !== key && sharedIds.length) {
+      const origin = pos[other.itemKey];
+      const reachR = Math.max(...sharedIds.map((id) => origin.distanceTo(pos[id]))) + 0.25;
+      wave2 = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 32, 18),
+        new THREE.MeshBasicMaterial({ color: P.sh, transparent: true, opacity: P.dark ? 0.2 : 0.26, wireframe: true, depthWrite: false }),
+      );
+      wave2.position.copy(origin);
+      wave2.scale.setScalar(0.01);
+      wave2.userData = { reachR };
+      wave2.visible = !reduce;
+      world.add(wave2);
+    }
+    stage.dataset.pulse2 = wave2 ? (reduce ? 'still' : 'on') : 'none';
+
     // The agent's clearance boundary: two thin rings (equator and meridian) just outside the first shell.
     let fence = null;
     const breach = data.breach?.path?.length ? data.breach : null;
@@ -204,7 +225,7 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
 
     const reachedMax = Math.max(0, ...nodes.map((n) => hopOf(n) ?? 0));
     const stopHop = breach ? Math.max(1, breach.path.length - 1) : data.verdict === 'stop' ? reachedMax : Infinity;
-    state = { data, opts, P, hopOf, meshes, edgeObjs, wave, fence, labels: [], pos, SHELL, maxHop, stopHop, t0: performance.now(), lit: new Set(), stopped: false };
+    state = { data, opts, P, hopOf, meshes, edgeObjs, wave, wave2, fence, labels: [], pos, SHELL, maxHop, stopHop, t0: performance.now(), lit: new Set(), stopped: false };
     makeLabels();
     if (reduce) settle();
     cancelAnimationFrame(raf);
@@ -235,6 +256,8 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
   function settle() {
     for (const n of state.data.graph.nodes) if (state.hopOf(n) != null) light(n);
     state.wave.visible = false;
+    if (state.wave2) state.wave2.visible = false;
+    if (state.wave2) stage.dataset.pulse2 = 'still';
     finish();
   }
 
@@ -244,7 +267,7 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     lit.add(n.id);
     stage.dataset.lit = String(lit.size);
     const m = meshes[n.id];
-    m.material.color.copy(n.id === data.issueKey ? P.ink : HIGH.has(n.type) ? P.hi : P.lo);
+    m.material.color.copy(n.id === data.issueKey ? P.ink : n.shared ? P.sh : HIGH.has(n.type) ? P.hi : P.lo);
     m.userData.pop = reduce ? 0 : performance.now();
     for (const l of state.edgeObjs) {
       if (lit.has(l.userData.from) && lit.has(l.userData.to)) {
@@ -329,6 +352,17 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
           wave.scale.setScalar(Math.max(0.01, Math.min(front, maxHop + 0.4) * SHELL));
           wave.material.opacity = (state.P.dark ? 0.22 : 0.3) * (1 - Math.min(1, front / (maxHop + 1)) * 0.6);
           if (front > maxHop + 0.4) wave.visible = false;
+        }
+        const w2 = state.wave2;
+        if (w2?.visible) {
+          // Same speed as the main wave, so both fronts reach the shared nodes at about the same moment.
+          const r = front * SHELL;
+          w2.scale.setScalar(Math.max(0.01, Math.min(r, w2.userData.reachR)));
+          w2.material.opacity = (state.P.dark ? 0.2 : 0.26) * (1 - Math.min(1, r / (w2.userData.reachR * 1.6)));
+          if (r > w2.userData.reachR * 1.6 || front > maxHop + 0.4) {
+            w2.visible = false;
+            stage.dataset.pulse2 = 'done';
+          }
         }
         for (const n of data.graph.nodes) {
           const hop = hopOf(n);

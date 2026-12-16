@@ -23,11 +23,25 @@ const query = (extra = {}) => ({ days: Number($('days').value), agent: $('agent'
 // ---------- activity ----------
 
 function outcomeClass(r) {
+  if (r.kind === 'lane') return r.outcome === 'collision' ? 'collision' : 'ev';
   return ['stop', 'warn', 'pass', 'blocked', 'allowed', 'overridden', 'paused'].includes(r.outcome) ? r.outcome : '';
 }
 
+// A check made for another agent: the delegation chain on its own line ("PAY-13 Coding agent acting for PAY-2 …").
+function splitChain(r) {
+  const what = String(r.what ?? '');
+  if (!r.chain) return { what, chain: '' };
+  const i = what.lastIndexOf(' (');
+  return i > 0 && what.endsWith(')') ? { what: what.slice(0, i), chain: what.slice(i + 2, -1) } : { what, chain: '' };
+}
+
+// "in 1 hop(s)" -> "in 1 hop" (the engine's text is kept as stored; this is display only).
+const tidy = (s) => String(s ?? '').replace(/(\d+) hop\(s\)/g, (_, n) => `${n} ${n === '1' ? 'hop' : 'hops'}`);
+
 function rowFor(r) {
-  const what = el('td', {}, el('span', { className: outcomeClass(r), textContent: r.what }));
+  const parts = splitChain(r);
+  const what = el('td', { className: 'what' }, el('span', { className: outcomeClass(r), textContent: parts.what }));
+  if (parts.chain) what.append(el('span', { className: 'chain', textContent: `Delegated: ${parts.chain}` }));
   if (r.approvedBy) what.append(document.createTextNode(' '), profile(r.approvedBy, '(approver profile)'));
   if (r.by && r.kind === 'pause') what.append(document.createTextNode(' '), profile(r.by, '(admin profile)'));
   return el('tr', {},
@@ -36,7 +50,7 @@ function rowFor(r) {
     el('td', { className: 'actor' }, profile(r.actorId, r.actor)),
     what,
     el('td', { className: 'num', textContent: r.score ?? '' }),
-    el('td', { className: 'reason', textContent: r.reason || '' }));
+    el('td', { className: 'reason', textContent: tidy(r.reason) }));
 }
 
 function fillAgents(agents, chosen) {
@@ -132,15 +146,24 @@ $('pauseForm').addEventListener('submit', (e) => {
 
 // ---------- clearance settings ----------
 
+// The column name, for the stacked layout on a narrow page (CSS shows it only there).
+const labelled = (td, label) => { td.dataset.label = label; return td; };
 const typesText = (types) => (types.length ? types.join(', ') : 'nothing');
+const budgetText = (s) => {
+  const a = s.maxServiceChanges ? `${s.maxServiceChanges} per service` : null;
+  const b = s.maxHighRisk ? `${s.maxHighRisk} high-risk per agent` : null;
+  return a || b ? [a, b].filter(Boolean).join(', ') : 'Off';
+};
 
 function settingsRow(label, s, scope, removable) {
   return el('tr', {},
     el('th', { scope: 'row', textContent: label }),
-    el('td', { className: 'num', textContent: s.reach }),
-    el('td', { className: 'num', textContent: s.guardHops }),
-    el('td', { textContent: typesText(s.denyTypes) }),
-    el('td', { className: 'when' }, s.updatedAtMs ? when(s.updatedAtMs) : 'Built in'),
+    labelled(el('td', { className: 'num', textContent: s.reach }), 'Reach'),
+    labelled(el('td', { className: 'num', textContent: s.guardHops }), 'Guard distance'),
+    labelled(el('td', { textContent: typesText(s.denyTypes) }), 'Protects'),
+    labelled(el('td', { textContent: budgetText(s) }), 'Daily budget'),
+    labelled(el('td', { textContent: s.hubCap ? 'Count less' : 'Off' }), 'Big components'),
+    labelled(el('td', { className: 'when' }, s.updatedAtMs ? when(s.updatedAtMs) : 'Built in'), 'Last changed'),
     el('td', {},
       el('button', { type: 'button', className: 'link', textContent: 'Edit', onclick: () => edit(scope, s) }),
       removable ? el('button', { type: 'button', className: 'link', textContent: 'Remove', onclick: () => removeScope(scope) }) : null));
@@ -151,6 +174,9 @@ function edit(scope, s) {
   $('sReach').value = String(s.reach);
   $('sGuard').value = String(s.guardHops);
   for (const box of $('sTypes').querySelectorAll('input')) box.checked = s.denyTypes.includes(box.value);
+  $('sService').value = String(s.maxServiceChanges ?? 0);
+  $('sHighRisk').value = String(s.maxHighRisk ?? 0);
+  $('sHubCap').checked = s.hubCap === true;
   $('sProject').focus();
 }
 
@@ -167,6 +193,9 @@ function buildForm(r) {
   const opts = ([lo, hi]) => Array.from({ length: hi - lo + 1 }, (_, i) => el('option', { value: String(lo + i), textContent: String(lo + i) }));
   $('sReach').replaceChildren(...opts(r.reachRange));
   $('sGuard').replaceChildren(...opts(r.guardRange));
+  const range = (input, rr) => { if (Array.isArray(rr)) { input.min = String(rr[0]); input.max = String(rr[1]); } };
+  range($('sService'), r.serviceBudgetRange);
+  range($('sHighRisk'), r.highRiskBudgetRange);
   const legend = $('sTypes').querySelector('legend');
   $('sTypes').replaceChildren(legend, ...r.types.map((t) => el('label', { className: 'check' }, el('input', { type: 'checkbox', value: t, name: 'types' }), ` ${t}`)));
   edit('*', r.default || r.builtIn);
@@ -197,7 +226,21 @@ $('settingsForm').addEventListener('submit', async (e) => {
     reach: Number($('sReach').value),
     guardHops: Number($('sGuard').value),
     denyTypes: [...$('sTypes').querySelectorAll('input:checked')].map((b) => b.value),
+    hubCap: $('sHubCap').checked,
   };
+  // Whole numbers inside the range only; say which field is wrong instead of letting the server guess.
+  for (const [id, field, label] of [['sService', 'maxServiceChanges', 'Agent changes per service per day'], ['sHighRisk', 'maxHighRisk', 'High-risk items per agent per day']]) {
+    const input = $(id);
+    const v = input.value.trim();
+    const n = Number(v);
+    if (!/^\d+$/.test(v) || n < Number(input.min || 0) || (input.max && n > Number(input.max))) {
+      input.setAttribute('aria-invalid', 'true');
+      input.focus();
+      return say($('settingsMsg'), `${label} must be a whole number from ${input.min || 0} to ${input.max || 'any'} (0 = off).`, 'err');
+    }
+    input.removeAttribute('aria-invalid');
+    payload[field] = n;
+  }
   let r;
   try { r = await invoke('saveSettings', payload); } catch { r = { ok: false }; }
   if (!r?.ok) return say($('settingsMsg'), r?.error || 'Could not save the settings.', 'err');

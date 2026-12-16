@@ -20,6 +20,10 @@ checks. Set `OUCH_UI_URL` to use another port, or pass a folder as the first arg
 
 To look at a case by hand, open `http://127.0.0.1:5191/index.html` with:
 
-- `?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow` (default `demo`)
+- `?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent` (default `demo`)
 - `&nogl=1` for the 2D fallback
 - `&theme=dark` for Atlassian dark-theme tokens
+
+The agent activity admin page is built into the same folder: `http://127.0.0.1:5191/activity.html` runs the real
+`forge/static/activity` page against the real `forge/src/activity.js` handlers over in-memory tables
+(`test/ui/activity-bridge.js`), as a Jira admin. Add `?theme=dark`, `?case=empty` or `?case=notadmin`.

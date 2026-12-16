@@ -1,5 +1,5 @@
 // Fake @forge/bridge for the panel UI harness: runs the real engine on the demo workspace, or a stress case.
-// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow
+// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent
 import { Graph, assess } from '../../engine/index.js';
 import demo from '../../data/demo-workspace.json';
 
@@ -19,6 +19,43 @@ function real(kind) {
     verdict: r.verdict, score: r.score, reasons: r.reasons, handTo: r.verdict === 'pass' ? null : 'Dewi Lestari', hitCounts: r.counts,
     breach: r.breach ? { reason: r.breach.reason, path: r.breach.path } : null, incidents: r.incidents, stale: [], breakdown: r.breakdown,
   };
+}
+
+const LANE_CASES = new Set(['collision', 'collisionapproved', 'lanehold', 'delegated', 'delegationrejected', 'handoffagent']);
+const SHARED = ['payments-api', 'checkout'];
+const HELD = Date.UTC(2026, 11, 16, 3, 0);
+const TRIAGE = { accountId: 'acc-triage', name: 'Triage agent' };
+function lanes(kind) {
+  const d = real(kind);
+  const mark = (ids) => ({ ...d.graph, nodes: d.graph.nodes.map((n) => (ids.includes(n.id) ? { ...n, shared: true } : n)) });
+  const theirs = { agent: TRIAGE, itemKey: 'pay305', shared: SHARED, heldSince: HELD, holdsFirst: true };
+  const info = 'For information: overlaps Payments API and Checkout with the lane held by Triage agent on PAY-305';
+  if (CASE === 'collision' || CASE === 'collisionapproved') {
+    if (kind === 'human') return { ...d, graph: mark(SHARED), lanes: { holding: null, overlapping: [theirs] }, collision: null, reasons: [...d.reasons, info] };
+    const approved = CASE === 'collisionapproved';
+    const reason = `Overlaps Payments API and Checkout with the lane held by Triage agent on PAY-305${approved ? ' (shared: a person approved this work item)' : ''}`;
+    return {
+      ...d, graph: mark(SHARED), verdict: 'stop', lanes: { holding: null, overlapping: [theirs] },
+      collision: { with: { agentAccountId: TRIAGE.accountId, itemKey: 'pay305' }, shared: SHARED, heldSince: HELD, severity: 'stop', approved },
+      reasons: [reason, ...d.reasons],
+    };
+  }
+  if (CASE === 'lanehold') {
+    return {
+      ...d, graph: mark(['payments-api']),
+      lanes: { holding: { agent: { accountId: 'acc-code', name: 'Coding agent' }, itemKey: 'pay301', since: HELD - 3600e3, expiresAt: HELD + 86400e3, shared: true, nodes: ['pay301', 'payments-api', 'retry'] },
+        overlapping: [{ ...theirs, shared: ['payments-api'], holdsFirst: false }] },
+      collision: null,
+    };
+  }
+  if (CASE === 'delegated' || CASE === 'delegationrejected') {
+    const chain = [{ itemKey: 'PAY-13', accountId: 'acc-code' }, { itemKey: 'PAY-2', accountId: 'acc-triage' }];
+    return { ...d, delegation: { chain, text: 'PAY-13 (Coding agent) acting for PAY-2 (Triage agent)', rejected: CASE === 'delegationrejected' ? 'the chain loops back to PAY-13, so Ouch refuses it and every change is outside clearance' : null } };
+  }
+  // handoffagent: the stop names a person and an AI agent whose clearance covers this change.
+  return kind === 'agent'
+    ? { ...d, handoff: { person: { id: 'demo:dewi', label: 'Dewi Lestari', accountId: null }, agent: { ...TRIAGE, itemKey: 'pay305', via: 'lane' }, why: 'the AI agent on PAY-305 has a clearance that covers this change.' } }
+    : d;
 }
 
 const TYPES = ['work', 'code', 'service', 'customer', 'incident', 'decision', 'goal', 'person'];
@@ -83,6 +120,8 @@ function fixture(kind) {
   if (CASE === 'noanchor' && kind === 'agent') {
     return { ...real(kind), actor: 'agent', assessedAs: 'assessed as an AI agent: called through MCP', clearance: { anchors: [], basis: 'caller', note: 'no assignment found, so every change is outside clearance' } };
   }
+  // Lanes: another AI agent (Triage agent, on pay305) holds a lane over Payments API and Checkout.
+  if (LANE_CASES.has(CASE)) return lanes(kind);
   if (CASE === 'unknown') return { ...real(kind), verdict: 'review' };
   if (CASE === 'error') throw new Error('Ouch cannot open PAYMENTS-301: it does not exist or you cannot see it');
   return real(kind);
@@ -110,6 +149,7 @@ export async function invoke(name, payload = {}) {
   const d = fixture(payload.actorKind);
   return CASE === 'noreviewer' ? { ...d, handTo: null } : d;
 }
+export const router = { navigate: async (to) => { window.__ouchNavigated = to; }, open: async (to) => { window.__ouchNavigated = to; } };
 export const view = { theme: { enable: async () => {} }, getContext: async () => ({ extension: { issue: { key: 'PAY-301' } } }) };
 // The test fires window.__ouchRealtime({ phase: 'verdict' }) to simulate a realtime push from the walker.
 export const realtime = { subscribeGlobal: async (channel, cb) => { window.__ouchRealtime = cb; } };

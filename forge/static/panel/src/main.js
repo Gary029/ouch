@@ -1,4 +1,4 @@
-import { invoke, view, realtime } from '@forge/bridge';
+import { invoke, view, realtime, router } from '@forge/bridge';
 import { mount3d, webglAvailable } from './view3d.js';
 
 // Let the --ds tokens follow the user's Jira theme (light or dark).
@@ -91,6 +91,7 @@ function leadSentence(d, merged) {
   const agent = kind === 'agent';
   const outside = (d.reasons || []).some((r) => String(r).startsWith('Outside clearance:')) && !(d.breach?.path?.length > 1);
   const parts = [];
+  if (d.collision && !d.collision.approved && agent) parts.push(`another AI agent's lane on ${keyText(d, d.collision.with?.itemKey)}`);
   if (outside) parts.push('work outside its assignment');
   for (const r of merged) {
     const p = phrase(r);
@@ -104,6 +105,61 @@ function leadSentence(d, merged) {
   }
   const what = parts.join(' and ');
   return agent ? `An AI agent changing this would reach ${what}.` : `This change reaches ${what}.`;
+}
+
+// ---------- lanes: another AI agent working on the same part of the graph ----------
+const KEYISH = /^([A-Z][A-Z0-9_]{0,9}-\d+)\b/;
+const nodeOf = (d, id) => (d.graph?.nodes || []).find((n) => String(n.id) === String(id));
+/** A work item's key as people read it: the id itself in Jira, or the key at the start of its label. */
+function keyText(d, id) {
+  if (id == null) return 'another work item';
+  const s = String(id);
+  if (KEYISH.test(s)) return s;
+  const m = KEYISH.exec(String(nodeOf(d, s)?.label ?? ''));
+  return m ? m[1] : s;
+}
+const nameOf = (d, id) => shortName(nodeOf(d, id)?.label ?? id, nodeOf(d, id)?.type);
+function listNames(d, ids) {
+  const names = [...new Set((ids || []).map((id) => nameOf(d, id)))];
+  const shown = names.slice(0, 3);
+  if (names.length > 3) shown.push(`${num.format(names.length - 3)} more`);
+  return shown.length <= 1 ? shown.join('') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
+}
+const hhmm = (ms) => (Number.isFinite(ms) ? ` since ${new Date(ms).toISOString().slice(11, 16)} UTC` : '');
+/** The other lane whose epicentre the 3D view pulses: the collision's lane, else the first overlap. */
+function otherLane(d) {
+  const over = Array.isArray(d.lanes?.overlapping) ? d.lanes.overlapping : [];
+  const hit = d.collision ? over.find((o) => o.itemKey === d.collision.with?.itemKey) : null;
+  return hit || over[0] || null;
+}
+function laneLine(d) {
+  const over = Array.isArray(d.lanes?.overlapping) ? d.lanes.overlapping : [];
+  const hold = d.lanes?.holding || null;
+  const c = d.collision || null;
+  if (!hold && !over.length && !c) return '';
+  const agentName = (a) => a?.name || 'another AI agent';
+  if (c || (!hold && over.length)) {
+    const o = otherLane(d);
+    const item = keyText(d, c?.with?.itemKey ?? o?.itemKey);
+    const since = hhmm(o?.heldSince ?? c?.heldSince);
+    const shared = listNames(d, c?.shared ?? o?.shared);
+    const others = over.length - 1;
+    return `Lane held by ${agentName(o?.agent)} on ${item}${since}.${shared ? ` Shared: ${shared}.` : ''}${others > 0 ? ` ${others === 1 ? '1 more lane overlaps' : `${num.format(others)} more lanes overlap`}.` : ''}${c?.approved ? ' A person approved sharing this lane.' : ''}`;
+  }
+  const mine = `This item holds the lane${hold.agent?.name ? ` for ${hold.agent.name}` : ''}${hhmm(hold.since)}.`;
+  if (!over.length) return mine;
+  const o = over[0];
+  return `${mine} ${agentName(o.agent)} on ${keyText(d, o.itemKey)} overlaps it${o.shared?.length ? ` on ${listNames(d, o.shared)}` : ''}${over.length > 1 ? `, and ${num.format(over.length - 1)} more` : ''}.`;
+}
+const isLaneReason = (t) => /^(For information: overlaps|Overlaps) /.test(String(t));
+function delegationLine(d) {
+  const g = d.delegation;
+  if (!g) return '';
+  if (g.rejected) return { text: `Delegation refused: ${String(g.rejected).replace(/\.$/, '')}.`, bad: true };
+  const parts = String(g.text || '').split(' acting for ');
+  if (parts.length < 2) return '';
+  const n = parts.length;
+  return { text: `Acting for ${parts.slice(1).join(', acting for ')}: clearance narrowed to ${n === 2 ? 'both' : `all ${num.format(n)}`}.`, bad: false };
 }
 
 // Optional context from the resolver: who the change was assessed as, and what an agent's clearance is
@@ -167,6 +223,8 @@ function labelSet(data, narrow) {
   const path = data.breach?.path || [];
   const reached = new Map((data.graph?.nodes || []).map((n) => [String(n.id), n]));
   const set = new Set([key, ...path].map(String));
+  // Nodes another agent's lane also holds always get a label: they are where two changes meet.
+  for (const n of reached.values()) if (n.shared) set.add(String(n.id));
   if (!narrow) {
     for (const n of reached.values()) if (n.hops != null && HIGH.has(n.type)) set.add(String(n.id));
     return set;
@@ -241,7 +299,7 @@ function draw(data) {
     const text = named && room > 24
       ? `<text x="${left ? x - r - 4 : x + r + 4}" y="${y + 4}" text-anchor="${left ? 'end' : 'start'}" data-room="${room}" data-rank="${n.id === key ? 0 : onPath.has(n.id) ? 1 : 1 + (n.hops ?? 9)}">${esc(name.length > maxChars ? name.slice(0, maxChars - 1) + '…' : name)}</text>`
       : '';
-    return `<g class="n" data-id="${esc(n.id)}"><circle cx="${x}" cy="${y}" r="${r}"/>${text}<title>${esc(n.type ?? 'item')}: ${esc(name)}</title></g>`;
+    return `<g class="n${n.shared ? ' sh' : ''}" data-id="${esc(n.id)}"><circle cx="${x}" cy="${y}" r="${r}"/>${text}<title>${esc(n.type ?? 'item')}: ${esc(name)}${n.shared ? ' (also in another AI agent\'s lane)' : ''}</title></g>`;
   }).join('');
   svg.innerHTML = html;
   // Truncate each label to the space it has.
@@ -291,8 +349,11 @@ function verdict(d) {
     .sort(([a], [b]) => HIGH.has(b) - HIGH.has(a))
     .map(([t, c]) => `<span class="c">${esc(count(c, t))}</span>`)
     .join(' · ');
+  const lane = laneLine(d);
+  const dele = delegationLine(d);
   const merged = mergeReasons(d);
-  const reasons = merged.map((r) => r.text);
+  // The lane line says the overlap once; its reason lines would repeat it.
+  const reasons = merged.map((r) => r.text).filter((t) => !(lane && isLaneReason(t)));
   const lead = known && d.verdict !== 'pass' ? leadSentence(d, merged) : '';
   const who = whoLine(d);
   const shown = expanded ? reasons : reasons.slice(0, REASONS_SHOWN);
@@ -302,6 +363,8 @@ function verdict(d) {
   box.innerHTML = `<div class="vt"><b>${known ? TITLE[d.verdict] : 'Risk checked'}</b>${Number.isFinite(d.score) ? `<span class="score">Risk ${num.format(d.score)}/100</span>` : ''}</div>
     ${lead ? `<p class="lead">${esc(lead)}</p>` : ''}
     ${who ? `<div class="muted who">${esc(who)}</div>` : ''}
+    ${lane ? `<div class="lane"><span class="lanemark" aria-hidden="true"></span><span>${esc(lane)}</span></div>` : ''}
+    ${dele ? `<div class="muted dele${dele.bad ? ' bad' : ''}">${esc(dele.text)}</div>` : ''}
     ${counts ? `<div class="muted counts">${counts}</div>` : ''}
     ${shown.length ? `<ul>${shown.map((r) => `<li tabindex="-1">${esc(r)}</li>`).join('')}</ul>` : counts ? '' : '<div class="muted">Nothing else depends on this work item.</div>'}
     ${more > 0 ? `<button type="button" class="more" id="more">Show ${num.format(more)} more</button>` : ''}
@@ -341,8 +404,15 @@ function actions(d) {
     parts.push(`<button type="button" id="approve" class="primary">${approvalState.assignedToAgent ? 'Approve as a person' : 'Approve agent changes on this item'}</button>`);
   }
   if (canApprove && approvalState.approved) parts.push('<button type="button" id="undo">Undo approval</button>');
+  const ag = d?.verdict === 'stop' ? d.handoff?.agent : null;
+  if (ag) {
+    const k = keyText(d, ag.itemKey);
+    const link = KEYISH.test(k) && router?.navigate;
+    parts.push(`<p class="alt">or hand to the AI agent on ${link ? `<button type="button" class="more" id="handagent">${esc(k)}</button>` : esc(k)}${ag.name ? ` (${esc(ag.name)})` : ''}</p>`);
+  }
   box.innerHTML = parts.join('');
   box.hidden = !parts.length;
+  $('handagent')?.addEventListener('click', () => router.navigate(`/browse/${encodeURIComponent($('handagent').textContent)}`).catch?.(() => {}));
   if (!parts.length && !busy) say('');
   for (const b of box.querySelectorAll('button')) b.disabled = b.disabled || busy;
   $('ask')?.addEventListener('click', () => act('ask'));
@@ -398,7 +468,7 @@ async function run({ live = false, keepMessage = false } = {}) {
     actions(d);
     clearStamp();
     showViz(true);
-    if (v3) v3.show(d, { labels: labelSet });
+    if (v3) v3.show(d, { labels: labelSet, other: otherLane(d) });
     else draw(d);
     $('live').textContent = `${live ? 'Updated live' : 'Live'} · ${count(d.graph.nodes.length, 'node')}`;
     const b = d.breakdown;
@@ -441,7 +511,7 @@ if (!v3) new ResizeObserver(() => last && $('g').clientWidth !== drawnWidth && d
   if (key) {
     // When an agent is assigned or the item changes, the walker publishes the new verdict here.
     realtime.subscribeGlobal(`ouch-issue-${key}`, (msg) => {
-      if (msg?.phase === 'verdict') run({ live: true });
+      if (msg?.phase === 'verdict' || msg?.phase === 'lanes') run({ live: true });
     }).catch(() => {});
   }
 })();
