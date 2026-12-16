@@ -498,7 +498,21 @@ export async function walker(event) {
   await walkOne(body);
 }
 
-async function walkOne({ issueKey, actorKind, comment, agentAccountId, assignmentId, agentAssigned }) {
+/**
+ * Whether an assignment was made by the agent itself or by an app account (who the event says made it): then it
+ * must not replace the agent's snapshot. Not known, or the account type cannot be read: treated as an app's.
+ */
+async function assignedByAgent(assignedBy, agentAccountId) {
+  if (!assignedBy || assignedBy === agentAccountId) return true;
+  try {
+    const u = await jira(`/rest/api/3/user?accountId=${encodeURIComponent(validAccountId(assignedBy))}`);
+    return u?.accountType !== 'atlassian';
+  } catch {
+    return true;
+  }
+}
+
+async function walkOne({ issueKey, actorKind, comment, agentAccountId, assignmentId, agentAssigned, assignedBy }) {
   if (!issueKey) return;
   const key = validKey(issueKey);
   const actor = resolveActor({ via: 'trigger', actorKind });
@@ -534,7 +548,13 @@ async function walkOne({ issueKey, actorKind, comment, agentAccountId, assignmen
     const handoff = refused ? handoffSentence(extras.handoff, { names: false }) : null;
     // The snapshot is taken on the validator's graph (reachOf, GRAPH_LIMITS), so the two compare like with like.
     // Not readable: no snapshot (null), and the validator uses its changelog fallback.
-    const reach = await reachOf(jira, key, { guardHops: effective?.guardHops ?? 2 }).catch((e) => { console.warn('assignment snapshot not taken', e.message); return null; });
+    let reach = await reachOf(jira, key, { guardHops: effective?.guardHops ?? 2 }).then((r) => r.reach, (e) => { console.warn('assignment snapshot not taken', e.message); return null; });
+    // An assignment the agent (or any app) made itself must not refresh its own snapshot (unassign, cut, reassign):
+    // the previous snapshot's items are kept (union). Previous one unreadable: no snapshot (the changelog fallback).
+    if (reach && await assignedByAgent(assignedBy, agentAccountId)) {
+      const prev = await assignmentSnapshot({ issueKey: key, accountId: agentAccountId }).catch((e) => { console.warn('previous snapshot not read', e.message); return undefined; });
+      reach = prev === undefined ? null : prev ? [...new Set([...prev.reach.map(String), ...reach])].sort() : reach;
+    }
     await saveAgentVerdict({ issueKey: key, accountId: agentAccountId, verdict: rawResult.verdict, score: rawResult.score, reason, handoff, nodes: extras.laneNodes, inputsHash: verdictInputs(clearance), breach: !!rawResult.breach, reach, via: 'assign', atMs: Date.now() })
       .catch((e) => console.warn('agent verdict not cached', e.message));
   }
@@ -604,7 +624,8 @@ export async function onChange(event) {
   const human = { body: { issueKey: key, actorKind: 'human', comment: false, agentAssigned } };
   // assignmentId: the comment is posted once per assignment (the changelog entry, else the item's update time).
   const assignmentId = event.changelog?.id != null ? `c${event.changelog.id}` : event.issue.fields?.updated ? `u${event.issue.fields.updated}` : null;
-  const agent = { body: { issueKey: key, actorKind: 'agent', comment: true, agentAccountId: assignee?.accountId, assignmentId } };
+  // assignedBy: who made the assignment (the walker keeps the previous snapshot when it was the agent or an app).
+  const agent = { body: { issueKey: key, actorKind: 'agent', comment: true, agentAccountId: assignee?.accountId, assignmentId, assignedBy: event.atlassianId ?? null } };
   // An item created already assigned to an agent fires no assigned event: its creation starts the agent's work.
   // Created already assigned to an agent: one event runs both walks in turn (person first), so they never race.
   await new Queue({ key: 'ouch-walks' }).push([created && assignedToAgent ? { body: { walks: [human.body, agent.body] } } : assignedToAgent ? agent : human]);
@@ -630,7 +651,7 @@ async function releaseOnChange(event, key, assignee) {
 // rule as the validator (honouredApproval); the reviewer the same resolution as the panel (resolveReviewer).
 const checkOpts = (context) => ({
   settingsFor: newSettingsFor(), pausedFor: pausedOrStop, callerId: callerOf(context),
-  approvalsFor: (key) => approvalStore.list(key), snapshotFor: assignmentSnapshot, reviewerFor,
+  approvalsFor: (key) => approvalStore.list(key), snapshotFor: assignmentSnapshot, appClient: jira, reviewerFor,
 });
 const toolLog = (m) => console.warn(m);
 

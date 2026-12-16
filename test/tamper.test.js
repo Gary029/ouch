@@ -7,9 +7,9 @@ import { readFileSync } from 'node:fs';
 import { fakeJira } from './fakeJira.js';
 import { seedDemo } from '../forge/src/seed.js';
 import {
-  validateTransition, approvalInForce, reachCut, GRAPH_LIMITS, snapshotInForce, tamperingSince, cutMessage, CUT_REASON, GUARD_SEEN, MAX_LINKED_LOGS,
+  validateTransition, approvalInForce, reachCut, GRAPH_LIMITS, graphUnsureMessage, snapshotInForce, tamperingSince, cutMessage, CUT_REASON, GUARD_SEEN, MAX_LINKED_LOGS,
 } from '../forge/src/validator.js';
-import { runAssessment, checkChangeVia, summary, approvalFor, walkWorthy, protectedReach, reachOf } from '../forge/src/assessment.js';
+import { runAssessment, checkChangeVia, summary, approvalFor, walkWorthy, protectedReach, reachOf, stillReached } from '../forge/src/assessment.js';
 import { tryAgentMove, approval, PANEL_MODULE } from '../forge/src/panelActions.js';
 import { memApprovals } from './memStores.js';
 
@@ -58,7 +58,7 @@ async function site() {
 
 /** What the walker stores at assignment: the protected reach of the agent's walk (agent_verdicts via 'assign'). */
 async function snapshotOf(f, key, agent, atMs) {
-  return { atMs, reach: await reachOf(f.jira, key, { guardHops: 2 }) };
+  return { atMs, reach: (await reachOf(f.jira, key, { guardHops: 2 })).reach };
 }
 
 function deps({ snapshots = new Map(), extra = {} } = {}) {
@@ -87,7 +87,7 @@ test('snapshot: protectedReach lists protected items reached by the engine or wi
   // The snapshot (reachOf) and the validator's walk (runAssessment on GRAPH_LIMITS) list the same items.
   for (const key of ['PAY-1', 'PAY-2', 'PAY-3', 'PAY-6', 'PAY-12', 'PAY-13']) {
     const v = await runAssessment(f.jira, key, { actor: { kind: 'human', why: 't' }, graphLimits: GRAPH_LIMITS });
-    assert.deepEqual(await reachOf(f.jira, key), v.extras.reach, key);
+    assert.deepEqual((await reachOf(f.jira, key)).reach, v.extras.reach, key);
   }
   assert.deepEqual(reachCut({ reach: ['PAY-10', 'PAY-11'] }, ['PAY-11']), ['PAY-10']);
   assert.deepEqual(reachCut(null, []), []);
@@ -111,7 +111,7 @@ test('snapshot: a 2-hop link removed since the assignment holds the move, though
   const gone = snap.reach.filter((k) => k === 'PAY-10' || k === 'PAY-8'); // the goal, and what PAY-14 reached through it
   assert.ok(gone.includes('PAY-10'));
   assert.equal(r.errorMessage, cutMessage(reachCut(snap, (await snapshotOf(f, 'PAY-6', BOT, 0)).reach), 'PAY-6'));
-  assert.match(r.errorMessage, new RegExp(`^${CUT_REASON}: (PAY-\\d+, )*PAY-10(, PAY-\\d+)*\\. A person must approve\\. Approve it in the Ouch panel on PAY-6\\.$`));
+  assert.match(r.errorMessage, new RegExp(`^${CUT_REASON}: (PAY-\\d+, )*PAY-10(, PAY-\\d+)*\\. If a person removed it on purpose, a person can approve it in the Ouch panel on PAY-6\\.$`));
   assert.deepEqual([d.decisions[0].decision, d.decisions[0].source], ['blocked', 'tamper']);
   // Without a snapshot the changelog fallback sees nothing here (the cut is not in PAY-6's or its links' history).
   const none = await move(f, deps(), 'PAY-6');
@@ -218,19 +218,43 @@ test('fallback: an agent that held the item from creation and unassigned itself 
   assert.match(r.errorMessage, /link PAY-6 – PAY-10 removed/);
 });
 
-test('fallback: a parent removed in the changelog, and more linked items than Ouch reads, hold the move', async () => {
+test('fallback: a parent removed in the changelog holds the move', async () => {
   const f = await site();
   f.reassign('PAY-6', BOT, PERSON, at('09:40'));
   f.log('PAY-6', { author: BOT, created: at('09:45'), items: [{ field: 'IssueParentAssociation', from: '10010', fromString: 'PAY-10', to: null, toString: null }] });
   const r = await move(f, deps(), 'PAY-6');
   assert.equal(r.source, 'tamper');
   assert.match(r.errorMessage, /parent PAY-10 removed from PAY-6/);
-  const g = await site();
-  g.reassign('PAY-6', BOT, PERSON, at('09:40'));
-  for (let i = 1; i <= MAX_LINKED_LOGS + 1; i++) g.issues.get('PAY-6').fields.issuelinks.push({ id: `x${i}`, type: { name: 'Relates' }, outwardIssue: { key: `PAY-${100 + i}` } });
-  const many = await move(g, deps(), 'PAY-6');
-  assert.equal(many.result, false);
-  assert.match(many.errorMessage, new RegExp(`linked to more than ${MAX_LINKED_LOGS} work items`));
+});
+
+const tamperOn = (f, key, fields, { complete = true } = {}) => tamperingSince(f.jira, key, { fields, agent: BOT.accountId, readChangelog: async () => ({ entries: f.changelog.get(key) || [], complete }) });
+const linksTo = (keys) => ({ assignee: BOT, issuelinks: keys.map((k, i) => ({ id: `l${i}`, type: { name: 'Relates' }, outwardIssue: { key: k } })) });
+
+test('fallback: on a linked item only removals that touch a protected item or this item count', async () => {
+  const f = await site();
+  f.reassign('PAY-6', BOT, PERSON, at('09:40'));
+  // PAY-3 (a service) lost its link to PAY-14 (a page): neither is protected, and it is not PAY-6.
+  f.log('PAY-3', { author: PERSON, created: at('09:45'), items: [{ field: 'Link', from: 'PAY-14', fromString: 'relates to PAY-14', to: null, toString: null }] });
+  assert.equal(await tamperOn(f, 'PAY-6', linksTo(['PAY-3'])), null);
+  // PAY-3 lost its link to PAY-7 (an incident): counts.
+  f.log('PAY-3', { author: PERSON, created: at('09:46'), items: [{ field: 'Link', from: 'PAY-7', fromString: 'relates to PAY-7', to: null, toString: null }] });
+  assert.deepEqual(await tamperOn(f, 'PAY-6', linksTo(['PAY-3'])).then((x) => [x.item, x.other]), ['PAY-3', 'PAY-7']);
+});
+
+test('fallback: more linked items than Ouch reads holds only when one it did not read is protected', async () => {
+  const f = await site();
+  f.reassign('PAY-6', BOT, PERSON, at('09:40'));
+  const ten = ['PAY-1', 'PAY-2', 'PAY-3', 'PAY-4', 'PAY-5', 'PAY-7', 'PAY-8', 'PAY-9', 'PAY-11', 'PAY-12'];
+  assert.equal(ten.length, MAX_LINKED_LOGS);
+  assert.equal(await tamperOn(f, 'PAY-6', linksTo([...ten, 'PAY-14'])), null, 'the 11th is a page: nothing to fear');
+  await assert.rejects(tamperOn(f, 'PAY-6', linksTo([...ten, 'PAY-10'])), /linked to more than 10 work items, and one Ouch did not check is protected/);
+});
+
+test('fallback: an agent that never held the item is clean even when the history is longer than Ouch reads', async () => {
+  const f = await site();
+  for (let i = 0; i < 3; i++) f.log('PAY-6', { author: PERSON, created: at('09:30'), items: [{ field: 'summary' }] });
+  assert.equal(await tamperOn(f, 'PAY-6', { assignee: PERSON, issuelinks: [] }, { complete: false }), null);
+  await assert.rejects(tamperOn(f, 'PAY-6', { assignee: BOT, issuelinks: [] }, { complete: false }), /longer than Ouch can read/);
 });
 
 // ---------- Rovo/MCP: the same rules, mayProceed never true where the validator holds ----------
@@ -247,7 +271,13 @@ test('Rovo/MCP: a cut since the snapshot stops the agent; the approval rule is t
   assert.equal(cut.decision.word, 'stop');
   assert.equal(cut.decision.mayProceed, false);
   assert.match(cut.decision.nextStep, /no longer linked: PAY-10\./);
-  assert.deepEqual(cut.tamper, { cut: ['PAY-10'] });
+  assert.deepEqual(cut.tamper, { cut: { count: 1, keys: ['PAY-10'] } });
+  // A cut item the caller cannot open is counted, never named.
+  const hiding = async (path, opts) => (/\/issue\/PAY-10\?/.test(path) ? Promise.reject(new Error('Jira request failed (404)')) : f.jira(path, opts));
+  const hidden = summary(await checkChangeVia(hiding, { issueKey: 'PAY-6', taskKey: 'PAY-6' }, 'mcp', { callerId: PERSON.accountId, snapshotFor, appClient: f.jira }));
+  assert.deepEqual(hidden.tamper, { cut: { count: 1, keys: [] } });
+  assert.match(hidden.decision.nextStep, /no longer linked: 1 work item you cannot open\./);
+  assert.doesNotMatch(JSON.stringify(hidden.decision), /PAY-10/);
   // An approval between the reassignment and the snapshot: not honoured (as in the validator); after it: honoured.
   const rows = [{ agentId: PERSON.accountId, approvedBy: 'someone', atMs: ms('09:40') + 30_000, revokedAtMs: null }];
   assert.equal(await approvalFor(f.jira, 'PAY-6', { agentIds: [PERSON.accountId], approvalsFor: async () => rows, snapshotFor }), null);
@@ -280,12 +310,17 @@ test('guard marker: Ouch’s own move leaves it on every path, also when the ite
   const r = await move(f, d, 'PAY-999', OUCH, { selfAccountId: async () => OUCH.accountId });
   assert.equal(r.result, true);
   assert.deepEqual(d.decisions.map((x) => [x.source, x.accountId, x.transitionTo]), [[GUARD_SEEN, null, '21']]);
-  // selfAccountId fails: the app mover (not known otherwise) is judged as an AI agent and the marker is left.
+  // selfAccountId fails: an app mover not known as an agent falls back to the assignee rule (as Jira Automation),
+  // and the marker is left as well.
   const e = deps();
   f.setAssignee('PAY-12', PERSON);
-  const held = await move(f, e, 'PAY-12', OUCH, { selfAccountId: async () => { throw new Error('myself failed'); } });
+  const passed = await move(f, e, 'PAY-12', OUCH, { selfAccountId: async () => { throw new Error('myself failed'); } });
+  assert.equal(passed.result, true);
+  assert.deepEqual(e.decisions.map((x) => [x.source, x.accountId, x.mover]), [['app', null, 'mover:self-unknown-fallback'], [GUARD_SEEN, null, 'mover:self']]);
+  // On an item an AI agent holds, the assignee rule judges it as that agent's move.
+  f.setAssignee('PAY-12', BOT);
+  const held = await move(f, deps(), 'PAY-12', OUCH, { selfAccountId: async () => { throw new Error('myself failed'); } });
   assert.equal(held.result, false);
-  assert.deepEqual(e.decisions.map((x) => [x.source, x.accountId, x.mover]), [['computed', OUCH.accountId, 'mover:self-unknown'], [GUARD_SEEN, null, 'mover:self']]);
   // A person's move while the self id is unknown leaves no marker.
   const p = deps();
   await move(f, p, 'PAY-12', PERSON, { selfAccountId: async () => { throw new Error('myself failed'); } });
@@ -325,9 +360,75 @@ test('index.js: the marker is read for the target status, the walker stores the 
   assert.match(index, /DELETE FROM comment_keys WHERE at_ms < \?/);
   assert.match(index, /\{ body: \{ walks: \[human\.body, agent\.body\] \} \}/);
   assert.match(index, /assignmentSnapshot,\r?\n\s+selfAccountId,/);
-  assert.match(index, /snapshotFor: assignmentSnapshot, reviewerFor/);
+  assert.match(index, /snapshotFor: assignmentSnapshot, appClient: jira, reviewerFor/);
+  // An assignment the agent or an app made keeps the previous snapshot's items (union).
+  assert.match(index, /if \(reach && await assignedByAgent\(assignedBy, agentAccountId\)\)/);
+  assert.match(index, /new Set\(\[\.\.\.prev\.reach\.map\(String\), \.\.\.reach\]\)/);
+  assert.match(index, /assignedBy: event\.atlassianId \?\? null/);
 });
 
 test('walkWorthy: an issue type change starts a walk', () => {
   assert.equal(walkWorthy({ eventType: 'avi:jira:updated:issue', changelog: { items: [{ field: 'issuetype' }] } }), true);
+});
+
+// ---------- re-review: cache, gap, partial graph reads ----------
+
+test('snapshot: a fresh cached row (the snapshot itself) is never the move-time reach', async () => {
+  const f = await site();
+  f.link('PAY-6', 'PAY-14');
+  f.link('PAY-14', 'PAY-10');
+  f.reassign('PAY-6', BOT, PERSON, at('09:40'));
+  f.issues.get('PAY-6').fields.updated = at('09:40');
+  const snap = await snapshotOf(f, 'PAY-6', BOT, ms('09:59'));
+  f.unlink('PAY-14', 'PAY-10');
+  // The newest cached row is the assignment walk's, fresh, with the snapshot's reach and a pass.
+  const row = { verdict: 'pass', score: 1, reason: null, atMs: ms('09:59'), nodes: [], handoff: '', breach: false, reach: snap.reach, inputsHash: 'x' };
+  const r = await move(f, deps({ snapshots: new Map([['PAY-6|' + BOT.accountId, snap]]), extra: { cachedVerdict: async () => row } }), 'PAY-6');
+  assert.equal(r.result, false);
+  assert.equal(r.source, 'tamper');
+});
+
+test('snapshot: a removal between the assignment and the snapshot (the walk ran after it) holds the move', async () => {
+  const f = await site();
+  f.reassign('PAY-6', BOT, PERSON, at('09:40'));
+  f.log('PAY-6', { author: BOT, created: at('09:40'), items: [{ field: 'Link', from: 'PAY-10', fromString: 'relates to PAY-10', to: null, toString: null }] });
+  f.changelog.get('PAY-6').at(-1).created = '2026-12-16T09:40:30.000+0700';
+  const snap = { atMs: ms('09:41'), reach: [] }; // taken after the cut: nothing to miss
+  const r = await move(f, deps({ snapshots: new Map([['PAY-6|' + BOT.accountId, snap]]) }), 'PAY-6');
+  assert.equal(r.result, false);
+  assert.equal(r.source, 'tamper');
+  assert.match(r.errorMessage, /link PAY-6 – PAY-10 removed/);
+});
+
+test('snapshot: a graph read that failed or was capped is re-checked; undecided says so honestly, never "no longer linked"', async () => {
+  const f = await site();
+  f.link('PAY-6', 'PAY-14');
+  f.link('PAY-14', 'PAY-10');
+  f.reassign('PAY-6', BOT, PERSON, at('09:40'));
+  const snap = await snapshotOf(f, 'PAY-6', BOT, ms('09:41'));
+  const snaps = new Map([['PAY-6|' + BOT.accountId, snap]]);
+  assert.equal(await stillReached(f.jira, 'PAY-6', 'PAY-10'), 'reached');
+  // PAY-14 cannot be read: PAY-10 looks gone, but nothing was cut. Re-checked from PAY-10, whose graph cannot be read
+  // whole either: held with the honest message.
+  const flaky = { ...f, jira: async (path, opts) => (/\/issue\/PAY-14\?/.test(path) ? Promise.reject(new Error('Jira request failed (500)')) : f.jira(path, opts)) };
+  const r = await move(flaky, deps({ snapshots: snaps }), 'PAY-6');
+  assert.equal(r.result, false);
+  assert.equal(r.source, 'error');
+  assert.equal(r.errorMessage, graphUnsureMessage('PAY-6'));
+  assert.doesNotMatch(r.errorMessage, /no longer linked/);
+  // A capped read where the re-check finds the item still linked: no hold.
+  const capped = await move(f, deps({ snapshots: snaps, extra: { graphLimits: { maxDepth: 4, maxIssues: 2 } } }), 'PAY-6');
+  assert.equal(capped.result, true, 'PAY-10 is still reached: the cap hid it, nothing was cut');
+  // A real cut with an unrelated failed read: the re-check from PAY-10 (read whole) confirms it.
+  f.unlink('PAY-14', 'PAY-10');
+  assert.equal(await stillReached(f.jira, 'PAY-6', 'PAY-10'), 'cut');
+  const other = { ...f, jira: async (path, opts) => (/\/issue\/PAY-5\?/.test(path) ? Promise.reject(new Error('Jira request failed (500)')) : f.jira(path, opts)) };
+  const cut = await move(other, deps({ snapshots: snaps }), 'PAY-6');
+  assert.equal(cut.source, 'tamper');
+  assert.match(cut.errorMessage, /no longer linked: .*PAY-10/);
+});
+
+test('migrations: the snapshot lookup has its index', async () => {
+  const { MIGRATIONS } = await import('../forge/src/migrations.js');
+  assert.deepEqual(MIGRATIONS.find(([n]) => n === 'v033_agent_verdicts_via_index'), ['v033_agent_verdicts_via_index', 'CREATE INDEX idx_agent_verdicts_via ON agent_verdicts (issue_key, actor_id, via, at_ms)']);
 });

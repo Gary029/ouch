@@ -180,6 +180,8 @@ export const MIGRATIONS = [
   // 'validator'. NULL in rows saved before: no snapshot (the validator's changelog fallback).
   ['v031_agent_verdicts_reach', 'ALTER TABLE agent_verdicts ADD COLUMN reach TEXT'],
   ['v032_agent_verdicts_via', 'ALTER TABLE agent_verdicts ADD COLUMN via VARCHAR(16)'],
+  // The assignment snapshot lookup (index.js assignmentSnapshot): issue, agent, via 'assign', newest first.
+  ['v033_agent_verdicts_via_index', 'CREATE INDEX idx_agent_verdicts_via ON agent_verdicts (issue_key, actor_id, via, at_ms)'],
 ];
 
 /** The errors a DDL statement gives when what it adds is already there (MySQL / TiDB 1060 and 1061). */

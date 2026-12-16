@@ -67,7 +67,7 @@
 //     Jira client is cut off so the abandoned walk stops issuing requests.
 import { createHash } from 'node:crypto';
 import { validKey, validAccountId } from './graphSource.js';
-import { resolveActor, clearanceFor, runAssessment } from './assessment.js';
+import { resolveActor, clearanceFor, runAssessment, stillReached } from './assessment.js';
 import { PAUSED_MESSAGE } from './activity.js';
 import { collisionFor, collisionMessage, blocksAgents } from './lanes.js';
 import { reserveBudget, usageRow, utcDay } from './budget.js';
@@ -136,7 +136,9 @@ export const unsureMessage = (why, key = null) => cut(`Ouch couldn't check this 
 export const cutKeysText = (keys) => (keys.length > 5 ? `${keys.slice(0, 5).join(', ')} and ${keys.length - 5} more` : keys.join(', '));
 /** The snapshot rule's hold: protected items the item reached at assignment that are no longer in reach (keys only). */
 export const CUT_REASON = 'Something this item reached when the agent was assigned is no longer linked';
-export const cutMessage = (keys, key = null) => cut(`${CUT_REASON}: ${cutKeysText(keys)}. A person must approve. ${approveHint(key)}`, MAX_MESSAGE);
+export const cutMessage = (keys, key = null) => cut(`${CUT_REASON}: ${cutKeysText(keys)}. If a person removed it on purpose, a person can approve it in the Ouch panel on ${KEY_RE.test(String(key ?? '')) ? key : 'this work item'}.`, MAX_MESSAGE);
+/** The snapshot rule could not decide: the graph read was partial or capped and a missing item could not be re-checked. */
+export const graphUnsureMessage = (key = null) => cut(`Ouch couldn't read the whole graph around ${KEY_RE.test(String(key ?? '')) ? key : 'this work item'}, so it cannot tell whether everything it reached when the agent was assigned is still linked. Try again shortly. ${approveHint(key)}`, MAX_MESSAGE);
 /** The reason of a tampering hold. what: e.g. "link PAY-12 – PAY-11 removed" (keys only). */
 export const TAMPER_REASON = 'a link or label was removed since the agent was assigned';
 export const tamperMessage = (what, key = null) => stopMessage(`${TAMPER_REASON}${what ? ` (${what})` : ''}`, '', key);
@@ -278,25 +280,60 @@ export function linkedKeysOf(fields, key) {
   return [...new Set(keys.filter((k) => KEY_RE.test(String(k ?? '')) && k !== key))];
 }
 
+/** An ouch-type label of a protected type (settings.js PROTECTABLE_TYPES). */
+const PROTECTED_LABEL_RE = /^ouch-type-(decision|customer|incident|goal)$/;
+/** Most items whose labels the fallback reads to tell whether they are protected; more: unsure. */
+const MAX_TYPE_READS = 40;
 /**
- * The latest link, parent or ouch-type-* label removal after sinceMs: from ownEntries (this item's changelog) and,
- * with linked, from the changelogs of the items linked to it now. Throws (unsure) when the history after sinceMs
- * cannot be read in full: a tail that does not reach back to sinceMs, a linked item's failed read, more than
- * MAX_LINKED_LOGS linked items.
+ * Whether each key is a protected item now (its labels, read as given: the app): Map key -> true | false. An item
+ * that cannot be read counts as protected (fail closed).
+ */
+async function protectedNow(jira, keys) {
+  const list = [...new Set(keys.filter((k) => KEY_RE.test(String(k ?? ''))))];
+  if (list.length > MAX_TYPE_READS) throw unsure(`more than ${MAX_TYPE_READS} linked work items would need checking`);
+  const out = new Map();
+  await Promise.all(list.map(async (k) => {
+    try {
+      const i = await jira(`/rest/api/3/issue/${encodeURIComponent(k)}?fields=labels`);
+      out.set(k, (i?.fields?.labels || []).some((l) => PROTECTED_LABEL_RE.test(l)));
+    } catch (e) { if (e?.aborted) throw e; out.set(k, true); }
+  }));
+  return out;
+}
+
+/**
+ * The latest link, parent or ouch-type-* label removal after sinceMs: from ownEntries (this item's changelog; every
+ * removal counts) and, with linked, from the changelogs of the first MAX_LINKED_LOGS items linked to it now. On a
+ * linked item only a removal that touches a protected item (decision, customer, incident, goal: the linked item or
+ * the other end of the link, by its labels now; a protected ouch-type label) or this item counts. Items linked
+ * beyond MAX_LINKED_LOGS are not read; if one of them is protected, Ouch cannot tell: unsure. Throws (unsure) when
+ * the history after sinceMs cannot be read in full: a tail that does not reach back to sinceMs, a linked item's
+ * failed read.
  */
 async function removalsSince(jira, key, sinceMs, { tail, ownEntries = tail.entries, fields, linked = true }) {
   if (!tailCovers(tail, sinceMs)) throw unsure('the work item history is longer than Ouch can read');
   const own = removalsIn(ownEntries, key).filter(after(sinceMs));
   if (!linked) return latestOf(own);
   const keys = linkedKeysOf(fields, key);
-  if (keys.length > MAX_LINKED_LOGS) throw unsure(`it is linked to more than ${MAX_LINKED_LOGS} work items`);
-  const found = await Promise.all(keys.map(async (k) => {
+  const first = keys.slice(0, MAX_LINKED_LOGS);
+  const rest = keys.slice(MAX_LINKED_LOGS);
+  const found = (await Promise.all(first.map(async (k) => {
     let t;
     try { t = await changelogTail(jira, k); } catch (e) { if (e?.aborted) throw e; throw unsure(`the history of ${k} could not be read`); }
     if (!tailCovers(t, sinceMs)) throw unsure(`the history of ${k} is longer than Ouch can read`);
     return removalsIn(t.entries, k).filter(after(sinceMs));
-  }));
-  return latestOf([...own, ...found.flat()]);
+  }))).flat();
+  const involved = found.flatMap((r) => [r.item, r.other]).filter((k) => k && k !== key);
+  const prot = involved.length ? await protectedNow(jira, involved) : new Map();
+  const isProt = (k) => !!k && prot.get(k) !== false;
+  const relevant = found.filter((r) => (r.kind === 'label' ? PROTECTED_LABEL_RE.test(r.label) || isProt(r.item) : r.other === key || isProt(r.item) || isProt(r.other)));
+  const latest = latestOf([...own, ...relevant]);
+  if (latest) return latest;
+  if (rest.length) {
+    const restProt = await protectedNow(jira, rest);
+    if (rest.some((k) => restProt.get(k))) throw unsure(`it is linked to more than ${MAX_LINKED_LOGS} work items, and one Ouch did not check is protected`);
+  }
+  return null;
 }
 
 const assigneeItems = (h) => (h.items || []).filter((it) => it.field === 'assignee');
@@ -306,7 +343,7 @@ const assigneeItems = (h) => (h.items || []).filter((it) => it.field === 'assign
  *   - the last assignee change to the agent in the tail is the start;
  *   - an agent that holds the item, or that was the `from` of an assignee change (it held it and handed it on or
  *     unassigned itself), with no change to it in the tail: held since creation (whole log), if the log is complete;
- *   - an agent that never held it: nothing to check, if the log is complete.
+ *   - an agent that never held it (no change to or from it, not the assignee): nothing to check.
  * A tail that is not the whole log and does not show the assignment is not clean: throws (unsure).
  */
 export async function tamperingSince(jira, key, { fields, agent, readChangelog }) {
@@ -320,8 +357,8 @@ export async function tamperingSince(jira, key, { fields, agent, readChangelog }
     return removalsSince(jira, key, Number.isFinite(t) ? t : -Infinity, { tail: { entries, complete: true }, ownEntries: entries.slice(idx + 1), fields });
   }
   const held = fields?.assignee?.accountId === agent || entries.some((h) => assigneeItems(h).some((it) => it.from === agent));
+  if (!held) return null; // the agent never held it: nothing to compare with (its clearance decides)
   if (!complete) throw unsure('the work item history is longer than Ouch can read, and the agent’s assignment is not in what it can');
-  if (!held) return null;
   return removalsSince(jira, key, -Infinity, { tail, fields });
 }
 
@@ -344,17 +381,42 @@ export function reachCut(snapshot, currentReach) {
   return snapshot.reach.filter((id) => !now.has(id));
 }
 
+/** Most missing snapshot items re-checked one by one after a partial or capped graph read. */
+export const MAX_RECHECKS = 5;
+
 /**
- * Whether what the agent's item reached was cut since the agent was assigned (the tamper rule):
- *   snapshot { atMs, reach } and currentReach: { cut: [keys] } when protected items left the reach
- *   no snapshot: the changelog fallback, { removal } (tamperingSince)
+ * Whether what the agent's item reached was cut since the agent was assigned (the tamper rule), one rule for the
+ * validator and Rovo/MCP. All reads go through jira (the app: the snapshot was taken as the app).
+ *   snapshot { atMs, reach }, currentReach and load ({ partial, truncated } of the move-time graph read):
+ *     - protected items in the snapshot no longer in reach: if the read was whole, they are cut: { cut: [keys] }.
+ *       After a partial or capped read each (up to MAX_RECHECKS) is re-checked from its own side (stillReached):
+ *       cut ones { cut }, none confirmed but some undecided (or more than MAX_RECHECKS): { graphUnsure: true }.
+ *     - a removal on the item between its assignment and the snapshot (the walk ran after a cut): { removal }.
+ *   no snapshot: the changelog fallback, { removal } (tamperingSince).
  *   -> null when nothing was cut. Throws when the history cannot be read (the caller holds: fail closed).
+ * stillReached(missingKey) -> 'reached' | 'cut' | 'unknown' (assessment.stillReached).
  */
-export async function tamperFor(jira, key, { snapshot = null, currentReach = null, fields, agent, readChangelog }) {
+export async function tamperFor(jira, key, { snapshot = null, currentReach = null, load = null, stillReached = null, fields, agent, readChangelog }) {
   if (snapshot) {
     if (!Array.isArray(currentReach)) throw unsure('the reach now is not known');
     const missing = reachCut(snapshot, currentReach);
-    return missing.length ? { cut: missing } : null;
+    if (missing.length) {
+      if (!load?.partial && !load?.truncated) return { cut: missing };
+      if (typeof stillReached !== 'function') return { graphUnsure: true };
+      const checked = missing.slice(0, MAX_RECHECKS);
+      const answers = await Promise.all(checked.map((k) => stillReached(k).catch((e) => { if (e?.aborted) throw e; return 'unknown'; })));
+      const cut = checked.filter((k, i) => answers[i] === 'cut');
+      if (cut.length) return { cut };
+      if (answers.some((x) => x !== 'reached') || missing.length > checked.length) return { graphUnsure: true };
+    }
+    // The gap between the assignment and the snapshot: a removal on the item there is already in the snapshot.
+    const tail = await readChangelog();
+    const entries = tail.entries || [];
+    const lastTo = entries.filter((h) => assigneeItems(h).some((it) => it.to === agent)).map((h) => parseJiraTime(h.created)).filter(Number.isFinite);
+    const startMs = lastTo.length ? Math.max(...lastTo) : -Infinity;
+    const gap = removalsIn(entries, key).filter((r) => after(startMs)(r) && (!Number.isFinite(r.atMs) || r.atMs <= snapshot.atMs));
+    const removal = latestOf(gap);
+    return removal ? { removal } : null;
   }
   const removal = await tamperingSince(jira, key, { fields, agent, readChangelog });
   return removal ? { removal } : null;
@@ -688,9 +750,9 @@ async function decide(payload, jira, deps, ctl, record) {
     else if (await isKnownAgent(userId)) { agent = userId; mover = 'known-agent'; }
     else if (await heldBefore(userId)) { agent = userId; mover = 'former-assignee'; }
     else if (await isPaused(userId)) { agent = userId; mover = 'paused-agent'; }
-    // Ouch's own account could not be read: this app may be Ouch (the panel's simulated move). Judged as an AI
-    // agent (fail closed) and the guard marker is left as well.
-    else if (selfFailed) { agent = userId; mover = 'self-unknown'; }
+    // Ouch's own account could not be read: this app may be Ouch (the panel's simulated move). It is not known as
+    // an agent, so the assignee rule decides as for any other app (Jira Automation); the guard marker is left too.
+    else if (selfFailed) { mover = 'self-unknown-fallback'; log(`validator: ${key} moved by an app while Ouch's own account is unknown; the assignee rule decides`); }
     else mover = 'automation-fallback';
   } else if (userType) return notAgentMove('person', `an account that is not an app (${String(userType).slice(0, 16)})`, 'non-app-allowed');
   else if (userId && !looked.error) return notAgentMove('person', 'an account no source shows as an app', 'unknown-allowed');
@@ -761,7 +823,10 @@ async function decide(payload, jira, deps, ctl, record) {
 
   // Tampering after the verdict: the snapshot rule, or without a snapshot the changelog fallback. { tamper } or
   // { unreadable, why } (the history could not be read in full: the move is held).
-  const tamperCheck = (currentReach) => tamperFor(jira, key, { snapshot, currentReach, fields, agent: snapAgent, readChangelog })
+  const tamperCheck = (currentReach, load, guardHops) => tamperFor(jira, key, {
+    snapshot, currentReach, load, fields, agent: snapAgent, readChangelog,
+    stillReached: (missing) => stillReached(jira, key, missing, { guardHops }), // its own walk, on GRAPH_LIMITS
+  })
     .then((tamper) => ({ tamper }), (e) => {
       if (e?.aborted) throw e;
       log(`validator: history of ${key} not read in full (${e.message}); held`);
@@ -797,24 +862,26 @@ async function decide(payload, jira, deps, ctl, record) {
         ? await clearanceFor(jira, 'panel', { issueKey: key, settingsFor })
         : await clearanceFor(jira, 'trigger', { issueKey: key, agentAccountId: agent, settingsFor, includeIssue: agent === assignee?.accountId });
       const inputsHash = verdictInputs(clearance);
-      try {
+      // With a snapshot the reach must come from this move's own walk: the newest cached row is often the
+      // assignment snapshot itself, and comparing it with itself would let a cut through.
+      if (!snapshot) try {
         const c = await cachedVerdict({ issueKey: key, accountId: agent });
         const updated = parseJiraTime(fields.updated);
         if (c && now() - c.atMs <= freshMs && Number.isFinite(updated) && updated <= c.atMs && c.inputsHash === inputsHash && typeof c.breach === 'boolean'
-          && ['pass', 'warn', 'stop'].includes(c.verdict) && (!needNodes || Array.isArray(c.nodes)) && (!snapshot || Array.isArray(c.reach))) {
-          return { verdict: c.verdict, score: c.score, reason: c.reason || `risk ${c.score}/100`, handoff: c.handoff || '', breach: c.breach, nodes: c.nodes ?? null, reach: c.reach ?? null, source: 'cache' };
+          && ['pass', 'warn', 'stop'].includes(c.verdict) && (!needNodes || Array.isArray(c.nodes))) {
+          return { verdict: c.verdict, score: c.score, reason: c.reason || `risk ${c.score}/100`, handoff: c.handoff || '', breach: c.breach, nodes: c.nodes ?? null, source: 'cache' };
         }
       } catch (e) { log(`validator: cached verdict for ${key} not read (${e.message}); walking the graph`); }
       let laneList = null;
       if (lanes) { try { laneList = await lanes.open(); } catch { laneList = null; } }
       const actor = { ...resolveActor(simulated ? { via: 'panel', actorKind: 'agent' } : { via: 'trigger', actorKind: 'agent' }), accountId: agent };
-      const { graph, rawResult: result, extras } = await runAssessment(jira, key, { actor, clearance, graphLimits, signal, ...(laneList ? { lanes: { open: laneList, nowMs: now() } } : {}) });
+      const { graph, rawResult: result, extras, clearance: effective } = await runAssessment(jira, key, { actor, clearance, graphLimits, signal, ...(laneList ? { lanes: { open: laneList, nowMs: now() } } : {}) });
       const breach = !!result.breach;
       const refused = result.verdict === 'stop' || breach;
       const reason = refused ? stopReason(graph, result, { clearance }) : null;
       const handoff = refused ? handoffSentence(extras.handoff, { names: false }) : '';
       try { await w.saveVerdict({ ...rec, verdict: result.verdict, score: result.score, reason, nodes: extras.laneNodes, handoff, inputsHash, breach, reach: extras.reach, via: 'validator', atMs: now() }); } catch (e) { log(`verdict not cached: ${e.message}`); }
-      return { verdict: result.verdict, score: result.score, reason, handoff, breach, nodes: extras.laneNodes, reach: extras.reach, source: 'computed' };
+      return { verdict: result.verdict, score: result.score, reason, handoff, breach, nodes: extras.laneNodes, reach: extras.reach, load: extras.load, guardHops: effective?.guardHops ?? 2, source: 'computed' };
     })(), timeoutMs, () => { inner = true; });
   } catch (e) {
     if (e?.aborted && ctl.aborted) throw e;
@@ -828,9 +895,10 @@ async function decide(payload, jira, deps, ctl, record) {
   if (v.verdict === 'stop' || v.breach) return done(block(v.source, stopMessage(`${v.reason}${note}`, v.handoff, key)), rv);
   // The verdict lets it through: unless what the item reached at assignment was cut since (snapshot rule), or
   // without a snapshot a link, parent or label was removed since the agent was assigned (changelog fallback).
-  const t = await tamperCheck(v.reach);
+  const t = await tamperCheck(v.reach, v.load, v.guardHops);
   if (t.unreadable) return done(historyUnreadable(t.why), rv);
   if (t.tamper?.cut) return done(block('tamper', cutMessage(t.tamper.cut, key)), rv);
+  if (t.tamper?.graphUnsure) return done(block('error', graphUnsureMessage(key)), rv);
   if (t.tamper?.removal) return done(block('tamper', tamperMessage(removalText(t.tamper.removal), key)), rv);
 
   const cat = needNodes ? await targetCategory() : null;

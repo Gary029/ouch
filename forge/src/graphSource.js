@@ -31,18 +31,25 @@ async function getIssue(jira, key) {
  * Breadth-first over issue links, parents and subtasks, up to maxDepth link hops and maxIssues issues.
  * signal: { aborted } (an AbortSignal or a plain flag): checked before every batch, so a caller that gave up (the
  * workflow validator's deadline) stops the walk issuing requests. Throws an error with aborted: true.
- * Returns { graph, incidents, issues } ready for engine.assess().
+ * Returns { graph, incidents, issues, partial, truncated } ready for engine.assess(): partial when an item read
+ * failed (it is left out), truncated when maxIssues stopped the walk with items still to load within maxDepth.
+ * Either way an item missing from the graph may still be linked (the tamper rule re-checks before holding).
  */
 export async function buildGraph(jira, rootKey, { maxDepth = 6, maxIssues = 80, signal = null } = {}) {
   const issues = new Map();
   let frontier = [rootKey];
-  for (let depth = 0; depth <= maxDepth && frontier.length && issues.size < maxIssues; depth++) {
+  let partial = false;
+  let truncated = false;
+  for (let depth = 0; depth <= maxDepth && frontier.length; depth++) {
     if (signal?.aborted) throw Object.assign(new Error('the graph walk was cancelled'), { aborted: true });
-    const batch = frontier.filter((k) => !issues.has(k)).slice(0, maxIssues - issues.size);
+    const todo = frontier.filter((k) => !issues.has(k));
+    if (issues.size >= maxIssues) { if (todo.length) truncated = true; break; }
+    const batch = todo.slice(0, maxIssues - issues.size);
+    if (batch.length < todo.length) truncated = true;
     const fetched = await Promise.all(batch.map((k) => getIssue(jira, k).catch((e) => { if (e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e; return null; })));
     const next = new Set();
     for (const iss of fetched) {
-      if (!iss) continue;
+      if (!iss) { partial = true; continue; }
       issues.set(iss.key, iss);
       for (const k of linkedKeys(iss)) if (!issues.has(k)) next.add(k);
     }
@@ -91,7 +98,7 @@ export async function buildGraph(jira, rootKey, { maxDepth = 6, maxIssues = 80, 
     if (Array.isArray(props.path) && props.path.length > 1) incidents.push({ id: iss.key, label: `${iss.key} ${f.summary}`, path: props.path });
   }
   // demo people who belong to a team: link people that share the same team entry
-  return { graph: g, incidents, issues: [...issues.keys()] };
+  return { graph: g, incidents, issues: [...issues.keys()], partial, truncated };
 }
 
 /**

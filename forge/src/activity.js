@@ -95,7 +95,7 @@ export function oneLine(reasons) {
 }
 
 // The approval hint at the end of a refusal (validator.approveHint), in every wording stored so far.
-const HINT_RE = /\s*(A person can review and add the label [\w-]+ to let it through|A person can approve it in the Ouch panel on this work item|Approve it in the Ouch panel on (?:this work item|[A-Z][A-Z0-9_]{0,9}-\d{1,9}))\.?/;
+const HINT_RE = /\s*(A person can review and add the label [\w-]+ to let it through|(?:If a person removed it on purpose, )?[Aa] person can approve it in the Ouch panel on (?:this work item|[A-Z][A-Z0-9_]{0,9}-\d{1,9})|Approve it in the Ouch panel on (?:this work item|[A-Z][A-Z0-9_]{0,9}-\d{1,9}))\.?/;
 const decisionReason = (d) => {
   if (d.decision === 'overridden') return 'A person approved it in the Ouch panel';
   if (d.decision === 'blocked' || d.decision === 'would-block') return cut(String(d.message ?? '').replace(HINT_RE, ''));

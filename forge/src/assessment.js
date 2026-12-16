@@ -122,11 +122,27 @@ export function protectedReach(graph, result, issueKey, { guardHops = 2 } = {}) 
  * validator's walk never loads and hold moves for nothing). The walker stores it at assignment; Rovo/MCP compare
  * with it. guardHops: the agent's (effective) clearance's.
  */
-export async function reachOf(client, issueKey, { guardHops = 2, graphLimits = GRAPH_LIMITS } = {}) {
-  const { graph } = await buildGraph(client, issueKey, graphLimits);
+export async function reachOf(client, issueKey, { guardHops = 2, graphLimits = GRAPH_LIMITS, signal = null } = {}) {
+  const { graph, partial, truncated } = await buildGraph(client, issueKey, { ...graphLimits, signal });
   if (!graph.nodes.has(issueKey)) throw new Error(`Ouch cannot open ${issueKey}: it does not exist or you cannot see it`);
+  return { reach: reachIn(graph, issueKey, guardHops), partial: !!partial, truncated: !!truncated };
+}
+const reachIn = (graph, issueKey, guardHops) => {
   const prop = propagate(graph, [issueKey], { maxHops: 4, conduits: conduitsFor(graph) });
   return protectedReach(graph, { hits: [...prop.dist.keys()].map((id) => ({ id })) }, issueKey, { guardHops });
+};
+
+/**
+ * After a partial or capped graph read, whether one protected item from the snapshot (missingKey) is still in the
+ * reach of issueKey, read from its own side: the graph around missingKey (GRAPH_LIMITS) holds every path of up to
+ * 4 hops between the two. 'reached' (still in reach: no cut), 'cut' (that graph was read whole and it is not in
+ * reach) or 'unknown' (it could not be read whole, or missingKey itself could not be read).
+ */
+export async function stillReached(client, issueKey, missingKey, { guardHops = 2, graphLimits = GRAPH_LIMITS, signal = null } = {}) {
+  const { graph, partial, truncated } = await buildGraph(client, missingKey, { ...graphLimits, signal });
+  if (!graph.nodes.has(missingKey)) return 'unknown';
+  if (graph.nodes.has(issueKey) && reachIn(graph, issueKey, guardHops).includes(missingKey)) return 'reached';
+  return partial || truncated ? 'unknown' : 'cut';
 }
 
 /**
@@ -145,7 +161,7 @@ export async function reachOf(client, issueKey, { guardHops = 2, graphLimits = G
 export async function runAssessment(client, issueKey, { actor, clearance = null, graphLimits, pausedFor, settings = null, lanes = null, signal = null } = {}) {
   if (!actor || !['human', 'agent'].includes(actor.kind)) throw new Error('runAssessment needs an actor');
   if (actor.kind === 'agent' && !clearance) throw new Error('an agent is always assessed against a clearance');
-  const { graph, incidents } = await buildGraph(client, issueKey, { ...(graphLimits || {}), signal });
+  const { graph, incidents, partial, truncated } = await buildGraph(client, issueKey, { ...(graphLimits || {}), signal });
   if (!graph.nodes.has(issueKey)) throw new Error(`Ouch cannot open ${issueKey}: it does not exist or you cannot see it`);
   const effective = actor.kind === 'agent' ? resolveDelegated(graph, clearance) : null;
   const engineActor = { kind: actor.kind, clearance: effective };
@@ -177,6 +193,7 @@ export async function runAssessment(client, issueKey, { actor, clearance = null,
   let out = result;
   extras.laneNodes = laneNodes(graph, result, issueKey);
   // What a change on the item reaches that a person must guard (the tamper rule's snapshot and its comparison).
+  extras.load = { partial: !!partial, truncated: !!truncated };
   extras.reach = protectedReach(graph, result, issueKey, { guardHops: effective?.guardHops ?? applied?.guardHops ?? 2 });
   const nowMs = lanes?.nowMs ?? Date.now();
   if (lanes) {
@@ -325,19 +342,39 @@ export async function approvalFor(client, issueKey, { agentIds = [], approvalsFo
   }
 }
 
+/** The keys among `keys` the caller (client: as the user) can open. */
+async function visibleKeys(client, keys) {
+  const seen = await Promise.all(keys.map((k) => client(`/rest/api/3/issue/${encodeURIComponent(k)}?fields=summary`).then(() => true, () => false)));
+  return keys.filter((_, i) => seen[i]);
+}
+
 /**
- * The tamper rule for an agent's Rovo/MCP check, as the validator applies it (validator.js tamperFor): { cut: [keys] }
- * (protected items that left the reach since the assignment snapshot), { removal: text } (no snapshot: a removal in
- * the changelogs since the agent was assigned), { unreadable: true } (the history could not be read in full) or null.
+ * The tamper rule for an agent's Rovo/MCP check, as the validator applies it (validator.js tamperFor), read as the
+ * app like the snapshot and the validator (appClient; history is read with it too):
+ *   { cut: { count, keys } }   protected items that left the reach since the assignment snapshot; keys lists only
+ *                              those the caller can open (client, as the user), count all of them
+ *   { removal: text | null }   no snapshot: a removal since the agent was assigned (text only if the caller can open
+ *                              every item it names)
+ *   { unreadable: true }       the history or the graph could not be read in full
+ *   null                       nothing was cut
  */
-export async function tamperOf(client, out, { agentId, history }) {
+export async function tamperOf(client, out, { agentId, history, appClient = client }) {
   try {
+    const guardHops = out.clearance?.guardHops ?? 2;
     const snapshot = await history.snapshot();
-    // The reach now, on the validator's graph (reachOf): the snapshot was taken on it.
-    const currentReach = snapshot ? await reachOf(client, out.key, { guardHops: out.clearance?.guardHops ?? 2 }) : null;
-    const t = await tamperFor(client, out.key, { snapshot, currentReach, fields: await history.fields(), agent: agentId, readChangelog: history.readChangelog });
+    // The reach now, on the validator's graph and as the app (reachOf): the snapshot was taken that way.
+    const now = snapshot ? await reachOf(appClient, out.key, { guardHops }) : null;
+    const t = await tamperFor(appClient, out.key, {
+      snapshot, currentReach: now?.reach ?? null, load: now,
+      stillReached: (k) => stillReached(appClient, out.key, k, { guardHops }),
+      fields: await history.fields(), agent: agentId, readChangelog: history.readChangelog,
+    });
     if (!t) return null;
-    return t.cut ? { cut: t.cut } : { removal: removalText(t.removal) };
+    if (t.graphUnsure) return { unreadable: true };
+    if (t.cut) return { cut: { count: t.cut.length, keys: await visibleKeys(client, t.cut) } };
+    const named = [t.removal.item, t.removal.other].filter(Boolean);
+    const shown = (await visibleKeys(client, named)).length === named.length;
+    return { removal: shown ? removalText(t.removal) : null };
   } catch {
     return { unreadable: true };
   }
@@ -365,8 +402,13 @@ export function decisionFor(s) {
   if (agent && s.approval) return { word: verdictWord(s.verdict) ?? 'stop', mayProceed: true, nextStep: APPROVED_STEP };
   if (agent && s.tamper) {
     const t = s.tamper;
-    if (t.cut) return stop(`Something this item reached when you were assigned is no longer linked: ${cutKeysText(t.cut)}. Do not make this change; ask a person to approve it ${where}.`);
-    if (t.removal) return stop(`A link or label was removed since you were assigned (${t.removal}). Do not make this change; ask a person to approve it ${where}.`);
+    if (t.cut) {
+      const keys = t.cut.keys || [];
+      const hidden = (t.cut.count ?? keys.length) - keys.length;
+      const what = [keys.length ? cutKeysText(keys) : '', hidden ? `${hidden} work item${hidden === 1 ? '' : 's'} you cannot open` : ''].filter(Boolean).join(' and ');
+      return stop(`Something this item reached when you were assigned is no longer linked: ${what}. Do not make this change; if a person removed it on purpose, a person can approve it ${where}.`);
+    }
+    if ('removal' in t) return stop(`A link or label was removed since you were assigned${t.removal ? ` (${t.removal})` : ''}. Do not make this change; ask a person to approve it ${where}.`);
     return stop(`Ouch could not read this work item's history in full, so it cannot rule out a removed link. Do not make this change; ask a person to approve it ${where}.`);
   }
   if (agent) {
@@ -528,29 +570,32 @@ const keyFrom = (p = {}) => validKey(p.issueKey || p.context?.jira?.issueKey);
  * opts: { settingsFor, pausedFor, callerId } — callerId is the account the call runs as (from the Forge context,
  * never from the payload); a paused caller checked as an agent gets stop.
  */
-export async function checkChangeVia(client, payload = {}, via, { settingsFor, pausedFor, callerId, lanes, approvalsFor, reviewerFor, snapshotFor } = {}) {
+export async function checkChangeVia(client, payload = {}, via, { settingsFor, pausedFor, callerId, lanes, approvalsFor, reviewerFor, snapshotFor, appClient } = {}) {
   if (via !== 'rovo' && via !== 'mcp') throw new Error(`check-change is not served via ${via}`);
   const key = keyFrom(payload);
   const actor = { ...resolveActor({ via, actorKind: payload.actorKind }), accountId: callerId ?? null };
   const clearance = actor.kind === 'agent' ? await clearanceFor(client, via, { issueKey: key, taskKey: payload.taskKey, settingsFor, onBehalfOf: payload.onBehalfOf }) : null;
   const settings = actor.kind === 'human' && settingsFor ? await settingsFor(projectOf(key)) : null;
   const out = await runAssessment(client, key, { actor, clearance, settings, pausedFor: callerId ? pausedFor : undefined, lanes: lanesFor(lanes, payload) });
-  return withApprovalAndPick(client, out, { callerId, approvalsFor, reviewerFor, snapshotFor });
+  return withApprovalAndPick(client, out, { callerId, approvalsFor, reviewerFor, snapshotFor, appClient });
 }
 
 /**
  * Adds out.approval (an agent's check: a person's approval for the caller or for any agent, the validator's rule)
  * and out.pick (not a pass: the reviewer the panel names, teamwork.js resolveReviewer, with its source).
  */
-async function withApprovalAndPick(client, out, { callerId, approvalsFor, reviewerFor, snapshotFor }) {
+async function withApprovalAndPick(client, out, { callerId, approvalsFor, reviewerFor, snapshotFor, appClient = null }) {
   if (out.actor.kind === 'agent') {
-    const history = historyOf(client, out.key, { agentId: callerId ?? null, snapshotFor });
-    out.approval = await approvalFor(client, out.key, { agentIds: [callerId], approvalsFor, history });
+    // The item's history (changelogs, links, snapshot) is read as the app, as the validator reads it; what is shown
+    // to the caller is limited to what they can open (tamperOf).
+    const app = appClient ?? client;
+    const history = historyOf(app, out.key, { agentId: callerId ?? null, snapshotFor });
+    out.approval = await approvalFor(app, out.key, { agentIds: [callerId], approvalsFor, history });
     // The tamper rule matters only where the answer would otherwise let the agent go ahead (as in the validator,
     // which checks it after a verdict that lets the move through).
     const r = out.result;
     if (!out.approval && r.verdict === 'pass' && !r.breach && !r.paused && !(r.collision && !r.collision.approved)) {
-      out.tamper = await tamperOf(client, out, { agentId: callerId ?? null, history });
+      out.tamper = await tamperOf(client, out, { agentId: callerId ?? null, history, appClient: app });
     }
   }
   if (typeof reviewerFor === 'function' && out.result.verdict !== 'pass') {
@@ -568,12 +613,12 @@ function lanesFor(lanes, payload) {
 }
 
 /** context-pack (Rovo) and context-pack-mcp (MCP): always for an agent about to work on the item. */
-export async function contextPackVia(client, payload = {}, via, { settingsFor, pausedFor, callerId, lanes, approvalsFor, reviewerFor, snapshotFor } = {}) {
+export async function contextPackVia(client, payload = {}, via, { settingsFor, pausedFor, callerId, lanes, approvalsFor, reviewerFor, snapshotFor, appClient } = {}) {
   if (via !== 'rovo' && via !== 'mcp') throw new Error(`context-pack is not served via ${via}`);
   const key = keyFrom(payload);
   const actor = { ...(via === 'mcp' ? resolveActor({ via }) : { kind: 'agent', why: 'assessed as an AI agent: a context pack is for an agent about to work on the item' }), accountId: callerId ?? null };
   const clearance = await clearanceFor(client, via, { issueKey: key, taskKey: payload.taskKey, settingsFor, onBehalfOf: payload.onBehalfOf });
-  const out = await withApprovalAndPick(client, await runAssessment(client, key, { actor, clearance, pausedFor: callerId ? pausedFor : undefined, lanes: lanesFor(lanes, payload) }), { callerId, approvalsFor, reviewerFor, snapshotFor });
+  const out = await withApprovalAndPick(client, await runAssessment(client, key, { actor, clearance, pausedFor: callerId ? pausedFor : undefined, lanes: lanesFor(lanes, payload) }), { callerId, approvalsFor, reviewerFor, snapshotFor, appClient });
   const { graph, result, extras } = out;
   // The reviewer and the decision as check-change gives them (summary): same pick, same words.
   const s = summary(out);
