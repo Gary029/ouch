@@ -66,6 +66,17 @@ svg .n.hi text,svg .n.lo text,svg .n.ep text{opacity:1}
 .actions button:disabled{background:var(--ds-background-disabled,#091e4208);color:var(--ds-text-disabled,#091e424f);cursor:not-allowed}
 .actmsg{margin:0 0 8px;font-size:13px;color:var(--ink);overflow-wrap:anywhere}
 .actmsg:empty{display:none}
+.trymove{margin:0 0 10px}
+.trymove>.muted{margin:4px 0 0}
+#tryresult:empty{display:none}
+#tryresult{margin-top:8px}
+.refused{border:1px solid var(--redline);border-radius:6px;padding:8px 10px;background:var(--bg);color:var(--ink)}
+.refused b{display:block;color:var(--red);font-size:14px}
+.refused p{margin:4px 0 0;overflow-wrap:anywhere}
+.moved{margin:0 0 6px;color:var(--teal);font-size:13px;overflow-wrap:anywhere}
+.tryerr{margin:0;color:var(--red);font-size:13px;overflow-wrap:anywhere}
+.keylink{background:none;border:0;padding:0;min-height:0;font:inherit;font-weight:600;color:var(--ds-link,#0c66e4);cursor:pointer}
+.keylink:hover{text-decoration:underline}
 .actmsg.bad{color:var(--red)}
 .err{color:var(--red);margin:0}
 @media(max-width:419px){
@@ -92,6 +103,11 @@ ul{padding-left:16px}
 <div id="verdict" aria-live="polite"></div>
 <div id="actions" class="actions" role="group" aria-label="Act on this verdict" hidden></div>
 <p id="actmsg" class="actmsg" role="status"></p>
+<section id="trymove" class="trymove" aria-label="Try an AI agent move" hidden>
+  <button id="trybtn" type="button">Try an AI agent move</button>
+  <p class="muted">Ouch's own app account tries to move this to In Progress, the way an AI agent would. Your own moves are never blocked.</p>
+  <div id="tryresult" role="status" aria-live="polite"></div>
+</section>
 <div class="viz" id="viz">
   <button id="replay" class="replay" type="button" hidden>Replay</button>
   <div id="stage" class="stage" role="img" tabindex="0" aria-label="3D blast radius of this work item. Drag or use the arrow keys to rotate."><div id="gl"></div><div id="labels"></div></div>

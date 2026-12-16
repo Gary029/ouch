@@ -418,7 +418,80 @@ function actions(d) {
   $('ask')?.addEventListener('click', () => act('ask'));
   $('approve')?.addEventListener('click', () => act('approve'));
   $('undo')?.addEventListener('click', () => act('undo'));
+  renderTry(d);
 }
+
+// ---------- try an AI agent move: Ouch's own app account attempts the move, so Jira's validator runs ----------
+let tryState = null; // { kind: 'refused' | 'moved' | 'back' | 'error', message, to }
+const KEY_IN_TEXT = /\b[A-Z][A-Z0-9_]{1,9}-\d+\b/g;
+/** Text with every work item key turned into a button that opens it. */
+function withKeyLinks(text) {
+  const t = String(text ?? '');
+  if (!router?.navigate) return esc(t);
+  let out = '';
+  let at = 0;
+  for (const m of t.matchAll(KEY_IN_TEXT)) {
+    out += esc(t.slice(at, m.index)) + `<button type="button" class="keylink" data-key="${esc(m[0])}">${esc(m[0])}</button>`;
+    at = m.index + m[0].length;
+  }
+  return out + esc(t.slice(at));
+}
+function renderTry(d) {
+  const box = $('trymove');
+  const show = !!d && actorKind === 'agent';
+  box.hidden = !show;
+  if (!show) return;
+  const r = tryState;
+  let result = '';
+  if (r?.kind === 'refused') result = `<div class="refused"><b>Jira refused the move</b><p>${withKeyLinks(r.message)}</p></div>`;
+  else if (r?.kind === 'moved') result = `<p class="moved">${withKeyLinks(r.message || `An AI agent's move to ${r.to} went through: Ouch did not stop it.`)}</p><button type="button" id="moveback">Move back</button>`;
+  else if (r?.kind === 'back') result = `<p class="moved">Moved back${r.to ? ` to ${esc(r.to)}` : ''}.</p>`;
+  else if (r?.kind === 'error') result = `<p class="tryerr">${esc(r.message)}</p>`;
+  else if (r?.kind === 'running') result = `<p class="muted">${esc(r.message)}</p>`;
+  // A re-run re-renders the result: keep keyboard focus where it was (Move back, or a key link).
+  const had = document.activeElement?.closest?.('#tryresult') ? document.activeElement : null;
+  const hadId = had?.id || null;
+  const hadKey = had?.dataset?.key || null;
+  $('tryresult').innerHTML = result;
+  $('trybtn').disabled = busy;
+  $('moveback')?.toggleAttribute('disabled', busy);
+  $('moveback')?.addEventListener('click', () => tryMove('back'));
+  for (const k of $('tryresult').querySelectorAll('.keylink')) {
+    k.addEventListener('click', () => router.navigate(`/browse/${encodeURIComponent(k.dataset.key)}`)?.catch?.(() => {}));
+  }
+  if (hadId) $(hadId)?.focus();
+  else if (hadKey) $('tryresult').querySelector(`.keylink[data-key="${CSS.escape(hadKey)}"]`)?.focus();
+}
+
+async function tryMove(action) {
+  if (busy) return;
+  busy = true;
+  tryState = { kind: 'running', message: action === 'move' ? 'Trying the move as an AI agent…' : 'Moving it back…' };
+  actions(last);
+  $('trymove').setAttribute('aria-busy', 'true');
+  let rerun = false;
+  try {
+    const r = await invoke('tryAgentMove', { action });
+    if (!r?.ok) tryState = { kind: 'error', message: r?.error || 'Could not try the move. Try again.' };
+    else if (action === 'back') {
+      tryState = { kind: 'back', to: r.to };
+      rerun = true;
+    } else if (r.refused) tryState = { kind: 'refused', message: r.message || 'Jira refused the move.' };
+    else {
+      tryState = { kind: 'moved', message: r.message, to: r.to };
+      rerun = true;
+    }
+  } catch {
+    tryState = { kind: 'error', message: 'Could not try the move. Try again.' };
+  } finally {
+    busy = false;
+    $('trymove').removeAttribute('aria-busy');
+    actions(last);
+    ($('moveback') || $('trybtn'))?.focus();
+  }
+  if (rerun) run({ keepMessage: true });
+}
+$('trybtn').addEventListener('click', () => tryMove('move'));
 
 async function act(what) {
   if (busy) return;

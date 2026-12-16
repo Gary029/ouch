@@ -1,5 +1,5 @@
 // Fake @forge/bridge for the panel UI harness: runs the real engine on the demo workspace, or a stress case.
-// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent
+// Cases: ?case=demo|worst|zero|eighty|missing|warnbreach|stopnobreach|unknown|error|anchored|anchoredsrc|noanchor|assigned|appcaller|noperm|noreviewer|slow|collision|collisionapproved|lanehold|delegated|delegationrejected|handoffagent|agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition
 import { Graph, assess } from '../../engine/index.js';
 import demo from '../../data/demo-workspace.json';
 
@@ -131,9 +131,26 @@ function fixture(kind) {
 // account (approval refused). ?case=noperm: Jira 403 on the label edit. ?case=noreviewer: no hand-to.
 // ?case=slow: actions take 600 ms, so the disabled state can be seen.
 let approved = false;
+// Try an AI agent move. ?case=agentmoverefused|agentmoveallowed|agentmoveerror|agentmovenotransition
+let movedByOuch = false;
+function agentMove(action) {
+  if (CASE === 'agentmoveerror') return { ok: false, error: 'Ouch is not allowed to move this work item.' };
+  if (CASE === 'agentmovenotransition') return { ok: false, error: 'This work item has no transition into an In Progress status from where it is now.' };
+  if (action === 'back') {
+    if (!movedByOuch) return { ok: false, error: 'Ouch can only move it back if Ouch moved it.' };
+    movedByOuch = false;
+    return { ok: true, movedBack: true, to: 'To Do' };
+  }
+  if (CASE === 'agentmoveallowed') {
+    movedByOuch = true;
+    return { ok: true, refused: false, moved: true, to: 'In Progress', message: "An AI agent's move to In Progress went through: Ouch did not stop it." };
+  }
+  return { ok: true, refused: true, message: "Ouch stopped this: PAY-12 → PAY-11 (a decision outside the agent's clearance). A person can approve it in the Ouch panel on this work item." };
+}
 const calls = (window.__ouchCalls = []);
 async function action(name, payload) {
   await new Promise((r) => setTimeout(r, CASE === 'slow' ? 600 : 80));
+  if (name === 'tryAgentMove') return agentMove(payload.action);
   if (name === 'askReview') return { ok: true, reviewer: 'Dewi Lestari', mentioned: true };
   if (payload.action === 'status') return { ok: true, approved, assignedToAgent: CASE === 'assigned' };
   if (CASE === 'appcaller') return { ok: false, error: 'An AI agent cannot approve its own changes. A person has to approve this work item.' };
@@ -144,7 +161,7 @@ async function action(name, payload) {
 
 export async function invoke(name, payload = {}) {
   calls.push({ name, ...payload });
-  if (name === 'askReview' || name === 'approval') return action(name, payload);
+  if (name === 'askReview' || name === 'approval' || name === 'tryAgentMove') return action(name, payload);
   await new Promise((r) => setTimeout(r, 50));
   const d = fixture(payload.actorKind);
   return CASE === 'noreviewer' ? { ...d, handTo: null } : d;

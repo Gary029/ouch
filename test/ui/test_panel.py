@@ -304,6 +304,72 @@ with sync_playwright() as pw:
                     if errs: check(f'lanes console clean {tag}', False, '; '.join(errs)[:300])
                     p.context.close()
 
+    # --- try an AI agent move (Ouch's app account attempts the move; Jira's validator answers) ---
+    REFUSAL = "Ouch stopped this: PAY-12 \u2192 PAY-11 (a decision outside the agent's clearance). A person can approve it in the Ouch panel on this work item."
+    HELPER = "Ouch's own app account tries to move this to In Progress, the way an AI agent would. Your own moves are never blocked."
+    assess_n = lambda p: p.evaluate("() => window.__ouchCalls.filter(c => c.name === 'assess').length")
+    def move_page(case, w=560, dark=False, agent=True):
+        p, errs = newpage(b, w=w, dark=dark)
+        p.goto(f'{BASE}?case={case}{"&theme=dark" if dark else ""}'); p.wait_for_selector('#verdict .vt', timeout=10000)
+        if agent: p.click('#agent'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('stop')", timeout=5000)
+        p.wait_for_timeout(400)
+        return p, errs
+    p, errs = move_page('agentmoverefused', agent=False)
+    check('try move: hidden in the person view', p.locator('#trymove').is_hidden())
+    p.click('#agent'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('stop')", timeout=5000); p.wait_for_timeout(300)
+    check('try move: secondary button and one helper line in the agent view', vis(p, '#trybtn') and p.inner_text('#trybtn') == 'Try an AI agent move' and p.inner_text('#trymove .muted') == HELPER and 'primary' not in (p.get_attribute('#trybtn', 'class') or ''), p.inner_text('#trymove'))
+    n0 = assess_n(p)
+    p.focus('#trybtn'); p.keyboard.press('Enter')
+    p.wait_for_selector('#tryresult .refused', timeout=3000)
+    check('refused: result block with the exact validator message', p.inner_text('#tryresult .refused b') == 'Jira refused the move' and p.inner_text('#tryresult .refused p') == REFUSAL, p.inner_text('#tryresult'))
+    col = p.evaluate("() => { const pr = document.createElement('span'); pr.style.color = 'var(--ds-text-danger, #ae2e24)'; document.body.appendChild(pr); const want = getComputedStyle(pr).color; pr.remove(); return [getComputedStyle(document.querySelector('.refused b')).color, want, getComputedStyle(document.querySelector('.refused')).borderTopStyle]; }")
+    check('refused: danger token title, bordered block', col[0] == col[1] and col[2] == 'solid', str(col))
+    check('refused: live region', p.get_attribute('#tryresult', 'role') == 'status')
+    keys = p.locator('#tryresult .keylink').all_inner_texts()
+    check('refused: work item keys are links', keys == ['PAY-12', 'PAY-11'], str(keys))
+    p.locator('#tryresult .keylink', has_text='PAY-11').focus(); p.keyboard.press('Enter'); p.wait_for_timeout(100)
+    check('refused: a key opens its work item', p.evaluate('window.__ouchNavigated') == '/browse/PAY-11', str(p.evaluate('window.__ouchNavigated')))
+    check('refused: no re-run and no Move back', assess_n(p) == n0 and p.locator('#moveback').count() == 0)
+    body = p.inner_text('body')
+    check('panel copy never asks people to add the label by hand', not re.search(r'add (the )?(label|ouch-approved)|ouch-approved', body, re.I), body[:200])
+    p.click('#approve'); p.wait_for_function("() => document.getElementById('actmsg').textContent.startsWith('Approved')", timeout=3000)
+    check('approval copy stays panel-only', not re.search(r'label', p.inner_text('#actmsg'), re.I), p.inner_text('#actmsg'))
+    check('try move: console clean', not errs, '; '.join(errs)[:300])
+    p.context.close()
+
+    p, errs = move_page('agentmoveallowed')
+    n0 = assess_n(p)
+    p.click('#trybtn'); p.wait_for_selector('#moveback', timeout=3000); p.wait_for_timeout(500)
+    check('allowed: success line and Move back', p.inner_text('#tryresult .moved') == "An AI agent's move to In Progress went through: Ouch did not stop it." and vis(p, '#moveback'), p.inner_text('#tryresult'))
+    check('allowed: re-runs the assessment', assess_n(p) > n0)
+    check('allowed: focus lands on Move back', p.evaluate("document.activeElement.id") == 'moveback', p.evaluate("document.activeElement.id"))
+    n1 = assess_n(p)
+    p.keyboard.press('Enter'); p.wait_for_function("() => document.querySelector('#tryresult .moved')?.textContent.startsWith('Moved back')", timeout=3000); p.wait_for_timeout(500)
+    check('back: confirmation, Move back gone, re-run', p.inner_text('#tryresult .moved') == 'Moved back to To Do.' and p.locator('#moveback').count() == 0 and assess_n(p) > n1, p.inner_text('#tryresult'))
+    p.context.close()
+    for case, msg in (('agentmoveerror', 'Ouch is not allowed to move this work item.'), ('agentmovenotransition', 'This work item has no transition into an In Progress status from where it is now.')):
+        p, errs = move_page(case)
+        p.click('#trybtn'); p.wait_for_selector('#tryresult .tryerr', timeout=3000)
+        check(f'{case}: plain message, button usable again', p.inner_text('#tryresult .tryerr') == msg and not p.is_disabled('#trybtn') and p.locator('#tryresult .refused').count() == 0, p.inner_text('#tryresult'))
+        p.context.close()
+    p, errs = move_page('slow')
+    p.click('#trybtn'); p.wait_for_timeout(150)
+    st = p.evaluate("() => [document.getElementById('trybtn').disabled, ...[...document.querySelectorAll('#actions button')].map(b => b.disabled), document.getElementById('trymove').getAttribute('aria-busy')]")
+    check('try move: disabled (with the other actions) while running', st[0] is True and all(x is True for x in st[1:-1]) and st[-1] == 'true', str(st))
+    p.wait_for_timeout(900)
+    check('try move: enabled again afterwards', not p.is_disabled('#trybtn') and p.locator('#tryresult .refused').count() == 1)
+    p.context.close()
+    for w in (320, 340, 560):
+        for dark in (False, True):
+            p, errs = move_page('agentmoverefused', w=w, dark=dark)
+            p.click('#trybtn'); p.wait_for_selector('#tryresult .refused', timeout=3000); p.wait_for_timeout(300)
+            bad = p.evaluate(OVERFLOW_JS)
+            box = p.evaluate("() => { const r = document.querySelector('#tryresult .refused').getBoundingClientRect(); return [r.left, r.right]; }")
+            check(f'refusal fits @ {w} {"dark" if dark else "light"}', not bad and box[0] >= -0.5 and box[1] <= w + 0.5, ' | '.join(bad)[:300] + str(box))
+            if w in (320, 340): p.screenshot(path=f'{OUT}/agentmove_refused_{w}{"_dark" if dark else ""}.png', full_page=True)
+            if errs: check(f'refusal console clean @ {w}', False, '; '.join(errs)[:300])
+            p.context.close()
+
     # --- reasons: each node named once, merged with its hop count ---
     for kind in ('human', 'agent'):
         p, errs = newpage(b)
