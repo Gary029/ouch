@@ -6,7 +6,9 @@
 // other module, and every call also asks Jira whether the signed-in user has the ADMINISTER permission.
 // Rows carry only what Ouch already stored; display names are read as the admin, from the work items.
 import { validAccountId } from './graphSource.js';
-import { validateSettings, validScope, DEFAULT_SCOPE, BUILT_IN, PROTECTABLE_TYPES, REACH_RANGE, GUARD_RANGE, describeSettings } from './settings.js';
+import {
+  validateSettings, validScope, DEFAULT_SCOPE, BUILT_IN, PROTECTABLE_TYPES, REACH_RANGE, GUARD_RANGE, SERVICE_BUDGET_RANGE, HIGH_RISK_BUDGET_RANGE, describeSettings,
+} from './settings.js';
 import { paginate, PAGE_SIZE } from './activityView.js';
 
 export { paginate, csvCell, toCsv, CSV_COLUMNS, PAGE_SIZE } from './activityView.js';
@@ -92,7 +94,7 @@ export function oneLine(reasons) {
   return cut(pick);
 }
 
-const HINT_RE = /\s*A person can review and add the label [\w-]+ to let it through\.?\s*$/;
+const HINT_RE = /\s*A person can review and add the label [\w-]+ to let it through\.?/;
 const decisionReason = (d) => {
   if (d.decision === 'overridden') return 'The ouch-approved label was added by a person';
   if (d.decision === 'blocked') return cut(String(d.message ?? '').replace(HINT_RE, ''));
@@ -106,14 +108,25 @@ const tsMs = (v) => (num(v) == null ? null : Math.round(Number(v) * 1000));
  *   checks     verdicts:            { id, issue_key, actor_kind, actor_id, via, score, verdict, reasons, ts (epoch s) }
  *   decisions  validator_decisions: { id, issue_key, actor_id, decision, verdict, source, message, approved_by, score, ts }
  *   pauses     agent_pause_events:  { id, account_id, action, by_account, at_ms }
+ *   lanes      lane_events:         { id, issue_key, agent_id, kind, other_issue, other_agent, shared, via, at_ms }
+ * A check's chain (verdicts.chain, JSON [{ itemKey, accountId }]) is the delegation chain, the delegate first.
  */
-export function toRows({ checks = [], decisions = [], pauses = [] } = {}) {
+export function toRows({ checks = [], decisions = [], pauses = [], lanes = [] } = {}) {
   const rows = [];
   for (const c of checks) {
     rows.push({
       id: `c${c.id}`, kind: 'check', atMs: tsMs(c.ts), issueKey: c.issue_key ?? null,
       actorKind: c.actor_kind === 'agent' ? 'agent' : 'person', actorId: c.actor_id ?? null, via: c.via ?? null,
-      outcome: c.verdict, score: num(c.score), reason: oneLine(c.reasons), approvedBy: null, by: null,
+      outcome: c.verdict, score: num(c.score), reason: oneLine(c.reasons), approvedBy: null, by: null, chain: chainOf(c.chain),
+    });
+  }
+  for (const l of lanes) {
+    const kind = LANE_OUTCOME[l.kind];
+    if (!kind) continue;
+    rows.push({
+      id: `l${l.id}`, kind: 'lane', atMs: num(l.at_ms), issueKey: l.issue_key ?? null,
+      actorKind: 'agent', actorId: l.agent_id ?? null, via: l.via ?? null,
+      outcome: kind, score: null, reason: laneReason(l), approvedBy: null, by: null, otherIssue: l.other_issue ?? null, otherAgent: l.other_agent ?? null,
     });
   }
   for (const d of decisions) {
@@ -133,6 +146,26 @@ export function toRows({ checks = [], decisions = [], pauses = [] } = {}) {
   return rows.sort((a, b) => (b.atMs ?? 0) - (a.atMs ?? 0) || b.id.localeCompare(a.id));
 }
 
+const LANE_OUTCOME = { opened: 'lane opened', collision: 'collision', released: 'lane released' };
+const RELEASE_WHY = { done: 'the work item is done', reassigned: 'the work item was assigned to someone else', expired: 'it expired' };
+function jsonList(v) {
+  if (Array.isArray(v)) return v;
+  try { const x = JSON.parse(v ?? '[]'); return Array.isArray(x) ? x : []; } catch { return []; }
+}
+function chainOf(v) {
+  const list = jsonList(v).filter((l) => l && typeof l === 'object').map((l) => ({ itemKey: l.itemKey ?? null, accountId: l.accountId ?? null }));
+  return list.length > 1 ? list : null;
+}
+function laneReason(l) {
+  if (l.kind === 'collision') {
+    const shared = jsonList(l.shared).map(String);
+    const list = shared.length > 3 ? `${shared.slice(0, 3).join(', ')} and ${shared.length - 3} more` : shared.join(', ');
+    return cut(`Overlaps ${list || 'shared items'} with the lane held on ${l.other_issue ?? 'another work item'}`);
+  }
+  if (l.kind === 'released') return RELEASE_WHY[l.via] ? `Released: ${RELEASE_WHY[l.via]}` : 'Released';
+  return '';
+}
+
 export function filterRows(rows, { blockedOnly = false, agent = null } = {}) {
   return rows.filter((r) => (!agent || r.actorId === agent) && (!blockedOnly || (r.kind === 'validator' && (r.outcome === 'blocked' || r.outcome === 'overridden'))));
 }
@@ -144,23 +177,35 @@ export function summarize(rows, days) {
   const checks = rows.filter((r) => r.kind === 'check' && r.actorKind === 'agent').length;
   const blocked = rows.filter((r) => r.kind === 'validator' && r.outcome === 'blocked').length;
   const overridden = rows.filter((r) => r.kind === 'validator' && r.outcome === 'overridden').length;
-  return `${period(days)}: ${plural(checks, 'agent check')}, ${blocked} blocked, ${overridden} overridden by a person.`;
+  const collisions = rows.filter((r) => r.kind === 'lane' && r.outcome === 'collision').length;
+  return `${period(days)}: ${plural(checks, 'agent check')}, ${blocked} blocked, ${overridden} overridden by a person${collisions ? `, ${plural(collisions, 'lane collision')}` : ''}.`;
 }
 
-const VIA = { mcp: 'through MCP', rovo: 'through Rovo', trigger: 'on assignment', panel: 'in the panel' };
+const VIA = { mcp: 'through MCP', rovo: 'through Rovo', trigger: 'on assignment', panel: 'in the panel', validator: 'on a move to In Progress' };
 const person = (id, names) => (id ? names.get(id) || 'a person' : 'a person');
 
 /** The page's columns for one row: who, what happened, in words. */
 export function describeRow(r, names = new Map()) {
   const actor = r.actorKind === 'agent' ? names.get(r.actorId) || 'AI agent' : names.get(r.actorId) || 'Person';
   let what;
-  if (r.kind === 'check') what = `Checked ${VIA[r.via] ?? ''}: ${r.outcome}`.replace(' :', ':');
-  else if (r.kind === 'validator') what = r.outcome === 'overridden' ? `Validator: overridden, approved by ${person(r.approvedBy, names)}` : `Validator: ${r.outcome}`;
+  if (r.kind === 'check') {
+    what = `Checked ${VIA[r.via] ?? ''}: ${r.outcome}`.replace(' :', ':');
+    if (r.chain) what = `${what} (${chainWords(r.chain, names)})`;
+  } else if (r.kind === 'lane') {
+    what = r.outcome === 'lane opened' ? `Lane opened ${VIA[r.via] ?? ''}`.trim()
+      : r.outcome === 'collision' ? `Collision with ${names.get(r.otherAgent) || 'another AI agent'} on ${r.otherIssue ?? 'another work item'}`
+        : 'Lane released';
+  } else if (r.kind === 'validator') what = r.outcome === 'overridden' ? `Validator: overridden, approved by ${person(r.approvedBy, names)}` : `Validator: ${r.outcome}`;
   else what = r.outcome === 'paused' ? `Paused by ${person(r.by, names)}` : `Resumed by ${person(r.by, names)}`;
   return {
     atMs: r.atMs, issueKey: r.issueKey, actor, actorKind: r.actorKind, actorId: r.actorId, kind: r.kind, outcome: r.outcome,
-    what, score: r.score, reason: r.reason, approvedBy: r.approvedBy, by: r.by,
+    what, score: r.score, reason: r.reason, approvedBy: r.approvedBy, by: r.by, ...(r.chain ? { chain: r.chain } : {}),
   };
+}
+
+/** "PAY-13 Coding agent acting for PAY-2 Triage agent". */
+export function chainWords(chain, names = new Map()) {
+  return chain.map((l) => `${l.itemKey ?? 'account'} ${names.get(l.accountId) || 'AI agent'}`).join(' acting for ');
 }
 
 // ---------- kill switch ----------
@@ -213,7 +258,7 @@ export async function resolveNames(jira, rows) {
 /**
  * deps:
  *   jira(path, opts)                      Jira as the signed-in admin
- *   readActivity({ sinceMs, limit })  ->  { checks, decisions, pauses }  (rows since sinceMs, newest first, at most limit each)
+ *   readActivity({ sinceMs, limit })  ->  { checks, decisions, pauses, lanes }  (rows since sinceMs, newest first, at most limit each)
  *   readPauseEvents()                 ->  every pause event (for the current state)
  *   now() -> ms
  */
@@ -224,7 +269,7 @@ export function listActivity(req, deps) {
     const now = (deps.now ?? Date.now)();
     const sinceMs = now - q.days * DAY_MS;
     const raw = await deps.readActivity({ sinceMs, limit: ROW_CAP });
-    const truncated = ['checks', 'decisions', 'pauses'].some((k) => (raw[k]?.length ?? 0) >= ROW_CAP);
+    const truncated = ['checks', 'decisions', 'pauses', 'lanes'].some((k) => (raw[k]?.length ?? 0) >= ROW_CAP);
     const all = toRows(raw).filter((r) => r.atMs == null || r.atMs >= sinceMs);
     const state = pauseState(await deps.readPauseEvents());
     const paused = [...state].filter(([, s]) => s.paused).map(([accountId, s]) => ({ accountId, by: s.by, atMs: s.atMs }));
@@ -272,8 +317,13 @@ export function setPause(req, deps) {
 
 const settingsRow = (r) => ({
   scope: r.scope, reach: num(r.reach), guardHops: num(r.guard_hops),
-  denyTypes: String(r.deny_types ?? '').split(',').filter(Boolean), updatedBy: r.updated_by ?? null, updatedAtMs: num(r.updated_at_ms),
+  denyTypes: String(r.deny_types ?? '').split(',').filter(Boolean),
+  hubCap: r.hub_cap == null ? BUILT_IN.hubCap : Number(r.hub_cap) === 1 || r.hub_cap === true,
+  maxServiceChanges: num(r.max_service_changes) ?? BUILT_IN.maxServiceChanges,
+  maxHighRisk: num(r.max_high_risk) ?? BUILT_IN.maxHighRisk,
+  updatedBy: r.updated_by ?? null, updatedAtMs: num(r.updated_at_ms),
 });
+const LATER_FIELDS = ['hubCap', 'maxServiceChanges', 'maxHighRisk'];
 
 /**
  * The saved settings and what the page needs to edit them.
@@ -290,20 +340,29 @@ export function getSettings(req, deps) {
       default: def,
       projects: rows.filter((r) => r.scope !== DEFAULT_SCOPE).sort((a, b) => a.scope.localeCompare(b.scope)),
       types: PROTECTABLE_TYPES, reachRange: REACH_RANGE, guardRange: GUARD_RANGE,
+      serviceBudgetRange: SERVICE_BUDGET_RANGE, highRiskBudgetRange: HIGH_RISK_BUDGET_RANGE,
     };
   }, deps.log);
 }
 
 /**
- * Saves settings for one scope. payload { scope: '*' | project key, reach, guardHops, denyTypes }.
- * deps: jira, saveSettings({ scope, reach, guardHops, denyTypes, by, atMs }), now
+ * Saves settings for one scope. payload { scope: '*' | project key, reach, guardHops, denyTypes, hubCap?,
+ * maxServiceChanges?, maxHighRisk? }. A field the payload leaves out keeps its saved value for that scope (a page
+ * that does not know a field yet never resets it), else its built-in value.
+ * deps: jira, saveSettings({ scope, reach, guardHops, denyTypes, hubCap, maxServiceChanges, maxHighRisk, by, atMs }),
+ * readSettings, now
  */
 export function saveSettings(req, deps) {
   return answer(async () => {
     const by = await guard(req, deps.jira);
-    const p = req.payload || {};
+    const p = { ...(req.payload || {}) };
     let scope; let v;
-    try { scope = validScope(p.scope); v = validateSettings(p); } catch (e) { throw bad(e.message); }
+    try { scope = validScope(p.scope); } catch (e) { throw bad(e.message); }
+    if (LATER_FIELDS.some((f) => p[f] == null) && deps.readSettings) {
+      const saved = (await deps.readSettings()).map(settingsRow).find((r) => r.scope === scope);
+      if (saved) for (const f of LATER_FIELDS) if (p[f] == null) p[f] = saved[f];
+    }
+    try { v = validateSettings(p); } catch (e) { throw bad(e.message); }
     const atMs = (deps.now ?? Date.now)();
     await deps.saveSettings({ scope, ...v, by, atMs });
     return { ok: true, scope, ...v, text: describeSettings({ scope: scope === DEFAULT_SCOPE ? 'default' : 'project', projectKey: scope === DEFAULT_SCOPE ? null : scope, ...v }) };

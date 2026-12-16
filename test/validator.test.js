@@ -88,7 +88,7 @@ test('an agent item with a stop verdict is blocked, and the message names the pa
   assert.equal(r.result, false);
   assert.equal(r.decision, 'blocked');
   assert.equal(r.source, 'computed');
-  assert.equal(r.errorMessage, 'Ouch stopped this: PAY-12 → PAY-11 Decision: retries max 3 (a decision outside the agent\'s clearance). A person can review and add the label ouch-approved to let it through.');
+  assert.equal(r.errorMessage, 'Ouch stopped this: PAY-12 → PAY-11 Decision: retries max 3 (a decision outside the agent\'s clearance). A person can review and add the label ouch-approved to let it through. Hand it to Budi.');
   assert.deepEqual(s.decisions, [{ transitionTo: '31', issueKey: 'PAY-12', accountId: BOT.accountId, verdict: 'stop', score: 55, decision: 'blocked', source: 'computed', message: r.errorMessage }]);
   assert.equal(s.verdicts.length, 1, 'the computed verdict is cached for a retry');
   assert.match(f.jqls.at(-1), new RegExp(`^assignee = "${BOT.accountId}"`), 'clearance anchored on the agent’s own assignments');

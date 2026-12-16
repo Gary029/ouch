@@ -9,13 +9,27 @@
 export const PROTECTABLE_TYPES = ['decision', 'customer', 'incident', 'goal'];
 export const REACH_RANGE = [0, 3];
 export const GUARD_RANGE = [1, 4];
+/** Daily blast budget: most agent changes (distinct work items) touching one service per day; 0 means no limit. */
+export const SERVICE_BUDGET_RANGE = [0, 100];
+/** Daily blast budget: most high-risk items (customer, incident, decision, goal) one agent's changes may reach per day; 0 means no limit. */
+export const HIGH_RISK_BUDGET_RANGE = [0, 500];
 /** The scope name of the default for all projects. */
 export const DEFAULT_SCOPE = '*';
 
-/** Built-in defaults: identical to graphSource.defaultClearance. */
-export const BUILT_IN = Object.freeze({ reach: 1, guardHops: 2, denyTypes: Object.freeze([...PROTECTABLE_TYPES]) });
-/** Used when the saved settings cannot be read: the tightest values, so a storage fault never widens a clearance. */
-export const STRICTEST = Object.freeze({ reach: 0, guardHops: 4, denyTypes: Object.freeze([...PROTECTABLE_TYPES]) });
+/**
+ * Built-in defaults: the clearance is identical to graphSource.defaultClearance, the hub cap is off (engine v2,
+ * so the demo numbers never move) and the daily budget is 5 agent changes per service and 20 high-risk items per agent.
+ */
+export const BUILT_IN = Object.freeze({
+  reach: 1, guardHops: 2, denyTypes: Object.freeze([...PROTECTABLE_TYPES]), hubCap: false, maxServiceChanges: 5, maxHighRisk: 20,
+});
+/**
+ * Used when the saved settings cannot be read: the tightest values, so a storage fault never widens a clearance
+ * or a budget. The hub cap is off: it only ever lowers a score.
+ */
+export const STRICTEST = Object.freeze({
+  reach: 0, guardHops: 4, denyTypes: Object.freeze([...PROTECTABLE_TYPES]), hubCap: false, maxServiceChanges: 1, maxHighRisk: 1,
+});
 
 // Jira project keys: a capital letter, then capitals, digits or underscores, 2 to 10 characters in all.
 const PROJECT_RE = /^[A-Z][A-Z0-9_]{1,9}$/;
@@ -47,8 +61,10 @@ function intIn(v, [lo, hi], name) {
 }
 
 /**
- * Checks settings sent from the admin page. Returns { reach, guardHops, denyTypes } (types in a fixed order,
- * no duplicates) or throws with a message that can be shown to the admin.
+ * Checks settings sent from the admin page. Returns { reach, guardHops, denyTypes, hubCap, maxServiceChanges,
+ * maxHighRisk } (types in a fixed order, no duplicates) or throws with a message that can be shown to the admin.
+ * hubCap, maxServiceChanges and maxHighRisk are optional (pages and rows saved before they existed): a missing
+ * one takes its built-in value. A value that is present must be valid; nothing is coerced.
  */
 export function validateSettings(input = {}) {
   if (!input || typeof input !== 'object') throw new Error('Settings are missing');
@@ -59,11 +75,15 @@ export function validateSettings(input = {}) {
   for (const t of input.denyTypes) {
     if (!PROTECTABLE_TYPES.includes(t)) throw new Error(`Unknown item type: ${String(t).slice(0, 20)}`);
   }
-  return { reach, guardHops, denyTypes: PROTECTABLE_TYPES.filter((t) => input.denyTypes.includes(t)) };
+  const hubCap = input.hubCap == null ? BUILT_IN.hubCap : input.hubCap;
+  if (typeof hubCap !== 'boolean') throw new Error('Hub cap must be on or off');
+  const maxServiceChanges = input.maxServiceChanges == null ? BUILT_IN.maxServiceChanges : intIn(input.maxServiceChanges, SERVICE_BUDGET_RANGE, 'Agent changes per service per day');
+  const maxHighRisk = input.maxHighRisk == null ? BUILT_IN.maxHighRisk : intIn(input.maxHighRisk, HIGH_RISK_BUDGET_RANGE, 'High-risk items per agent per day');
+  return { reach, guardHops, denyTypes: PROTECTABLE_TYPES.filter((t) => input.denyTypes.includes(t)), hubCap, maxServiceChanges, maxHighRisk };
 }
 
 const list = (types) => (types.length ? `protects ${types.join(', ')}` : 'protects no item types');
-const values = (s) => `reach ${s.reach}, guard ${s.guardHops} ${s.guardHops === 1 ? 'hop' : 'hops'}, ${list(s.denyTypes)}`;
+const values = (s) => `reach ${s.reach}, guard ${s.guardHops} ${s.guardHops === 1 ? 'hop' : 'hops'}, ${list(s.denyTypes)}${s.hubCap ? ', big components count less' : ''}`;
 
 /**
  * Which settings apply, in one line, for the clearance block of every verdict:
@@ -79,7 +99,10 @@ export function describeSettings(s) {
 }
 
 function resolved(scope, projectKey, v) {
-  const s = { scope, projectKey, reach: v.reach, guardHops: v.guardHops, denyTypes: [...v.denyTypes] };
+  const s = {
+    scope, projectKey, reach: v.reach, guardHops: v.guardHops, denyTypes: [...v.denyTypes],
+    hubCap: v.hubCap === true, maxServiceChanges: v.maxServiceChanges ?? BUILT_IN.maxServiceChanges, maxHighRisk: v.maxHighRisk ?? BUILT_IN.maxHighRisk,
+  };
   return { ...s, text: describeSettings(s) };
 }
 
@@ -118,6 +141,9 @@ export function settingsReader(store, { log = () => {} } = {}) {
     }
   };
 }
+
+/** The daily blast budget from resolved settings (0 = no limit). */
+export const budgetFields = (s) => ({ maxServiceChanges: s?.maxServiceChanges ?? BUILT_IN.maxServiceChanges, maxHighRisk: s?.maxHighRisk ?? BUILT_IN.maxHighRisk });
 
 /** The engine's clearance fields from resolved settings. */
 export const clearanceFields = (s) => ({ reach: s.reach, guardHops: s.guardHops, denyTypes: [...s.denyTypes] });

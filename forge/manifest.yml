@@ -54,6 +54,13 @@ modules:
             The Jira work item the agent was asked to do, for example PAY-301. The agent's clearance is anchored
             on it. Leave it out to anchor on the open work items assigned to the calling user; if there are none,
             every change is outside clearance.
+        onBehalfOf:
+          title: Acting for
+          type: string
+          required: false
+          description: >-
+            If this agent acts for another AI agent, that agent's task work item key (for example PAY-2) or its
+            Atlassian account id. The clearance becomes the overlap of both clearances: delegation only narrows.
     - key: context-pack
       name: Get a context pack
       function: act-context
@@ -75,6 +82,13 @@ modules:
             The Jira work item the agent was asked to do, for example PAY-301. The agent's clearance is anchored
             on it. Leave it out to anchor on the open work items assigned to the calling user; if there are none,
             every change is outside clearance.
+        onBehalfOf:
+          title: Acting for
+          type: string
+          required: false
+          description: >-
+            If this agent acts for another AI agent, that agent's task work item key (for example PAY-2) or its
+            Atlassian account id. The clearance becomes the overlap of both clearances: delegation only narrows.
     - key: explain-path
       name: Explain a blast radius path
       function: act-explain
@@ -115,6 +129,13 @@ modules:
             The Jira work item the agent was asked to do, for example PAY-301. The agent's clearance is anchored
             on it. Leave it out to anchor on the open work items assigned to the calling user; if there are none,
             every change is outside clearance.
+        onBehalfOf:
+          title: Acting for
+          type: string
+          required: false
+          description: >-
+            If this agent acts for another AI agent, that agent's task work item key (for example PAY-2) or its
+            Atlassian account id. The clearance becomes the overlap of both clearances: delegation only narrows.
     - key: context-pack-mcp
       name: Get a context pack (MCP)
       function: act-context-mcp
@@ -136,6 +157,13 @@ modules:
             The Jira work item the agent was asked to do, for example PAY-301. The agent's clearance is anchored
             on it. Leave it out to anchor on the open work items assigned to the calling user; if there are none,
             every change is outside clearance.
+        onBehalfOf:
+          title: Acting for
+          type: string
+          required: false
+          description: >-
+            If this agent acts for another AI agent, that agent's task work item key (for example PAY-2) or its
+            Atlassian account id. The clearance becomes the overlap of both clearances: delegation only narrows.
     - key: explain-path-mcp
       name: Explain a blast radius path (MCP)
       function: act-explain

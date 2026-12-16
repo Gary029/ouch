@@ -421,7 +421,7 @@ test('settings: the page saves valid settings with who and when, and refuses bad
   assert.equal(s.text, 'project PAY settings: reach 1, guard 2 hops, protects decision, customer');
   await saveSettings(req({ scope: '*', reach: 2, guardHops: 3, denyTypes: ['goal'] }), deps);
   const after = await getSettings(req(), deps);
-  assert.deepEqual(after.projects, [{ scope: 'PAY', reach: 1, guardHops: 2, denyTypes: ['decision', 'customer'], updatedBy: ADMIN, updatedAtMs: T0 }]);
+  assert.deepEqual(after.projects, [{ scope: 'PAY', reach: 1, guardHops: 2, denyTypes: ['decision', 'customer'], hubCap: false, maxServiceChanges: 5, maxHighRisk: 20, updatedBy: ADMIN, updatedAtMs: T0 }]);
   assert.equal(after.default.reach, 2);
   assert.deepEqual(await removeSettings(req({ scope: 'PAY' }), deps), { ok: true, scope: 'PAY' });
   assert.equal((await getSettings(req(), deps)).projects.length, 0);

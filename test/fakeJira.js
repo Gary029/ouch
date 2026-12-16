@@ -52,6 +52,11 @@ export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy', current
       const label = /labels = ([\w-]+)/.exec(body.jql)?.[1];
       return { issues: [...issues.values()].filter((i) => i.fields.labels.includes(label)).map((i) => ({ key: i.key, fields: i.fields })) };
     }
+    // Workflow statuses (the validator reads the category of the target status): 11 To Do, 21 In Progress, 31 Done.
+    if (method === 'GET' && (m = /^\/rest\/api\/3\/status\/(\d+)$/.exec(p))) {
+      const key = { 11: 'new', 21: 'indeterminate', 31: 'done' }[m[1]];
+      return key ? { id: m[1], statusCategory: { key } } : fail(404);
+    }
     if (method === 'POST' && p === '/rest/api/3/issue/bulk') {
       return {
         issues: body.issueUpdates.map(({ fields }) => {
@@ -81,5 +86,5 @@ export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy', current
     }
     throw new Error(`fake jira: unhandled ${method} ${path}`);
   };
-  return { jira, issues, calls, jqls, created, projectProps, writes: () => calls.filter((c) => !c.startsWith('GET ') && !c.startsWith('POST /rest/api/3/search/jql')), setAssignee(key, assignee) { issues.get(key).fields.assignee = assignee; }, setStatus(key, name) { issues.get(key).fields.status = { name }; } };
+  return { jira, issues, calls, jqls, created, projectProps, writes: () => calls.filter((c) => !c.startsWith('GET ') && !c.startsWith('POST /rest/api/3/search/jql')), setAssignee(key, assignee) { issues.get(key).fields.assignee = assignee; }, setStatus(key, name) { issues.get(key).fields.status = { name }; }, setProperty(key, value) { const i = issues.get(key); i.properties.ouch = { ...(i.properties.ouch || {}), ...value }; } };
 }

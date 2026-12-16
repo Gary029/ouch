@@ -32,8 +32,9 @@ function memStore(saved = {}) {
 
 test('settings: reach, guard distance and types are checked on the server', () => {
   const ok = { reach: 1, guardHops: 2, denyTypes: ['customer', 'decision'] };
-  assert.deepEqual(validateSettings(ok), { reach: 1, guardHops: 2, denyTypes: ['decision', 'customer'] }, 'fixed order');
-  assert.deepEqual(validateSettings({ reach: '3', guardHops: '4', denyTypes: [] }), { reach: 3, guardHops: 4, denyTypes: [] });
+  const later = { hubCap: false, maxServiceChanges: 5, maxHighRisk: 20 }; // fields added later: built-in when missing
+  assert.deepEqual(validateSettings(ok), { reach: 1, guardHops: 2, denyTypes: ['decision', 'customer'], ...later }, 'fixed order');
+  assert.deepEqual(validateSettings({ reach: '3', guardHops: '4', denyTypes: [] }), { reach: 3, guardHops: 4, denyTypes: [], ...later });
   for (const reach of [9, -1, 4, 1.5, '2abc', '', null, true, '1e0', NaN]) {
     assert.throws(() => validateSettings({ ...ok, reach }), /Reach must be a whole number from 0 to 3/, String(reach));
   }

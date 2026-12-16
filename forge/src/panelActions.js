@@ -9,6 +9,8 @@
 import { validKey } from './graphSource.js';
 import { resolveActor, clearanceFor, runAssessment } from './assessment.js';
 import { OVERRIDE_LABEL } from './validator.js';
+import { reviewerOf } from './handoff.js';
+import { projectOf } from './settings.js';
 
 export const PANEL_MODULE = 'ouch-panel';
 export { OVERRIDE_LABEL };
@@ -43,20 +45,9 @@ function panelKey(context) {
   }
 }
 
-/**
- * The person who knows the riskiest hit best, as { id, label, accountId }: the next expert of a single point
- * inside the radius, otherwise the closest person in the radius. Same rule as the panel's "Hand to" line.
- * accountId is set only for real Jira users (graph ids "user:<accountId>"); demo people have none.
- */
-export function reviewerOf({ graph, result, extras }) {
-  const inRadius = new Set(result.hits.map((h) => h.id));
-  const sp = (extras.singlePoints || []).find((s) => s.sole.some((x) => inRadius.has(x.id)) && s.next);
-  const pick = sp ? sp.next : result.hits.filter((h) => h.type === 'person').sort((a, b) => a.hops - b.hops)[0];
-  if (!pick) return null;
-  const id = String(pick.id);
-  if (graph.node(id)?.type === 'agent') return null;
-  return { id, label: pick.label || graph.node(id)?.label || 'a teammate', accountId: id.startsWith('user:') ? id.slice(5) : null };
-}
+// The reviewer rule (next expert of a single point in the radius, else the closest person) lives in handoff.js,
+// shared with the handoff block of a stopped verdict.
+export { reviewerOf };
 
 /** One-line ADF comment: "@Name, could you review this before it ships? Ouch: stopped, risk 55/100. <reason>." */
 export function reviewComment(reviewer, result) {
@@ -77,7 +68,8 @@ export async function askReview({ payload, context } = {}, jira, { settingsFor, 
   try {
     const actor = resolveActor({ via: 'panel', actorKind: payload?.actorKind === 'agent' ? 'agent' : 'human' });
     const clearance = actor.kind === 'agent' ? await clearanceFor(jira, 'panel', { issueKey: key, settingsFor }) : null;
-    const out = await runAssessment(jira, key, { actor, clearance, pausedFor });
+    const settings = actor.kind === 'human' && settingsFor ? await settingsFor(projectOf(key)) : null;
+    const out = await runAssessment(jira, key, { actor, clearance, settings, pausedFor });
     if (seen.error) throw seen.error;
     if (out.result.verdict === 'pass') return { ok: false, error: 'This change is safe to go, so there is nothing to review.' };
     const reviewer = reviewerOf(out);
