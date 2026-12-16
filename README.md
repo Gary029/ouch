@@ -152,7 +152,7 @@ For the handoff, the panel asks Teamwork Graph, as the signed-in user, who was a
 - **Data-free realtime.** Pings carry no issue data.
 - **Keys and counts only.** The guard's messages and the automatic comment carry work item keys and counts by type. No summaries, no names.
 - **Bounded.** The graph read stops at 6 levels and 80 items (4 and 40 in the validator), the walk at 4 hops and 200 nodes per hop.
-- **Runs on Atlassian.** No web triggers, no remote back ends, no egress. `forge eligibility` reported the 5.x major version eligible. RUNS_ON_ATLASSIAN_RECHECK: the Teamwork Graph scopes make a new major version; run `forge eligibility` again after deploy.
+- **Runs on Atlassian.** No web triggers, no remote back ends, no egress. `forge eligibility` reports version 6.0.0, with the Teamwork Graph scopes, eligible.
 - **Scopes.** `read:jira-work`; `write:jira-work` (comments, labels, demo items, properties); `manage:jira-project` and `manage:jira-configuration` (creating the demo project); `storage:app`; `read:graph:user:atlassian`, `read:graph:issue:jira`, `read:graph:team:atlassian` (Teamwork Graph, granted by an org admin).
 
 ## What we measured

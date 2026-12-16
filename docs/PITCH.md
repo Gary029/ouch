@@ -7,7 +7,7 @@ Bonus tracks:
 - **Rovo agents.** A Rovo agent (`rovo:agent`), the `safe-change` skill (`rovo:skill`) and three actions.
 - **MCP.** A `rovo:mcp` server with three tools for Claude Code, Cursor and other clients. Every MCP call is checked as an AI agent.
 - **Teamwork Graph.** The handoff ("who should take this") uses the curated queries `atlassianUserWorkItems` and `atlassianUserInTeams`, as the signed-in user, with a 2 s fallback to Jira. Tested against a fake client; not yet verified on a live site.
-- **Runs on Atlassian.** No web triggers, remote back ends or egress. `forge eligibility` reported the 5.x major version eligible. RUNS_ON_ATLASSIAN_RECHECK: re-run after deploying the Teamwork Graph scopes.
+- **Runs on Atlassian.** No web triggers, remote back ends or egress. `forge eligibility` reports version 6.0.0 eligible.
 
 Links: video VIDEO_URL_TODO, install INSTALL_LINK_TODO, code https://github.com/Gary029/ouch
 

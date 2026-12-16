@@ -17,7 +17,7 @@ Deadline: 23 Dec 2026 03:00 GMT+7 (22 Dec 12:00 PT). Updated 16 Dec 2026.
 ## Left
 
 - [ ] Confirm the exact refusal, comment and approval strings after the security fix lands; update README, PITCH and VIDEO-SCRIPT where marked.
-- [ ] Deploy, upgrade the install, have an org admin grant the Teamwork Graph scopes, re-run `forge eligibility` (RUNS_ON_ATLASSIAN_RECHECK in README and PITCH).
+- [x] Deployed 6.0.0, upgraded the install, `forge eligibility` reports it eligible.
 - [ ] Live checks: a Rovo agent's own transition is refused by the validator; Rovo chat; MCP from Claude Code; Teamwork Graph handoff.
 - [ ] Replace docs/img/panel.png with a current screenshot.
 - [ ] Record the video (docs/VIDEO-SCRIPT.md), upload, replace VIDEO_URL_TODO.
