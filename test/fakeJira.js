@@ -2,7 +2,17 @@
 // project: 'legacy' (PAY made by the old seed: demo name, no owner property; the default), 'ouch' (owner property set),
 // 'foreign' (someone else's PAY), 'hidden' (a PAY the caller cannot see: GET 404, create 400) or 'none'.
 // currentUser: the account id JQL currentUser() stands for (the caller of a user-context request).
-export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy', currentUser = 'me' } = {}) {
+// linkTypes: the site's issue link types (GET /issueLinkType); default Jira Cloud's built-in four. null: the read fails.
+// linkSource: which field of POST /issueLink names the link's source (the item the outward text is said of):
+// 'outwardIssue' (Atlassian's docs and KB) or 'inwardIssue' (the reversal some clients report). The seed checks.
+export const CLOUD_LINK_TYPES = [
+  { id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' },
+  { id: '10001', name: 'Cloners', inward: 'is cloned by', outward: 'clones' },
+  { id: '10002', name: 'Duplicate', inward: 'is duplicated by', outward: 'duplicates' },
+  { id: '10003', name: 'Relates', inward: 'relates to', outward: 'relates to' },
+];
+export const INCIDENT_LINK_TYPE = { id: '10004', name: 'Problem/Incident', inward: 'is caused by', outward: 'causes' };
+export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy', currentUser = 'me', linkTypes = CLOUD_LINK_TYPES, linkSource = 'outwardIssue' } = {}) {
   const fail = (status) => { throw new Error(`Jira request failed (${status})`); };
   const project = {
     key: 'PAY', id: '10000', name: kind === 'foreign' ? 'Payments' : 'Payments (Ouch demo)',
@@ -13,6 +23,7 @@ export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy', current
   const created = [];
   const issues = new Map();
   let seq = 0;
+  let linkSeq = 0;
   const calls = [];
   const jqls = [];
   const jira = async (path, { method = 'GET', body } = {}) => {
@@ -61,18 +72,32 @@ export function fakeJira({ accountTypeOf = {}, project: kind = 'legacy', current
       return {
         issues: body.issueUpdates.map(({ fields }) => {
           const key = `PAY-${++seq}`;
-          issues.set(key, { key, fields: { ...fields, issuelinks: [], subtasks: [], status: { name: 'To Do' } }, properties: {} });
+          issues.set(key, { id: String(10000 + seq), key, fields: { ...fields, issuelinks: [], subtasks: [], status: { name: 'To Do' } }, properties: {} });
           return { key };
         }),
         errors: [],
       };
     }
+    if (method === 'GET' && p === '/rest/api/3/issueLinkType') return linkTypes ? { issueLinkTypes: structuredClone(linkTypes) } : fail(500);
     if (method === 'POST' && p === '/rest/api/3/issueLink') {
-      const a = issues.get(body.inwardIssue.key);
-      const b = issues.get(body.outwardIssue.key);
-      a.fields.issuelinks.push({ outwardIssue: { key: b.key } });
-      b.fields.issuelinks.push({ inwardIssue: { key: a.key } });
+      const type = (linkTypes || CLOUD_LINK_TYPES).find((t) => t.name === body.type?.name || t.id === body.type?.id);
+      if (!type) fail(404);
+      const other = linkSource === 'outwardIssue' ? 'inwardIssue' : 'outwardIssue';
+      const src = issues.get(body[linkSource].key);
+      const dst = issues.get(body[other].key);
+      const id = String(++linkSeq);
+      src.fields.issuelinks.push({ id, type: { ...type }, outwardIssue: { key: dst.key } });
+      dst.fields.issuelinks.push({ id, type: { ...type }, inwardIssue: { key: src.key } });
       return {};
+    }
+    if (method === 'DELETE' && (m = /^\/rest\/api\/3\/issueLink\/(\d+)$/.exec(p))) {
+      let hit = false;
+      for (const i of issues.values()) {
+        const before = i.fields.issuelinks.length;
+        i.fields.issuelinks = i.fields.issuelinks.filter((l) => l.id !== m[1]);
+        hit ||= i.fields.issuelinks.length < before;
+      }
+      return hit ? {} : fail(404);
     }
     if ((m = /^\/rest\/api\/3\/issue\/([\w-]+)\/properties\/ouch$/.exec(p)) && method === 'PUT') {
       issues.get(m[1]).properties.ouch = body;

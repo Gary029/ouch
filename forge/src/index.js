@@ -12,7 +12,8 @@ import { validateTransition, stopReason } from './validator.js';
 import { settingsReader, projectOf } from './settings.js';
 import { MIGRATIONS } from './migrations.js';
 import { laneDesk, collisionReason } from './lanes.js';
-import { handoffSentence } from './handoff.js';
+import { handoffSentence, reviewerOf } from './handoff.js';
+import { teamworkPick, applyPick } from './teamwork.js';
 import { chainText } from './delegation.js';
 import { listActivity, setPause, getSettings, saveSettings, removeSettings, pausedFrom, PAUSED_MESSAGE } from './activity.js';
 
@@ -25,6 +26,15 @@ export { agentClearance, validKey, resolveActor, clearanceFor, runAssessment };
 // shows a work item the caller cannot open. The app identity is used only for the assignment trigger's walker.
 const asUser = (path, opts) => request(api.asUser(), path, opts);
 const jira = (path, opts) => request(api.asApp(), path, opts);
+
+// Teamwork Graph (Preview), as the signed-in user only: @forge/api offers requestTeamworkGraph on asUser() and not
+// on asApp(). Returns the parsed JSON; teamwork.js treats a GraphQL `errors` array as a failure.
+async function twgAsUser(query, variables, operationName) {
+  const res = await api.asUser().requestTeamworkGraph(query, variables, operationName);
+  const text = await res.text();
+  if (!res.ok) throw new Error(`Teamwork Graph request failed (${res.status})`);
+  return text ? JSON.parse(text) : {};
+}
 
 async function request(client, path, { method = 'GET', body } = {}) {
   const res = await withRetry(() => client.requestJira(assumeTrustedRoute(path), {
@@ -207,10 +217,14 @@ resolver.define('assess', async ({ payload, context }) => {
   // The agent view is a what-if for the agent assigned the item: paused if that agent is paused.
   const out = await runAssessment(asUser, key, { actor, clearance, settings, lanes, pausedFor: pausedOrNot });
   await recordVerdict(key, actor.kind, out.result, { via: 'panel', clearance });
-  return {
+  const base = {
     issueKey: key, graph: serialiseGraph(out.graph, out.result, sharedNodeIds(out)), ...summary(out),
     singlePoints: out.extras.singlePoints, breakdown: out.result.breakdown,
   };
+  if (out.result.verdict === 'pass') return base;
+  // Who to hand it to: Teamwork Graph when it answers within 2 s, else the pick Ouch made from Jira (teamwork.js).
+  const pick = await teamworkPick({ twg: twgAsUser, graph: out.graph, result: out.result, issueKey: key, jiraPick: reviewerOf(out) });
+  return applyPick(base, pick);
 });
 
 // Panel actions: ask the next expert to review, and a person's ouch-approved for an agent's item. Run as the user.

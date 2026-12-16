@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { fakeJira } from './fakeJira.js';
+import { fakeJira, CLOUD_LINK_TYPES } from './fakeJira.js';
 import { memLaneStore, memBudget, recorder } from './memStores.js';
 import { seedDemo } from '../forge/src/seed.js';
 import { Graph } from '../engine/index.js';
@@ -31,9 +31,13 @@ const TO_DO = '11';
 const IN_PROGRESS = '21';
 const DONE = '31';
 
+// The live demo site was seeded before links had a direction: every link is Relates. These scenarios (and the
+// video) are pinned on it; a reseeded site (Blocks for dependencies) is pinned separately below.
+const LIVE_SITE = CLOUD_LINK_TYPES.filter((t) => t.name === 'Relates');
+
 /** The seeded demo with `updated` stamps and a changelog (for ouch-approved), as the validator reads them. */
-async function site() {
-  const f = fakeJira({ currentUser: PERSON.accountId });
+async function site({ linkTypes = LIVE_SITE } = {}) {
+  const f = fakeJira({ currentUser: PERSON.accountId, linkTypes });
   await seedDemo(f.jira, {});
   for (const i of f.issues.values()) i.fields.updated = '2026-12-16T09:00:00.000+0700'; // T0 - 1 h
   const changelog = new Map();
@@ -150,6 +154,19 @@ test('demo: agent B on PAY-5 collides with agent A holding PAY-2 (shared Payment
   assert.deepEqual(reg.store.events.map((e) => [e.kind, e.issueKey, e.otherIssue ?? null]), [['opened', 'PAY-2', null], ['opened', 'PAY-5', null], ['collision', 'PAY-5', 'PAY-2']]);
   assert.ok(reg.rt.sent.some((p) => p.channel === channelOf('PAY-2')) && reg.rt.sent.some((p) => p.channel === channelOf('PAY-5')));
   for (const p of reg.rt.sent) assert.deepEqual(p.payload, { phase: 'lanes' }, 'no issue data in realtime payloads');
+});
+
+test('demo, reseeded with Blocks links: a change to Notifications no longer reaches Payments API, so B only shares PAY-5 with A', async () => {
+  const f = await site({ linkTypes: CLOUD_LINK_TYPES });
+  const reg = registry();
+  await assign(f, reg, 'PAY-2', A);
+  reg.clock.t = T0 + HOUR;
+  const out = await assign(f, reg, 'PAY-5', B);
+  const s = summary(out);
+  assert.equal(s.score, 3, 'Notifications depends on Payments API: impact does not flow back up (34 on the Relates site)');
+  assert.ok(!s.collision.shared.includes('PAY-3') && !s.collision.shared.includes('PAY-4'));
+  assert.deepEqual(s.collision.shared, ['PAY-5']);
+  assert.equal(s.verdict, 'stop', 'A’s lane still holds Notifications (Payments API reaches it), a service: stop');
 });
 
 test('demo: the second agent’s guarded transition is blocked with the shared items, the holding item and how to proceed', async () => {

@@ -3,7 +3,7 @@
 //
 // Conventions (written by the seed, and usable by any team):
 //   label ouch-type-<type>    node type: decision, incident, customer, goal, service, code (default: work)
-//   issue links               edges between work items
+//   issue links               edges between work items, typed and directed by linkEdge() (see LINK_TABLE)
 //   property "ouch"           { version } on decisions,
 //                             { builtOn: { key, version } } on items planned against a decision,
 //                             { path: [keys] } on incidents (the path that broke),
@@ -58,7 +58,7 @@ export async function buildGraph(jira, rootKey, { maxDepth = 6, maxIssues = 80 }
 
   for (const iss of issues.values()) {
     const props = iss.properties?.ouch || {};
-    g.addNode({ id: iss.key, type: typeOf(iss), label: `${iss.key} ${iss.fields.summary}`, attrs: { version: props.version, status: iss.fields.status?.name } });
+    g.addNode({ id: iss.key, type: typeOf(iss), label: `${iss.key} ${iss.fields.summary}`, attrs: { version: props.version, status: iss.fields.status?.name, ...(iss.id ? { issueId: String(iss.id) } : {}) } });
   }
   const actor = (id, label, type) => {
     if (!g.nodes.has(id)) g.addNode({ id, type, label });
@@ -67,16 +67,21 @@ export async function buildGraph(jira, rootKey, { maxDepth = 6, maxIssues = 80 }
   for (const iss of issues.values()) {
     const f = iss.fields;
     const props = iss.properties?.ouch || {};
-    for (const k of linkedKeys(iss)) if (issues.has(k)) edge(iss.key, k, 'linked');
+    for (const l of f.issuelinks || []) {
+      const e = linkEdge(iss.key, l);
+      if (e && issues.has(e.from) && issues.has(e.to)) edge(e.from, e.to, e.type);
+    }
+    for (const k of structuralKeys(iss)) if (issues.has(k)) edge(iss.key, k, 'linked');
     if (f.assignee) {
       const kind = f.assignee.accountType === 'app' ? 'agent' : 'person';
       edge(iss.key, actor(`user:${f.assignee.accountId}`, f.assignee.displayName, kind), 'worked_on');
     }
     for (const p of props.people || []) edge(iss.key, actor(`demo:${p.id}`, p.label, p.type || 'person'), p.type === 'team' ? 'member_of' : 'worked_on');
     if (props.builtOn && issues.has(props.builtOn.key)) {
-      // built_on replaces a plain link between the same two items
-      seenEdge.delete(pairKey(iss.key, props.builtOn.key, 'linked'));
-      g.edges = g.edges.filter((e) => !(e.type === 'linked' && pairKey(e.from, e.to, 'linked') === pairKey(iss.key, props.builtOn.key, 'linked')));
+      // built_on replaces a Jira link (of any type) between the same two items
+      const pair = pairKey(iss.key, props.builtOn.key, '');
+      for (const t of LINK_EDGE_TYPES) seenEdge.delete(pairKey(iss.key, props.builtOn.key, t));
+      g.edges = g.edges.filter((e) => !(LINK_EDGE_TYPES.has(e.type) && pairKey(e.from, e.to, '') === pair));
       rebuildAdjacency(g);
       edge(iss.key, props.builtOn.key, 'built_on', { version: props.builtOn.version });
     }
@@ -84,6 +89,59 @@ export async function buildGraph(jira, rootKey, { maxDepth = 6, maxIssues = 80 }
   }
   // demo people who belong to a team: link people that share the same team entry
   return { graph: g, incidents, issues: [...issues.keys()] };
+}
+
+/**
+ * Jira issue link -> Ouch edge. Read from one end's `issuelinks` entry: an entry with `outwardIssue` reads
+ * "this item <type.outward> that item"; with `inwardIssue`, "this item <type.inward> that item". The link's
+ * source is the item the outward text is said of. The text decides first (any site's own link types), then the
+ * type name of Jira's built-in types. Ouch edge types:
+ *   depends_on  from the consumer to the provider; impact flows provider -> consumer only (engine canFlow)
+ *   caused      from the cause to what it caused (incident, bug)
+ *   duplicates, clones, linked   no direction for impact (walked both ways)
+ * See LINK_TABLE for the table in the docs.
+ */
+export const LINK_TABLE = [
+  { name: 'Blocks', outward: 'blocks', inward: 'is blocked by', edge: 'depends_on', impact: 'A blocks B: B depends on A, a change to A can impact B (not the reverse)' },
+  { name: '(any) depends on / is depended on by, requires / is required by', outward: 'depends on', inward: 'is depended on by', edge: 'depends_on', impact: 'A depends on B: a change to B can impact A (not the reverse)' },
+  { name: 'Problem/Incident', outward: 'causes', inward: 'is caused by', edge: 'caused', impact: 'A causes B: links the cause A to the incident or bug B; walked both ways' },
+  { name: 'Duplicate', outward: 'duplicates', inward: 'is duplicated by', edge: 'duplicates', impact: 'the same problem twice: walked both ways' },
+  { name: 'Cloners', outward: 'clones', inward: 'is cloned by', edge: 'clones', impact: 'a copy: walked both ways' },
+  { name: 'Relates and any other type', outward: 'relates to', inward: 'relates to', edge: 'linked', impact: 'no direction: walked both ways' },
+];
+/** Edge types an issue link can become. */
+export const LINK_EDGE_TYPES = new Set(['depends_on', 'caused', 'duplicates', 'clones', 'linked']);
+
+const DEPENDS = /^(depends on|requires|is blocked by|needs)$/i;
+const PROVIDES = /^(blocks|is depended on by|is required by|is needed by|is a dependency of)$/i;
+const CAUSES = /^causes$/i;
+const IS_CAUSED = /^is caused by$/i;
+
+/** One issuelinks entry of item `self` -> { from, to, type } or null. */
+export function linkEdge(self, link) {
+  const other = (link?.outwardIssue || link?.inwardIssue)?.key;
+  if (!other) return null;
+  const t = link.type || {};
+  const outward = String(t.outward ?? '').trim();
+  const inward = String(t.inward ?? '').trim();
+  const name = String(t.name ?? '').trim().toLowerCase();
+  // source: the item the outward text is said of
+  const [source, dest] = link.outwardIssue ? [self, other] : [other, self];
+  if (DEPENDS.test(outward) || PROVIDES.test(inward)) return { from: source, to: dest, type: 'depends_on' };
+  if (PROVIDES.test(outward) || DEPENDS.test(inward) || name === 'blocks') return { from: dest, to: source, type: 'depends_on' };
+  if (CAUSES.test(outward) || name === 'problem/incident') return { from: source, to: dest, type: 'caused' };
+  if (IS_CAUSED.test(outward)) return { from: dest, to: source, type: 'caused' };
+  if (name === 'duplicate' || /^duplicates$/i.test(outward)) return { from: source, to: dest, type: 'duplicates' };
+  if (name === 'cloners' || /^clones$/i.test(outward)) return { from: source, to: dest, type: 'clones' };
+  return { from: self, to: other, type: 'linked' };
+}
+
+function structuralKeys(iss) {
+  const f = iss.fields;
+  const out = [];
+  if (f.parent) out.push(f.parent.key);
+  for (const s of f.subtasks || []) out.push(s.key);
+  return out.filter(Boolean);
 }
 
 function linkedKeys(iss) {

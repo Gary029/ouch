@@ -62,16 +62,16 @@ export const weightOf = (n, weights = WEIGHTS) => (n ? weights[n.type] ?? 1 : 0)
  * May impact move from u to v along this edge?
  *  - from code: to anything (its service, other code, the end points around it)
  *  - from a service: not back down into code or work items (a sibling file is not broken by a change)
- *  - service to service along depends_on: only from the provider (edge.to) to the consumer (edge.from).
- *    Any other edge type between services (for example a plain Jira link) is treated as undirected.
+ *  - along depends_on, between any two nodes: only from the provider (edge.to) to the consumer (edge.from).
+ *    On a live site a Jira "Blocks" link becomes depends_on (forge/src/graphSource.js linkEdge), so this also
+ *    holds between work items when they are conduits. Any other edge type (for example a plain Jira
+ *    "Relates" link) is treated as undirected.
  */
 function canFlow(graph, u, v, edge) {
   const a = graph.node(u).type;
   const b = graph.node(v).type;
-  if (a === 'service') {
-    if (b === 'code' || b === 'work') return false;
-    if (b === 'service' && edge.type === 'depends_on') return edge.to === u;
-  }
+  if (a === 'service' && (b === 'code' || b === 'work')) return false;
+  if (edge.type === 'depends_on') return edge.to === u;
   return true;
 }
 

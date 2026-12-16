@@ -285,6 +285,11 @@ permissions:
     - manage:jira-project
     - manage:jira-configuration
     - storage:app
+    # Teamwork Graph (Preview), read as the signed-in user in the panel: who recently worked on what a change
+    # reaches, and their teams (forge/src/teamwork.js). A declined scope only leaves rows out.
+    - read:graph:user:atlassian
+    - read:graph:issue:jira
+    - read:graph:team:atlassian
   content:
     styles:
       - unsafe-inline

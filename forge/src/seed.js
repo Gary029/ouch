@@ -2,7 +2,11 @@
 // Writes only into a project Ouch created: the project carries the property ouch-demo = { createdBy: 'ouch' }.
 // Idempotent: a completion marker (project property ouch-demo-complete) is written last, with the created keys;
 // pass reset to delete those issues and recreate them.
+// Links keep their direction: demo depends_on edges become a dependency link type the site has ("Blocks" on
+// every Jira Cloud site unless an admin removed it), caused edges "Problem/Incident" where it exists, everything
+// else "Relates". graphSource.js linkEdge reads them back (see LINK_TABLE there).
 import demo from './demoWorkspace.js';
+import { linkEdge } from './graphSource.js';
 
 const ACTORS = new Set(['person', 'agent', 'team']);
 export const DEMO_PROJECT_NAME = 'Payments (Ouch demo)';
@@ -104,7 +108,9 @@ export async function seedDemo(jira, { projectKey = 'PAY', reset = false, lead }
 
   const props = new Map([...keyOf.keys()].map((id) => [id, {}]));
   for (const n of artifacts) if (n.attrs?.version) props.get(n.id).version = n.attrs.version;
+  const plan = await linkPlan(jira);
   const linkCalls = [];
+  const directed = [];
   for (const e of demo.edges) {
     const a = demo.nodes.find((n) => n.id === e.from);
     const b = demo.nodes.find((n) => n.id === e.to);
@@ -112,21 +118,87 @@ export async function seedDemo(jira, { projectKey = 'PAY', reset = false, lead }
     else if (ACTORS.has(b.type) && !ACTORS.has(a.type)) addPerson(props.get(a.id), b);
     else if (!ACTORS.has(a.type) && !ACTORS.has(b.type)) {
       if (e.type === 'built_on') props.get(e.from).builtOn = { key: keyOf.get(e.to), version: e.attrs.version };
-      linkCalls.push(() => jira(`/rest/api/3/issueLink`, {
-        method: 'POST',
-        body: { type: { name: 'Relates' }, inwardIssue: { key: keyOf.get(e.from) }, outwardIssue: { key: keyOf.get(e.to) } },
-      }));
+      const how = plan[e.type];
+      const from = keyOf.get(e.from);
+      const to = keyOf.get(e.to);
+      if (how) {
+        // source: the item the type's outward text is said of
+        const [source, dest] = how.sourceIsFrom ? [from, to] : [to, from];
+        directed.push({ name: how.name, source, dest });
+      } else {
+        linkCalls.push(() => postLink(jira, 'Relates', from, to, 'outwardIssue'));
+      }
     }
   }
+  // Which POST field names the source is checked on the first directed link (read back from the source item),
+  // so the direction is right whichever way the site reads the request.
+  let sourceField = 'outwardIssue';
+  if (directed.length) sourceField = await firstDirected(jira, directed[0]);
+  for (const d of directed.slice(1)) linkCalls.push(() => postLink(jira, d.name, d.source, d.dest, sourceField));
   await pool(linkCalls, POOL, (call) => call());
-  const links = linkCalls.length;
+  const links = linkCalls.length + (directed.length ? 1 : 0);
   for (const inc of demo.incidents) props.get(inc.id).path = inc.path.map((id) => keyOf.get(id));
   await pool([...props].filter(([, p]) => Object.keys(p).length), POOL,
     ([id, p]) => jira(`/rest/api/3/issue/${keyOf.get(id)}/properties/ouch`, { method: 'PUT', body: p }));
   const keys = Object.fromEntries(keyOf);
-  await setProp(jira, project.key, DONE_PROP, { keys });
-  return { project: project.key, created: keyOf.size, links, keys };
+  await setProp(jira, project.key, DONE_PROP, { keys, linkTypes: plan.used });
+  return { project: project.key, created: keyOf.size, links, keys, linkTypes: plan.used, ...(plan.note ? { note: plan.note } : {}) };
 }
+
+const postLink = (jira, name, source, dest, sourceField) => jira(`/rest/api/3/issueLink`, {
+  method: 'POST',
+  body: { type: { name }, [sourceField]: { key: source }, [sourceField === 'outwardIssue' ? 'inwardIssue' : 'outwardIssue']: { key: dest } },
+});
+
+/** Posts the first directed link, reads it back from its source, and fixes it if the site read the fields the other way. Returns the source field. */
+async function firstDirected(jira, { name, source, dest }) {
+  await postLink(jira, name, source, dest, 'outwardIssue');
+  const iss = await jira(`/rest/api/3/issue/${encodeURIComponent(source)}?fields=issuelinks`);
+  const mine = (iss.fields?.issuelinks || []).filter((l) => l.type?.name === name);
+  if (mine.some((l) => l.outwardIssue?.key === dest)) return 'outwardIssue';
+  const flipped = mine.find((l) => l.inwardIssue?.key === dest);
+  if (!flipped) return 'outwardIssue'; // not readable back: keep Atlassian's documented reading
+  await jira(`/rest/api/3/issueLink/${encodeURIComponent(flipped.id)}`, { method: 'DELETE' });
+  await postLink(jira, name, source, dest, 'inwardIssue');
+  return 'inwardIssue';
+}
+
+/**
+ * The link type for each directed demo edge type, from the site's link types (GET /issueLinkType):
+ *   depends_on (consumer -> provider): a type whose text reads "depends on" (or "is depended on by"), else "Blocks"
+ *   caused (cause -> incident): a type whose outward text reads "causes" ("Problem/Incident")
+ * Each entry is { name, sourceIsFrom }: whether the demo edge's `from` is the link's source. Missing types fall
+ * back to Relates (no direction), with a note. `used` names the type per edge type.
+ */
+export async function linkPlan(jira) {
+  let types = null;
+  try {
+    types = (await jira('/rest/api/3/issueLinkType')).issueLinkTypes || [];
+  } catch {
+    types = null;
+  }
+  const read = (t, from, to) => linkEdge(from, { type: t, outwardIssue: { key: to } });
+  const plan = { used: { depends_on: 'Relates', caused: 'Relates' } };
+  const notes = [];
+  // depends_on: prefer a dedicated dependency type over Blocks, Blocks over nothing
+  const dep = (types || [])
+    .map((t) => ({ t, e: read(t, 'A', 'B') }))
+    .filter(({ e }) => e.type === 'depends_on')
+    .sort((x, y) => rank(x.t) - rank(y.t))[0];
+  if (dep) {
+    plan.depends_on = { name: dep.t.name, sourceIsFrom: dep.e.from === 'A' };
+    plan.used.depends_on = dep.t.name;
+  } else notes.push('no dependency link type (for example Blocks) on this site');
+  const cause = (types || []).map((t) => ({ t, e: read(t, 'A', 'B') })).find(({ e }) => e.type === 'caused');
+  if (cause) {
+    plan.caused = { name: cause.t.name, sourceIsFrom: cause.e.from === 'A' };
+    plan.used.caused = cause.t.name;
+  }
+  if (types == null) notes.splice(0, notes.length, 'the site’s link types could not be read');
+  if (notes.length) plan.note = `${notes[0]}: dependencies were linked with Relates, which has no direction, so impact is walked both ways`;
+  return plan;
+}
+const rank = (t) => (/depend/i.test(`${t.name} ${t.outward} ${t.inward}`) ? 0 : t.name === 'Blocks' ? 1 : 2);
 
 // Keys of a complete demo found by search (one issue per artifact, by summary, and every link present), else null.
 function completeDemo(found) {
