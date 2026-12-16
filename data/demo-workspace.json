@@ -16,12 +16,15 @@
     { "id": "sup", "type": "customer", "label": "14 open customer tickets" },
     { "id": "goal-uptime", "type": "goal", "label": "Checkout uptime 99.95%" },
     { "id": "goal-q1", "type": "goal", "label": "Q1 campaign" },
-    { "id": "dec-retries", "type": "decision", "label": "Decision: retries max 3", "attrs": { "version": 5 } },
-    { "id": "pay301", "type": "work", "label": "PAY-301 retry backoff" },
+    { "id": "dec-retries", "type": "decision", "label": "Decision: retries max 3", "attrs": { "version": 5 },
+      "description": "Team decision written after INC-212, the March outage. Payment retries stay at 3, with randomized exponential backoff. Owner: Budi. Demo data for Ouch (fictional)." },
+    { "id": "pay301", "type": "work", "label": "Raise payment retries to 10", "formerly": ["PAY-301 retry backoff"],
+      "description": "Demo data for Ouch (fictional). An AI coding agent picked this up to raise payment retries from 3 to 10." },
     { "id": "pay305", "type": "work", "label": "PAY-305 alert tuning" },
     { "id": "runbook", "type": "page", "label": "Payments runbook" },
     { "id": "team-pay", "type": "team", "label": "Payments team" },
-    { "id": "team-search", "type": "team", "label": "Search team" }
+    { "id": "team-search", "type": "team", "label": "Search team" },
+    { "id": "typo", "type": "work", "label": "Fix typo in receipt email" }
   ],
   "edges": [
     { "from": "pr418", "to": "retry", "type": "changes" },
@@ -43,6 +46,7 @@
     { "from": "budi", "to": "pay305", "type": "worked_on" },
     { "from": "budi", "to": "payments-api", "type": "worked_on" },
     { "from": "agent-code", "to": "pr418", "type": "worked_on" },
+    { "from": "budi", "to": "typo", "type": "worked_on" },
     { "from": "sarah", "to": "team-pay", "type": "member_of" },
     { "from": "budi", "to": "team-pay", "type": "member_of" },
     { "from": "agent-triage", "to": "sup", "type": "handles" },

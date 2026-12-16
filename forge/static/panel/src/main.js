@@ -6,13 +6,38 @@ view.theme?.enable?.().catch?.(() => {});
 
 const $ = (id) => document.getElementById(id);
 const HIGH = new Set(['customer', 'incident', 'decision', 'goal']);
-const TITLE = { stop: 'Stop', warn: 'Check', pass: 'Go' };
+const KNOWN = new Set(['stop', 'warn', 'pass']);
+// The verdict's title, in plain words: who it is for and what to do. Ouch only ever blocks AI agents; for a person a
+// Stop is advice.
+function titleOf(d, { agent, approved }) {
+  if (agent && (d.paused || (d.reasons || []).some((r) => /^Ouch: this agent is paused by an admin/.test(String(r))))) return 'This agent is paused';
+  if (agent && approved && (d.verdict === 'stop' || d.verdict === 'warn')) return `Approved by ${approvalState.approvedBy || 'a person'}`;
+  if (d.verdict === 'stop') return agent ? 'Needs a person’s OK first' : 'Talk to someone before you change this';
+  if (d.verdict === 'warn') return 'Worth a second look';
+  if (d.verdict === 'pass') return 'Good to go';
+  return 'Ouch checked this change';
+}
+// The risk lozenge says Ouch's call for the view being shown, from the verdict (not from score bands, so an agent's
+// Stop always reads stronger than a person's Check on the same item): go Low (green), check Medium (yellow), stop
+// High (red), as bold ADS lozenges. The score and its parts are in Details.
+const RISK_TIP = 'Ouch’s call for this view. The risk score and what makes it up are in Details.';
+const RISK = { pass: ['Low risk', 'success'], warn: ['Medium risk', 'warning'], stop: ['High risk', 'danger'] };
+// ADS-style status glyphs (error, warning, success, information) for the section messages, 24px, currentColor.
+const ICON = {
+  error: '<path fill="currentColor" d="M13.4 3.8a1.6 1.6 0 0 0-2.8 0L2.7 17.6A1.6 1.6 0 0 0 4.1 20h15.8a1.6 1.6 0 0 0 1.4-2.4zM12 8a1 1 0 0 1 1 1v4.5a1 1 0 1 1-2 0V9a1 1 0 0 1 1-1m0 8.2a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4"/>',
+  warning: '<path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m0 4.5a1 1 0 0 1 1 1V13a1 1 0 1 1-2 0V7.5a1 1 0 0 1 1-1m0 9.3a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4"/>',
+  success: '<path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m4.7 7.2-5.4 6a1 1 0 0 1-1.5 0l-2.6-2.8a1 1 0 1 1 1.5-1.4l1.8 2 4.7-5.2a1 1 0 0 1 1.5 1.4"/>',
+  information: '<path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m0 5.3a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4M13 11v6a1 1 0 1 1-2 0v-6a1 1 0 1 1 2 0"/>',
+};
+const icon = (kind) => `<svg class="sm-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICON[kind]}</svg>`;
+/** An ADS SectionMessage: icon, optional 14px title, body. cls: extra classes (kept for tests and styling). */
+const sectionMessage = (kind, { title = '', body = '', cls = '' } = {}) => `<div class="sm ${kind}${cls ? ` ${cls}` : ''}">${icon(kind)}<div class="sm-body">${title ? `<b class="sm-title">${title}</b>` : ''}${body}</div></div>`;
 const REASONS_SHOWN = 3;
 // Forge's consent error: rethrown by call() so the bridge can show its consent prompt; the panel says so plainly.
 const NEEDS_AUTH = 'NEEDS_AUTHENTICATION_ERR';
-const CONSENT = 'Ouch needs your permission. Allow access when Jira asks, then try again.';
+const CONSENT = 'Ouch needs your OK to read this work item. Allow access when Jira asks, then try again.';
 const isConsent = (e) => e?.name === NEEDS_AUTH || e?.message === NEEDS_AUTH;
-const GENERIC = 'Ouch could not read the result. Try again.';
+const GENERIC = 'Ouch couldn’t read the result. Try again.';
 async function call(name, payload) {
   try {
     return await invoke(name, payload);
@@ -136,47 +161,46 @@ function mergeReasons(d) {
   return out;
 }
 
-// One plain sentence that leads the verdict, built from the strongest reasons. The coloured title right above
-// it already says Stop / Check, so the sentence does not repeat it.
+// Each reason in everyday words, for the verdict's bullets. Display only: the engine's strings stay as they are
+// (the validator, the activity log and the tests read them). No "hops", no "clearance", no percentages.
+const away = (n) => (n === 1 ? '1 link away' : `${num.format(n)} links away`);
+const TYPE_WORD = { incident: 'past incident', work: 'work item', code: 'code change', decision: 'team decision' };
+const typeWord = (t) => TYPE_WORD[t] ?? t ?? 'item';
+function plainReason(r) {
+  const t = String(r.text ?? '');
+  const name = shortName(r.name, r.type);
+  if (r.kind === 0) {
+    const m = /^Outside clearance:\s*(.*)$/.exec(t);
+    const rest = m ? m[1] : t;
+    if (/^no assignment found/i.test(rest)) return 'No work is assigned to this AI agent, so any change is outside its work';
+    const far = /^(.+?) is outside the agent's assignment: not within (\d+) hops? of (.+)$/.exec(rest);
+    if (far) return `This isn’t part of the agent’s work: it’s more than ${away(Number(far[2]))} from ${far[3]}`;
+    if (name && r.type) return `Linked to the ${typeWord(r.type)} “${name}”${r.hops != null ? ` (${away(r.hops)})` : ''}, which is outside the agent’s work`;
+    return `Outside the agent’s work: ${rest.replace(/\s+in (\d[\d,]*) hops?(?:\(s\))?/g, (_, n) => `, ${away(toNum(n))}`)}`;
+  }
+  if (r.kind === 1) {
+    const inc = String(r.name ?? '');
+    const key = /^([A-Z][A-Z0-9_]{0,9}-\d+)\s+(.+)$/.exec(inc);
+    const other = /same service, another file/.test(t) ? ', in the same service' : '';
+    return key ? `Same route as the ${key[2]} (${key[1]})${other}` : `Same route as ${inc || 'a past incident'}${other}`;
+  }
+  if (r.kind === 2) {
+    const where = r.hops != null ? ` (${away(r.hops)})` : '';
+    if (r.type === 'customer' && /^\d/.test(name)) return `Can affect ${name}${where}`;
+    return `Can affect the ${typeWord(r.type)} “${name}”${where}`;
+  }
+  // Another AI agent working on the same things (lanes.js collisionReason / overlapReason).
+  const lane = /^(?:For information: )?[Oo]verlaps (.+) with the lane held by (.+?) on ([A-Z][A-Z0-9_]{0,9}-\d+)(.*)$/.exec(t);
+  if (lane) return `${lane[2]} is already working on ${lane[1]} (${lane[3]})${/approved/.test(lane[4]) ? ', and a person approved sharing it' : ''}`;
+  if (/^Ouch: this agent is paused by an admin/.test(t)) return 'A Jira admin paused this AI agent';
+  return t.replace(/\s+in (\d[\d,]*) hops?/g, (_, n) => `, ${away(toNum(n))}`).replace(/\s+through (\d[\d,]*) hops?/g, (_, n) => `, ${away(toNum(n))}`);
+}
+
 const shortName = (name, type) => {
   let s = String(name ?? '').replace(/^[A-Z][A-Z0-9_]{0,9}-\d+\s+/, '');
   if (type) s = s.replace(new RegExp(`^${type}:\\s*`, 'i'), '');
   return s.length > 40 ? s.slice(0, 39) + '…' : s;
 };
-function phrase(r) {
-  const name = shortName(r.name, r.type);
-  if (r.kind === 1) return /^[A-Z][A-Z0-9_]{0,9}-\d+/.test(String(r.name)) ? `the path of past incident ${String(r.name).split(/\s+/)[0]}` : 'a past incident’s path';
-  if (r.kind !== 0 && r.kind !== 2) return null;
-  if (!name) return null;
-  const away = r.kind === 0 && r.hops != null ? ` ${count(r.hops, 'hop')} away` : '';
-  if (r.type === 'customer' && /^\d/.test(name)) return `${name}${away}`;
-  if (r.type === 'customer') return `customer "${name}"${away}`;
-  return `the ${r.type || 'item'} "${name}"${away}`;
-}
-function leadSentence(d, merged) {
-  const kind = (typeof d.actor === 'string' ? d.actor : d.actor?.kind) || actorKind;
-  const agent = kind === 'agent';
-  if (agent && d.paused) return 'An admin paused the AI agent on this item, so Ouch stops its changes.';
-  const outside = (d.reasons || []).some((r) => String(r).startsWith('Outside clearance:')) && !(d.breach?.path?.length > 1);
-  const parts = [];
-  // The lane line is folded in here: another AI agent's lane this change would reach (not once a person approved sharing it).
-  if (d.collision && !d.collision.approved && agent) parts.push(`another AI agent's lane on ${keyText(d, d.collision.with?.itemKey)}`);
-  else if (!d.collision && d.lanes?.overlapping?.length) parts.push(`another AI agent's lane on ${keyText(d, otherLane(d)?.itemKey)}`);
-  if (outside) parts.push('work outside its assignment');
-  for (const r of merged) {
-    if (parts.length >= 2) break;
-    const p = phrase(r);
-    if (p && !parts.includes(p)) parts.push(p);
-  }
-  if (!parts.length) {
-    const total = Object.values(d.hitCounts || {}).reduce((a, c) => a + (c > 0 ? c : 0), 0);
-    if (!total) return '';
-    parts.push(count(total, 'item'));
-  }
-  const what = parts.join(' and ');
-  return agent ? `An AI agent changing this would reach ${what}.` : `This change reaches ${what}.`;
-}
-
 // ---------- lanes: another AI agent working on the same part of the graph ----------
 const KEYISH = /^([A-Z][A-Z0-9_]{0,9}-\d+)\b/;
 const nodeOf = (d, id) => (d.graph?.nodes || []).find((n) => String(n.id) === String(id));
@@ -207,49 +231,50 @@ function laneLine(d) {
   const hold = d.lanes?.holding || null;
   const c = d.collision || null;
   if (!hold && !over.length && !c) return '';
-  const agentName = (a) => a?.name || 'another AI agent';
+  const agentName = (a) => a?.name || 'Another AI agent';
   if (c || (!hold && over.length)) {
     const o = otherLane(d);
     const item = keyText(d, c?.with?.itemKey ?? o?.itemKey);
     const since = hhmm(o?.heldSince ?? c?.heldSince);
     const shared = listNames(d, c?.shared ?? o?.shared);
     const others = over.length - 1;
-    return `Lane held by ${agentName(o?.agent)} on ${item}${since}.${shared ? ` Shared: ${shared}.` : ''}${others > 0 ? ` ${others === 1 ? '1 more lane overlaps' : `${num.format(others)} more lanes overlap`}.` : ''}${c?.approved ? ' A person approved sharing this lane.' : ''}`;
+    return `${agentName(o?.agent)} is working on ${item}${since}.${shared ? ` Both touch ${shared}.` : ''}${others > 0 ? ` ${others === 1 ? '1 more AI agent overlaps' : `${num.format(others)} more AI agents overlap`}.` : ''}${c?.approved ? ' A person approved sharing this work.' : ''}`;
   }
-  const mine = `This item holds the lane${hold.agent?.name ? ` for ${hold.agent.name}` : ''}${hhmm(hold.since)}.`;
+  const mine = `${hold.agent?.name || 'An AI agent'} is working on this item${hhmm(hold.since)}.`;
   if (!over.length) return mine;
   const o = over[0];
-  return `${mine} ${agentName(o.agent)} on ${keyText(d, o.itemKey)} overlaps it${o.shared?.length ? ` on ${listNames(d, o.shared)}` : ''}${over.length > 1 ? `, and ${num.format(over.length - 1)} more` : ''}.`;
+  return `${mine} ${agentName(o.agent)} on ${keyText(d, o.itemKey)} also touches ${o.shared?.length ? listNames(d, o.shared) : 'some of it'}${over.length > 1 ? `, and ${num.format(over.length - 1)} more` : ''}.`;
 }
 const isLaneReason = (t) => /^(For information: overlaps|Overlaps) /.test(String(t));
 function delegationLine(d) {
   const g = d.delegation;
   if (!g) return '';
-  if (g.rejected) return { text: `Delegation refused: ${String(g.rejected).replace(/\.$/, '')}.`, bad: true };
+  if (g.rejected) return { text: `Ouch couldn’t confirm who this AI agent works for: ${String(g.rejected).replace(/\.$/, '').replace(/outside clearance/g, 'outside its work')}.`, bad: true };
   const parts = String(g.text || '').split(' acting for ');
   if (parts.length < 2) return '';
   const n = parts.length;
-  return { text: `Acting for ${parts.slice(1).join(', acting for ')}: clearance narrowed to ${n === 2 ? 'both' : `all ${num.format(n)}`}.`, bad: false };
+  return { text: `Working for ${parts.slice(1).join(', working for ')}, so it may only change what ${n === 2 ? 'both' : `all ${num.format(n)}`} may change.`, bad: false };
 }
 
 // Optional context from the resolver: who the change was assessed as, and what an agent's clearance is
 // anchored on. Accepts actor as { kind, reason } or as a kind string with assessedAs, and clearance.basis
 // as prose or as a source code. Shown only for agent checks; a person's verdict stays as it was.
 const BASIS = { task: 'the agent’s task', assignee: 'assigned to the agent', caller: 'assigned to you' };
+const noJargon = (t) => String(t).replace(/outside clearance/g, 'outside its work').replace(/clearance anchored on (\d+) items?/g, 'working on $1 items');
 function whoLine(d) {
   const kind = typeof d.actor === 'string' ? d.actor : d.actor?.kind;
   const c = d.clearance && typeof d.clearance === 'object' ? d.clearance : null;
   if (kind !== 'agent' && !c) return '';
-  const head = kind === 'agent' ? 'Agent check' : kind === 'human' ? 'Person check' : 'Check';
+  const head = kind === 'agent' ? 'Checked as an AI agent' : kind === 'human' ? 'Checked as a person' : 'Checked';
   if (!c) {
     const why = String(d.actor?.reason ?? d.assessedAs ?? '').replace(/^[^:]*:\s*/, '');
-    return why ? `${head} (${why})` : head;
+    return why ? `${head} (${noJargon(why)})` : head;
   }
   const anchors = Array.isArray(c.anchors) ? c.anchors.filter((x) => x != null && x !== '').map(String) : [];
-  if (!anchors.length) return `${head}: ${c.note || 'no assigned work found, so every change is outside clearance'}`;
+  if (!anchors.length) return `${head}: ${noJargon(c.note || 'no work is assigned to it, so every change is outside its work')}`;
   const list = anchors.length > 3 ? `${anchors.slice(0, 3).join(', ')} and ${num.format(anchors.length - 3)} more` : anchors.join(', ');
   const basis = c.basis ? BASIS[c.basis] ?? String(c.basis) : '';
-  return `${head}, clearance anchored on ${list}${basis ? ` (${basis})` : ''}`;
+  return `${head} working on ${list}${basis ? ` (${basis})` : ''}`;
 }
 
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -262,19 +287,7 @@ let timers = [];
 let seq = 0;
 let drawnWidth = 0;
 
-function clearStamp() {
-  document.querySelectorAll('.stamp').forEach((s) => s.remove());
-}
-function showStamp() {
-  clearStamp();
-  const s = document.createElement('div');
-  s.className = 'stamp';
-  s.setAttribute('aria-hidden', 'true'); // the verdict box already says "Stopped"
-  s.textContent = 'Stopped';
-  $('viz').appendChild(s);
-}
-
-const v3 = webglAvailable() ? mount3d($('gl'), $('labels'), { onStop: showStamp }) : null;
+const v3 = webglAvailable() ? mount3d($('gl'), $('labels')) : null;
 window.__ouch3d = v3; // read by the UI tests (probe)
 
 function showViz(on) {
@@ -282,27 +295,36 @@ function showViz(on) {
   if (on && !v3) $('g').removeAttribute('hidden');
   else $('g').setAttribute('hidden', '');
   $('replay').hidden = !on;
-  if (on) $('empty').hidden = true;
+  $('legend').hidden = !on;
 }
 
-// Nothing linked reaches anything Ouch guards: a short note instead of a 3D box with one lonely node. The demo link
-// shows only when the resolver says which work item the demo data made (demoKey); the hint tells admins where to load it.
+// The one-line legend under the stage: what the colours and the thick line mean.
+function legend(d) {
+  const path = storyPath(d);
+  const agent = actorKind === 'agent';
+  const tone = d.verdict === 'stop' ? '' : ' amber';
+  $('legend').innerHTML = `<span><i class="k-item" aria-hidden="true"></i>This work item</span><span><i class="k-reach" aria-hidden="true"></i>What it’s linked to</span>${path ? `<span><i class="k-path${tone}" aria-hidden="true"></i>${agent ? 'The link an AI agent would cross' : 'The riskiest link'}</span>` : ''}`;
+}
+
+// Nothing linked reaches anything Ouch guards: one information section message in place of the verdict and the
+// 3D box (never a lone node in an empty box). The demo link shows only when the resolver says which work item the
+// demo data made (demoKey); the hint tells admins where to load it.
 function showEmpty(d) {
-  const box = $('empty');
-  const demo = str(d.demoKey) ?? str(d.demo?.key) ?? str(d.demo?.epicenter);
+  const box = $('verdict');
+  const demo = demoKeyOf(d);
   const here = keyText(d, d.issueKey);
   const link = demo && KEYISH.test(demo) && demo !== here && router?.navigate;
   const admin = pauseInfo.admin && router?.navigate;
-  box.innerHTML = `<p class="emptytitle">Nothing linked to this work item reaches anything Ouch guards.</p>
+  box.className = 'verdict';
+  box.innerHTML = `<div class="sm information" id="empty">${icon('information')}<div class="sm-body"><div class="vt"><b class="word emptytitle">Nothing guarded is linked to this work item</b></div>
+    <p>No decisions, past incidents, customers or goals are linked here, so there’s nothing to check.</p>
     ${link ? `<p><button type="button" class="link inline" id="demolink">See Ouch on the demo item</button><span class="muted"> (${esc(demo)})</span></p>` : ''}
-    <p class="muted emptyhint">${admin ? 'Jira admins can load demo data in <button type="button" class="link inline" id="getstarted">Ouch: get started</button>.' : 'Jira admins can load demo data in Ouch: get started.'}</p>`;
+    <p class="muted emptyhint">${admin ? 'Jira admins can load demo data in <button type="button" class="link inline" id="getstarted">Ouch: get started</button>.' : 'Jira admins can load demo data in Ouch: get started.'}</p></div></div>`;
   $('demolink')?.addEventListener('click', () => router.navigate(`/browse/${encodeURIComponent(demo)}`)?.catch?.(() => {}));
   $('getstarted')?.addEventListener('click', () => router.navigate({ target: 'module', moduleKey: 'ouch-admin' })?.catch?.(() => {}));
-  box.hidden = false;
-  $('stage').hidden = true;
-  $('g').setAttribute('hidden', '');
-  $('replay').hidden = true;
+  showViz(false);
 }
+const demoKeyOf = (d) => str(d?.demoKey) ?? str(d?.demo?.key) ?? str(d?.demo?.epicenter);
 
 // 2D fallback: epicentre in the middle, one ring per hop, unreached nodes on the outer ring.
 // Below this width (Jira's issue view with its right sidebar is about 340px) the panel labels only the
@@ -385,7 +407,6 @@ function layout(nodes, w, h, key) {
 function draw(data) {
   timers.forEach(clearTimeout);
   timers = [];
-  clearStamp();
   const svg = $('g');
   const w = svg.clientWidth || 600;
   drawnWidth = w;
@@ -393,7 +414,8 @@ function draw(data) {
     svg.innerHTML = '';
     return;
   }
-  const h = Math.max(300, Math.min(520, Math.round(w * 0.75)));
+  // The same calm height as the 3D stage: the verdict and the actions stay above the fold in Jira's sidebar.
+  const h = w < NARROW ? 260 : 300;
   svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
   svg.setAttribute('height', h);
   const key = data.issueKey;
@@ -407,7 +429,8 @@ function draw(data) {
   for (const id of path) labelled.add(String(id));
   const maxChars = narrow ? 24 : 40;
   const pathEdge = new Set(path.slice(1).flatMap((b, i) => [`${path[i]}\n${b}`, `${b}\n${path[i]}`]));
-  let html = rings.map((r) => `<circle class="ring" cx="${cx}" cy="${cy}" r="${r}"/>`).join('');
+  // No unlabelled rings: geometry nobody can read is ornament.
+  let html = '';
   html += data.graph.edges
     .filter((e) => pos[e.from] && pos[e.to])
     .map((e) => `<line data-a="${esc(e.from)}" data-b="${esc(e.to)}"${pathEdge.has(`${e.from}\n${e.to}`) ? ' data-breach="1"' : ''} x1="${pos[e.from][0]}" y1="${pos[e.from][1]}" x2="${pos[e.to][0]}" y2="${pos[e.to][1]}"/>`)
@@ -452,7 +475,7 @@ function draw(data) {
   const endHop = path.length ? Math.max(1, path.length - 1) : order[order.length - 1] ?? 0;
   timers.push(setTimeout(() => {
     svg.querySelectorAll('line[data-breach]').forEach((l) => l.classList.add('breach'));
-    if (data.verdict === 'stop') showStamp();
+    if (path.length > 1) svg.querySelector(`.n[data-id="${CSS.escape(String(path[path.length - 1]))}"]`)?.classList.add('target');
   }, reduce ? 0 : endHop * 450 + 150));
 }
 
@@ -467,23 +490,29 @@ function lightHop(svg, nodes, isEpicenter) {
 
 function verdict(d) {
   const box = $('verdict');
-  const known = Object.hasOwn(TITLE, d.verdict);
+  const known = KNOWN.has(d.verdict);
   const merged = mergeReasons(d);
   const lane = laneLine(d);
-  // The lead sentence already names another agent's lane; the lane's own reason lines would repeat it.
-  const reasons = merged.map((r) => r.text).filter((t) => !(lane && isLaneReason(t)));
-  const lead = known && d.verdict !== 'pass' ? leadSentence(d, merged) : '';
+  const agent = actorKind === 'agent';
+  const approved = agent && approvalState.approved && (approvalState.assignedToAgent || agent);
+  // Each reason once, in everyday words. No lead sentence: it only repeated the bullets.
+  const reasons = merged.map((r) => ({ raw: r.text, text: plainReason(r) }));
   const shown = reasons.slice(0, REASONS_SHOWN);
   const total = Object.values(d.hitCounts || {}).reduce((a, c) => a + (c > 0 ? c : 0), 0);
+  const kind = !known ? 'information' : approved && d.verdict !== 'pass' ? 'success' : d.verdict === 'stop' ? 'error' : d.verdict === 'warn' ? 'warning' : 'success';
+  const risk = RISK[d.verdict] ?? null;
   box.className = known ? `verdict ${d.verdict}` : 'verdict';
-  box.innerHTML = `<div class="vt"><b class="word">${known ? TITLE[d.verdict] : 'Risk checked'}</b>${Number.isFinite(d.score) ? `<span class="score">Risk ${num.format(d.score)}/100</span>` : ''}</div>
-    ${lead ? `<p class="lead">${esc(lead)}</p>` : ''}
-    ${shown.length ? `<ul>${shown.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : total || nothingReached(d) ? '' : '<p class="muted none">Nothing else depends on this work item.</p>'}`;
-  details(d, { lane, rest: reasons.slice(REASONS_SHOWN) });
+  box.innerHTML = sectionMessage(kind, {
+    body: `<div class="vt"><b class="word">${esc(titleOf(d, { agent, approved }))}</b>${risk ? `<span class="lozenge score ${risk[1]}" title="${esc(RISK_TIP)}">${risk[0]}</span>` : ''}</div>
+    ${shown.length ? `<ul>${shown.map((r) => `<li>${esc(r.text)}</li>`).join('')}</ul>` : total || nothingReached(d) ? '' : '<p class="muted none">Nothing else depends on this work item.</p>'}`,
+  });
+  details(d, { lane, rest: reasons.slice(REASONS_SHOWN).map((r) => r.text) });
 }
 
-// Everything that is not the verdict: who it was checked as, lanes, delegation, counts, the rest of the reasons,
-// the reviewer's source, an AI agent that could take it, and the score breakdown. Behind one "Details".
+// Everything that is not the verdict: who it was checked as, other AI agents on the same things, who the agent works
+// for, what is linked, the rest of the reasons, why this reviewer, an AI agent that could take it, and the risk
+// score with its parts. Behind one "Details".
+const SCORE_PART = [['base', 'links'], ['incidents', 'past incident'], ['breach', 'outside the agent’s work']];
 function details(d, { lane = '', rest = [] } = {}) {
   const info = $('info');
   if (!d) {
@@ -491,21 +520,22 @@ function details(d, { lane = '', rest = [] } = {}) {
     $('foot').textContent = '';
     return;
   }
-  const counts = Object.entries(d.hitCounts || {})
+  const types = Object.entries(d.hitCounts || {})
     .filter(([, c]) => c > 0)
     .sort(([a], [b]) => HIGH.has(b) - HIGH.has(a))
-    .map(([t, c]) => `<span class="c">${esc(count(c, t))}</span>`)
-    .join(' · ');
+    .map(([t, c]) => `<span class="c">${esc(count(c, t))}</span>`);
+  const counts = types.length ? `Linked: ${types.slice(0, 4).join(', ')}${types.length > 4 ? `, +${num.format(types.length - 4)} more` : ''}` : '';
   const who = whoLine(d);
   const dele = delegationLine(d);
   const risky = d.verdict === 'warn' || d.verdict === 'stop';
-  const src = risky && d.handTo ? SOURCE_TEXT[d.teamwork?.source] : null;
+  const srcText = risky && d.handTo ? SOURCE_TEXT[d.teamwork?.source] : null;
+  const src = srcText ? srcText(String(d.handTo)) : null;
   const ag = d.verdict === 'stop' ? d.handoff?.agent : null;
   let agent = '';
   if (ag) {
     const k = keyText(d, ag.itemKey);
     const link = KEYISH.test(k) && router?.navigate;
-    agent = `<p class="alt">An AI agent cleared for this change: ${link ? `<button type="button" class="keylink" id="handagent">${esc(k)}</button>` : esc(k)}${ag.name ? ` (${esc(ag.name)})` : ''}</p>`;
+    agent = `<p class="alt">${ag.name ? esc(ag.name) : 'An AI agent'} on ${link ? `<button type="button" class="keylink" id="handagent">${esc(k)}</button>` : esc(k)} is allowed to make this change.</p>`;
   }
   const stale = d.stale?.length || 0;
   info.innerHTML = `${who ? `<p class="muted who">${esc(who)}</p>` : ''}
@@ -513,23 +543,25 @@ function details(d, { lane = '', rest = [] } = {}) {
     ${dele ? `<p class="muted dele${dele.bad ? ' bad' : ''}">${esc(dele.text)}</p>` : ''}
     ${counts ? `<p class="muted counts">${counts}</p>` : ''}
     ${rest.length ? `<ul class="rest">${rest.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
-    ${src ? `<p class="muted src">${src}</p>` : ''}
+    ${src ? `<p class="muted src">${esc(src)}</p>` : ''}
     ${agent}
     ${stale ? `<p class="hand">${stale === 1 ? '1 item is' : `${num.format(stale)} items are`} still built on an older version of this decision</p>` : ''}`;
   $('handagent')?.addEventListener('click', () => router.navigate(`/browse/${encodeURIComponent($('handagent').textContent)}`)?.catch?.(() => {}));
   const b = d.breakdown;
-  $('foot').textContent = b ? `Score: graph ${num.format(b.base)} + incident path ${num.format(b.incidents)} + clearance ${num.format(b.breach)}` : '';
+  const parts = b ? SCORE_PART.filter(([k]) => Math.round(b[k]) > 0).map(([k, w]) => `${w} ${num.format(Math.round(b[k]))}`) : [];
+  $('foot').textContent = Number.isFinite(d.score) ? `Risk score ${num.format(Math.round(d.score))} of 100${parts.length ? `: ${parts.join(' + ')}` : ''}.` : '';
 }
 
 // ---------- actions: one primary action per state ----------
-let approvalState = { approved: false, assignedToAgent: false };
+let approvalState = { approved: false, assignedToAgent: false, agentName: null, approvedBy: null };
 // The assigned AI agent's kill switch, and whether the signed-in user is a Jira admin (agentPause status).
 let pauseInfo = { admin: false, paused: false };
-let asked = null; // reviewer name once asked on this page
+let asked = null; // { who, at } once a review was asked on this page
 let busy = false;
+let menuOpen = false;
 // The action control the person last used: after a re-render, focus goes to it or its counterpart, never to body.
 let pendingFocus = null;
-const FOCUS_NEXT = { approve: ['undo', 'approve'], undo: ['approve', 'undo'], ask: ['ask'], pause: ['resume', 'pause'], resume: ['pause', 'resume'] };
+const FOCUS_NEXT = { approve: ['undo', 'approve'], undo: ['approve', 'undo'], ask: ['ask'], pause: ['resume', 'more'], resume: ['more', 'resume'] };
 function restoreFocus(id) {
   for (const c of FOCUS_NEXT[id] || [id]) {
     const el = $(c);
@@ -544,8 +576,20 @@ function say(text, bad = false) {
   m.classList.toggle('bad', bad);
 }
 
-// Where the suggested reviewer comes from (teamwork.js resolveReviewer on the backend).
-const SOURCE_TEXT = { 'teamwork-graph': 'Reviewer suggested from recent work in Teamwork Graph', jira: 'Reviewer suggested from linked work in Jira' };
+// Why this reviewer (teamwork.js resolveReviewer on the backend), with their name.
+const SOURCE_TEXT = {
+  'teamwork-graph': (who) => `${who} has worked in this area recently (from Teamwork Graph).`,
+  jira: (who) => `${who} worked on the linked work items in Jira.`,
+};
+const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+/** "just now", "2 min ago", "1 hr ago": when the review was asked. */
+function ago(ms) {
+  const m = Math.floor((Date.now() - ms) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  return `${Math.floor(m / 60)} hr ago`;
+}
+let agoTimer = 0;
 
 function actions(d) {
   const box = $('actions');
@@ -553,13 +597,19 @@ function actions(d) {
   const want = inside || pendingFocus;
   const risky = d && (d.verdict === 'warn' || d.verdict === 'stop');
   const name = d?.handTo ? String(d.handTo) : '';
-  const short = name.length > 32 ? name.slice(0, 31) + '…' : name;
+  const short = cut(name, 32);
   const assigned = approvalState.assignedToAgent;
   const forAgent = assigned || actorKind === 'agent';
   const canApprove = risky && forAgent;
   const paused = !!d && forAgent && (pauseInfo.paused || !!d.paused);
-  const tryLink = actorKind === 'agent' ? '<button type="button" class="link" id="trybtn" title="Ouch\'s own app account tries to move this to In Progress, the way an AI agent would. Your own moves are never blocked.">See what Jira does</button>' : '';
-  const ask = (label) => (asked ? '<button type="button" id="ask" disabled>Review requested</button>' : `<button type="button" id="ask"${label.primary ? ' class="primary"' : ''}>${esc(label.text)}</button>`);
+  // The approve button says whom it is for: the assigned agent by name, else any AI agent (the panel's preview).
+  const agentName = assigned && approvalState.agentName ? cut(approvalState.agentName, 28) : '';
+  const approveText = agentName ? `Approve for ${agentName}` : 'Approve for AI agents';
+  const tryLink = actorKind === 'agent' ? '<button type="button" class="link" id="trybtn" title="Ouch moves this to In Progress the way an AI agent would, so you can see what Jira does. Your own moves are never blocked.">Try it as an agent</button>' : '';
+  const ask = (primary) => (asked
+    ? `<button type="button" id="ask" class="done" disabled>Asked ${esc(cut(asked.who, 32))} · ${ago(asked.at)}</button>`
+    : `<button type="button" id="ask"${primary ? ' class="primary"' : ''}>Ask ${esc(short)} to review</button>`);
+  const more = (items) => `<span class="more"><button type="button" id="more" aria-haspopup="true" aria-expanded="${menuOpen}" aria-controls="moremenu" aria-label="More actions" title="More actions">•••</button><div class="menu" id="moremenu" role="menu"${menuOpen ? '' : ' hidden'}>${items}</div></span>`;
   const parts = [];
   if (!d) {
     // nothing to act on
@@ -569,13 +619,15 @@ function actions(d) {
   } else if (canApprove && approvalState.approved) {
     parts.push('<p class="state">Approved by you<span aria-hidden="true"> ·</span></p><button type="button" class="link" id="undo" aria-label="Undo approval">Undo</button>', tryLink);
   } else if (canApprove) {
-    parts.push('<button type="button" id="approve" class="primary">Approve for this agent</button>');
-    if (name) parts.push(ask({ text: `Ask ${short}` }));
+    parts.push(`<button type="button" id="approve" class="primary">${esc(approveText)}</button>`);
+    if (name) parts.push(ask(false));
     parts.push(tryLink);
-    if (pauseInfo.admin && assigned && d.verdict === 'stop') parts.push('<button type="button" class="link" id="pause">Pause this agent</button>');
+    // Pausing changes the agent everywhere, not just here: kept out of the main row, in the "•••" menu.
+    if (pauseInfo.admin && assigned && d.verdict === 'stop') parts.push(more('<button type="button" role="menuitem" id="pause">Pause this agent</button>'));
   } else if (risky && name) {
-    parts.push(ask({ text: `Ask ${short} to review`, primary: true }));
+    parts.push(ask(true));
   }
+  if (!parts.some((p) => p.includes('id="more"'))) menuOpen = false;
   box.innerHTML = parts.filter(Boolean).join('');
   box.hidden = !box.innerHTML;
   if (box.hidden && !busy) say('');
@@ -583,22 +635,36 @@ function actions(d) {
   $('ask')?.addEventListener('click', () => act('ask'));
   $('approve')?.addEventListener('click', () => act('approve'));
   $('undo')?.addEventListener('click', () => act('undo'));
-  $('pause')?.addEventListener('click', () => act('pause'));
+  $('pause')?.addEventListener('click', () => { menu(false); act('pause'); });
   $('resume')?.addEventListener('click', () => act('resume'));
   $('trybtn')?.addEventListener('click', () => tryMove('move'));
+  $('more')?.addEventListener('click', () => menu(!menuOpen, true));
+  $('moremenu')?.addEventListener('keydown', (e) => { if (e.key === 'Escape') { menu(false); $('more')?.focus(); } });
+  clearTimeout(agoTimer);
+  if (asked) agoTimer = setTimeout(() => last && !busy && actions(last), 30000);
   if (want && !busy) {
     restoreFocus(want);
     pendingFocus = null;
   }
   renderTry(d);
 }
+function menu(open, focusFirst = false) {
+  menuOpen = open;
+  const m = $('moremenu');
+  if (!m) return;
+  m.hidden = !open;
+  $('more')?.setAttribute('aria-expanded', String(open));
+  if (open && focusFirst) m.querySelector('[role=menuitem]')?.focus();
+}
+document.addEventListener('click', (e) => { if (menuOpen && !e.target.closest?.('.more')) menu(false); });
+document.addEventListener('keydown', (e) => { if (menuOpen && e.key === 'Escape') { menu(false); $('more')?.focus(); } });
 
-// ---------- "See what Jira does": Ouch's own app account attempts the move, so Jira's validator runs ----------
+// ---------- "Try it as an agent": Ouch's own app account attempts the move, so Jira's validator runs ----------
 let tryState = null; // { kind: 'refused' | 'moved' | 'back' | 'guard' | 'error' | 'running', message, to, steps, back, perm }
-const GUARD_MISSING = 'Jira let this move through: the Ouch rule isn’t on this workflow yet.';
-const NO_MOVE_PERMISSION = 'You need permission to transition this work item to try an AI agent move.';
+const GUARD_MISSING = 'The Ouch rule isn’t on this workflow yet';
+const NO_MOVE_PERMISSION = 'You can’t move this work item, so you can’t try an AI agent move here.';
 /** A refusal because the signed-in person may not move the item: said plainly, never as "try again". */
-const isPermission = (r) => r?.permission === true || r?.code === 'permission' || r?.reason === 'permission' || r?.status === 403 || /^You need permission\b/.test(str(r?.error) ?? '');
+const isPermission = (r) => r?.permission === true || r?.code === 'permission' || r?.reason === 'permission' || r?.status === 403 || /^(You need permission|You can['’]t move)\b/.test(str(r?.error) ?? '');
 const KEY_IN_TEXT = /\b[A-Z][A-Z0-9_]{1,9}-\d+\b/g;
 /** Text with every work item key turned into a button that opens it. */
 function withKeyLinks(text) {
@@ -616,16 +682,16 @@ function renderTry(d) {
   const box = $('tryresult');
   const r = !!d && actorKind === 'agent' ? tryState : null;
   let result = '';
-  if (r?.kind === 'refused') result = `<div class="refused"><b>Stopped</b><p>${withKeyLinks(r.message)}</p></div>`;
-  else if (r?.kind === 'moved') result = `<p class="moved">${withKeyLinks(r.message || `An AI agent's move${r.to ? ` to ${r.to}` : ''} went through: Ouch did not stop it.`)}</p><button type="button" id="moveback">Move back</button>`;
+  if (r?.kind === 'refused') result = sectionMessage('error', { cls: 'refused', title: 'Jira held the agent’s move.', body: `<p>${withKeyLinks(r.message)}</p>` });
+  else if (r?.kind === 'moved') result = sectionMessage('success', { body: `<p class="moved">${withKeyLinks(r.message || `Moved${r.to ? ` to ${r.to}` : ''}. Ouch let the AI agent through.`)}</p><button type="button" id="moveback">Move back</button>` });
   else if (r?.kind === 'back') result = `<p class="moved">Moved back${r.to ? ` to ${esc(r.to)}` : ''}.</p>`;
   else if (r?.kind === 'guard') {
     // The workflow has no Ouch rule, so Jira let the simulated AI agent through. Ouch moved it back by itself.
     const steps = r.steps?.length ? `<p class="guardhow">To turn it on:</p><ol>${r.steps.map((s) => `<li>${withKeyLinks(s)}</li>`).join('')}</ol>` : '';
     const back = r.back ? `<p class="muted">Ouch moved it back${r.to ? ` to ${esc(r.to)}` : ''}.</p>`
-      : `<p>Ouch could not move it back${r.backError ? `: ${esc(r.backError.replace(/\.$/, ''))}` : ''}.</p><button type="button" id="moveback">Move back</button>`;
-    result = `<div class="guardmiss"><b>${esc(GUARD_MISSING)}</b>${steps}${back}</div>`;
-  } else if (r?.kind === 'error') result = `<p class="tryerr${r.perm ? ' perm' : ''}">${esc(r.message)}</p>`;
+      : `<p>Ouch could not move it back: ${esc((r.backError || 'try again').replace(/\.$/, ''))}.</p><button type="button" id="moveback">Move back</button>`;
+    result = sectionMessage('warning', { cls: 'guardmiss', title: esc(GUARD_MISSING), body: `<p>Jira let the AI agent’s move through.</p>${steps}${back}` });
+  } else if (r?.kind === 'error') result = sectionMessage(r.perm ? 'information' : 'error', { body: `<p class="tryerr${r.perm ? ' perm' : ''}">${esc(r.message)}</p>` });
   else if (r?.kind === 'running') result = `<p class="muted">${esc(r.message)}</p>`;
   // A re-run re-renders the result: keep keyboard focus where it was (Move back, or a key link).
   const had = document.activeElement?.closest?.('#tryresult') ? document.activeElement : null;
@@ -652,7 +718,7 @@ async function tryMove(action) {
     const r = await call('tryAgentMove', { action });
     if (r?.ok !== true) {
       const perm = isPermission(r);
-      tryState = { kind: 'error', perm, message: str(r?.error) || (perm ? NO_MOVE_PERMISSION : 'Could not try the move. Try again.') };
+      tryState = { kind: 'error', perm, message: str(r?.error) || (perm ? NO_MOVE_PERMISSION : 'Ouch couldn’t try the move. Try again.') };
     } else if (r.guardMissing === true && action === 'move') {
       const steps = arr(r.steps).map((x) => str(x) ?? str(x?.text)).filter((x) => x && x.trim()).slice(0, 8);
       const back = r.movedBack !== false;
@@ -662,14 +728,14 @@ async function tryMove(action) {
       if (r.movedBack === true) {
         tryState = { kind: 'back', to: str(r.to) };
         rerun = true;
-      } else tryState = { kind: 'error', message: 'Could not move it back. Try again.' };
+      } else tryState = { kind: 'error', message: 'Ouch couldn’t move it back. Try again.' };
     } else if (r.refused === true) tryState = { kind: 'refused', message: str(r.message) || 'Jira refused the move.' };
     else if (r.moved === true) {
       tryState = { kind: 'moved', message: str(r.message), to: str(r.to) };
       rerun = true;
-    } else tryState = { kind: 'error', message: 'Could not try the move. Try again.' };
+    } else tryState = { kind: 'error', message: 'Ouch couldn’t try the move. Try again.' };
   } catch (e) {
-    tryState = { kind: 'error', message: e?.consent || isConsent(e) ? CONSENT : 'Could not try the move. Try again.' };
+    tryState = { kind: 'error', message: e?.consent || isConsent(e) ? CONSENT : 'Ouch couldn’t try the move. Try again.' };
   } finally {
     busy = false;
     $('actions').removeAttribute('aria-busy');
@@ -679,7 +745,7 @@ async function tryMove(action) {
   if (rerun) run({ keepMessage: true });
 }
 
-const WORKING = { ask: 'Asking for a review…', pause: 'Pausing the agent…', resume: 'Resuming the agent…' };
+const WORKING = { ask: 'Asking for a review…', pause: 'Pausing the agent…', resume: 'Turning the agent back on…' };
 async function act(what) {
   if (busy) return;
   busy = true;
@@ -692,25 +758,25 @@ async function act(what) {
     const r = what === 'ask' ? await call('askReview', { actorKind })
       : what === 'pause' || what === 'resume' ? await call('agentPause', { action: what })
         : await call('approval', { action: what });
-    if (r?.ok !== true) say(str(r?.error) || 'That did not work. Try again.', true);
+    if (r?.ok !== true) say(str(r?.error) || 'That didn’t work. Try again.', true);
     else if (what === 'ask') {
-      const who = str(r.reviewer)?.trim();
-      asked = who || true;
-      say(who ? `Asked ${who} to review.` : 'Review requested.');
+      const who = str(r.reviewer)?.trim() || (last?.handTo ? String(last.handTo) : 'the reviewer');
+      asked = { who, at: Date.now() };
+      say(`Asked ${who} in a comment on this work item.`);
     } else if (what === 'pause' || what === 'resume') {
       pauseInfo = { ...pauseInfo, paused: r.paused === true };
       tryState = null;
-      say(r.paused === true ? 'Agent paused. It cannot move work items until an admin resumes it.' : 'Agent resumed.');
+      say(r.paused === true ? 'Agent paused. It can’t move work items until an admin turns it back on.' : 'Agent resumed.');
       rerun = true;
     } else {
-      approvalState = { ...approvalState, approved: what === 'approve' };
+      approvalState = { ...approvalState, approved: what === 'approve', approvedBy: what === 'approve' ? 'you' : null };
       // A refusal (or a move) from before the approval no longer describes what an agent can do.
       tryState = null;
-      say(what === 'approve' ? 'Approved. An AI agent can now move this item.' : 'Approval removed. An AI agent needs a person’s approval again.');
+      say(what === 'approve' ? 'Approved. An AI agent can now move this item.' : 'Approval removed. An AI agent needs a person’s OK again.');
       rerun = true;
     }
   } catch (e) {
-    say(e?.consent || isConsent(e) ? CONSENT : 'That did not work. Try again.', true);
+    say(e?.consent || isConsent(e) ? CONSENT : 'That didn’t work. Try again.', true);
   } finally {
     busy = false;
     $('actions').removeAttribute('aria-busy');
@@ -724,9 +790,26 @@ function footer() {
 }
 $('allact').addEventListener('click', () => router.navigate({ target: 'module', moduleKey: 'ouch-activity' })?.catch?.(() => {}));
 
+// "View as: Person | AI agent". On the demo item, or when no AI agent is assigned, it sits at the top of the panel:
+// there the AI agent view is the whole point. With an agent assigned the panel opens as that agent and the switch
+// stays in Details.
+let contextKey = null;
+function placeViewSwitch(d) {
+  const demo = demoKeyOf(d);
+  const onDemo = !!demo && (demo === contextKey || demo === keyText(d, d?.issueKey));
+  const top = !approvalState.assignedToAgent || onDemo;
+  const sw = $('viewas');
+  const slot = top ? $('viewtop') : $('viewslot');
+  if (sw.parentElement !== slot) {
+    const had = sw.contains(document.activeElement) ? document.activeElement : null;
+    slot.appendChild(sw);
+    had?.focus();
+  }
+}
+
 async function run({ live = false, keepMessage = false, status = null } = {}) {
   const mine = ++seq;
-  $('live').textContent = 'Walking the graph…';
+  $('live').textContent = 'Checking linked work…';
   if (!keepMessage && !live) say('');
   let stage = 'invoke';
   try {
@@ -740,7 +823,7 @@ async function run({ live = false, keepMessage = false, status = null } = {}) {
     const d = normalise(raw);
     const before = { verdict: last?.verdict ?? null, approved: approvalState.approved };
     if (st?.ok === true) {
-      const next = { approved: st.approved === true, assignedToAgent: st.assignedToAgent === true };
+      const next = { approved: st.approved === true, assignedToAgent: st.assignedToAgent === true, agentName: str(st.agentName)?.trim() || null, approvedBy: st.approvedByYou === true ? 'you' : str(st.approverName)?.trim() || (st.approved === true && approvalState.approved && approvalState.approvedBy === 'you' ? 'you' : null) };
       // A live re-run after the approval changed elsewhere (for example the item was reassigned): the old message is stale.
       if (live && next.approved !== approvalState.approved) say('');
       approvalState = next;
@@ -750,26 +833,25 @@ async function run({ live = false, keepMessage = false, status = null } = {}) {
     if (before.verdict !== null && (before.verdict !== d.verdict || before.approved !== approvalState.approved)) tryState = null;
     last = d;
     window.__ouchLast = d;
+    placeViewSwitch(d);
     verdict(d);
     actions(d);
-    clearStamp();
     if (nothingReached(d)) {
       v3?.clear();
       timers.forEach(clearTimeout);
       showEmpty(d);
     } else {
       showViz(true);
+      legend(d);
       if (v3) v3.show(d, { labels: labelSet, other: otherLane(d), path: storyPath(d) });
       else draw(d);
     }
-    $('live').textContent = `${live ? 'Updated live' : 'Live'} · ${count(d.graph.nodes.length, 'node')}`;
+    $('live').textContent = live ? 'Updated just now' : 'Checked just now';
   } catch (e) {
     if (mine !== seq) return;
     last = null;
     timers.forEach(clearTimeout);
-    clearStamp();
     showViz(false);
-    $('empty').hidden = true;
     v3?.clear();
     actions(null);
     details(null);
@@ -779,7 +861,7 @@ async function run({ live = false, keepMessage = false, status = null } = {}) {
     if (isConsent(e) || e?.consent) text = CONSENT;
     else if (stage === 'invoke' && typeof e?.message === 'string' && e.message.trim() && !(e instanceof TypeError)) text = e.message;
     else console.error('Ouch panel: could not use the assess reply', e);
-    $('verdict').innerHTML = `<p class="err">${esc(text)}</p>`;
+    $('verdict').innerHTML = sectionMessage('error', { body: `<p class="err">${esc(text)}</p>` });
     $('live').textContent = '';
   }
 }
@@ -797,7 +879,6 @@ for (const id of ['human', 'agent']) {
 }
 $('replay').addEventListener('click', () => {
   if (!last || nothingReached(last)) return;
-  clearStamp();
   if (v3) v3.replay();
   else draw(last);
 });
@@ -806,6 +887,7 @@ if (!v3) new ResizeObserver(() => last && !nothingReached(last) && $('g').client
 (async () => {
   const ctx = await view.getContext().catch(() => null);
   const key = ctx?.extension?.issue?.key;
+  contextKey = typeof key === 'string' ? key : null;
   // Open in the view that matters: an item assigned to an AI agent opens as that agent's what-if.
   const status = await call('approval', { action: 'status' }).catch(() => null);
   if (status?.ok === true && status.assignedToAgent === true) setView('agent');

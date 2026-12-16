@@ -15,6 +15,7 @@ export const DEMO_PROJECT_NAME = 'Payments (Ouch demo)';
 const OWNER_PROP = 'ouch-demo';
 const DONE_PROP = 'ouch-demo-complete';
 const POOL = 5;
+const DEFAULT_DESCRIPTION = 'Demo data for Ouch (fictional). Safe to delete.';
 
 export class NotOurProjectError extends Error {
   constructor(key) {
@@ -65,14 +66,20 @@ export async function seedDemo(jira, { projectKey = 'PAY', reset = false, lead }
     found = existing.issues || [];
     stale = found.map((i) => i.key);
   }
-  if (!reset && done?.keys) return { project: project.key, created: 0, existing: stale.length, keys: done.keys };
+  if (!reset && done?.keys) {
+    // A complete demo: bring it up to the current demo story in place (upgradeDemo), keys unchanged.
+    const up = await upgradeDemo(jira, project, done.keys, found);
+    if (up.changed) await setProp(jira, project.key, DONE_PROP, { ...done, keys: up.keys });
+    return { project: project.key, created: 0, existing: Object.keys(up.keys).length, keys: up.keys, upgrade: up.report };
+  }
   if (!reset && stale.length) {
     // A demo written by the old seed has every item and link but no marker: adopt it, so its keys
-    // (PAY-12 as the demo item) stay as they are. Anything less is incomplete.
+    // (PAY-12 as the demo item) stay as they are, and upgrade it. Anything less is incomplete.
     const keys = completeDemo(found);
     if (!keys) return { project: project.key, created: 0, existing: stale.length, incomplete: true };
-    await setProp(jira, project.key, DONE_PROP, { keys });
-    return { project: project.key, created: 0, existing: stale.length, keys, adopted: true };
+    const up = await upgradeDemo(jira, project, keys, found);
+    await setProp(jira, project.key, DONE_PROP, { keys: up.keys });
+    return { project: project.key, created: 0, existing: Object.keys(up.keys).length, keys: up.keys, adopted: true, upgrade: up.report };
   }
 
   // Remove the marker first, so a run that fails part way reads as incomplete.
@@ -93,15 +100,7 @@ export async function seedDemo(jira, { projectKey = 'PAY', reset = false, lead }
     const res = await jira(`/rest/api/3/issue/bulk`, {
       method: 'POST',
       body: {
-        issueUpdates: chunk.map((n) => ({
-          fields: {
-            project: { key: project.key },
-            issuetype: { id: issueType.id },
-            summary: n.label,
-            labels: ['ouch-demo', ...(n.type === 'work' ? [] : [`ouch-type-${n.type}`])],
-            description: adf('Demo data for Ouch (fictional). Safe to delete.'),
-          },
-        })),
+        issueUpdates: chunk.map((n) => ({ fields: issueFields(project, issueType, n) })),
       },
     });
     (res.issues || []).forEach((iss, j) => keyOf.set(chunk[j].id, iss.key));
@@ -202,20 +201,126 @@ export async function linkPlan(jira) {
 }
 const rank = (t) => (/depend/i.test(`${t.name} ${t.outward} ${t.inward}`) ? 0 : t.name === 'Blocks' ? 1 : 2);
 
-// Keys of a complete demo found by search (one issue per artifact, by summary, and every link present), else null.
+// Keys of a complete demo found by search (one issue per artifact, by its current or a former summary, and every
+// link present), else null. An artifact upgradeDemo can add on its own (no links to other artifacts, such as the
+// typo item) may be missing: the upgrade creates it.
 function completeDemo(found) {
   const artifacts = demo.nodes.filter((n) => !ACTORS.has(n.type));
-  if (found.length !== artifacts.length) return null;
   const keys = {};
   for (const n of artifacts) {
-    const match = found.filter((i) => i.fields?.summary === n.label);
+    const match = found.filter((i) => titlesOf(n).includes(i.fields?.summary));
+    if (match.length === 0 && addable(n)) continue;
     if (match.length !== 1) return null;
     keys[n.id] = match[0].key;
   }
+  if (found.length !== Object.keys(keys).length) return null;
   const isArtifact = (id) => !ACTORS.has(demo.nodes.find((n) => n.id === id).type);
   const expected = demo.edges.filter((e) => isArtifact(e.from) && isArtifact(e.to)).length;
   const ends = found.reduce((s, i) => s + (i.fields?.issuelinks?.length || 0), 0);
   return ends === 2 * expected ? keys : null;
+}
+
+/** The summaries a demo node is recognised by: its label, then any former labels (older demo stories). */
+const titlesOf = (n) => [n.label, ...(n.formerly || [])];
+const isActorId = (id) => ACTORS.has(demo.nodes.find((n) => n.id === id)?.type);
+/** An artifact with no link to another artifact: upgradeDemo can create it on its own in an existing demo. */
+const addable = (n) => !ACTORS.has(n.type) && !demo.edges.some((e) => (e.from === n.id || e.to === n.id) && !isActorId(e.from) && !isActorId(e.to));
+
+/** The create fields of one demo artifact. */
+const issueFields = (project, issueType, n) => ({
+  project: { key: project.key },
+  issuetype: { id: issueType.id },
+  summary: n.label,
+  labels: ['ouch-demo', ...(n.type === 'work' ? [] : [`ouch-type-${n.type}`])],
+  description: adf(n.description || DEFAULT_DESCRIPTION),
+});
+
+/** The Ouch issue property of one artifact made from its actor edges only (people, agents, teams). */
+function actorProps(n) {
+  const p = {};
+  for (const e of demo.edges) {
+    const other = e.from === n.id ? e.to : e.to === n.id ? e.from : null;
+    const a = other && demo.nodes.find((x) => x.id === other);
+    if (a && ACTORS.has(a.type)) addPerson(p, a);
+  }
+  if (n.attrs?.version) p.version = n.attrs.version;
+  return p;
+}
+
+/** The plain text of an ADF document (or a string), whitespace trimmed. */
+function adfText(doc) {
+  if (doc == null) return '';
+  if (typeof doc === 'string') return doc.trim();
+  const out = [];
+  const walk = (x) => {
+    if (!x || typeof x !== 'object') return;
+    if (typeof x.text === 'string') out.push(x.text);
+    (Array.isArray(x.content) ? x.content : []).forEach(walk);
+  };
+  walk(doc);
+  return out.join('').trim();
+}
+
+/**
+ * Brings a complete demo, written by an older seed, up to the current demo story in place: keys never change.
+ * - a node whose item still has a former summary (node.formerly) gets the current one;
+ * - a node with its own description whose item still has the old generic description gets the new one;
+ *   text anyone changed by hand is left alone;
+ * - an artifact missing from the demo that has no links to other artifacts (the typo item) is created, with its
+ *   people property, or adopted when an earlier run created it (same summary, label ouch-demo) but did not record it.
+ * Runs only after ownProject, so only in a PAY project Ouch created. Idempotent: a second run writes nothing.
+ * found: the label search's issues when the caller already ran it (adoption), else it searches when needed.
+ * -> { keys, changed, report: { retitled: [key], described: [key], added: [key] } }
+ */
+async function upgradeDemo(jira, project, keysIn, found = []) {
+  const keys = { ...keysIn };
+  const report = { retitled: [], described: [], added: [] };
+  for (const n of demo.nodes) {
+    const key = keys[n.id];
+    if (!key || (!n.formerly?.length && !n.description)) continue;
+    let iss;
+    try {
+      iss = await jira(`/rest/api/3/issue/${encodeURIComponent(key)}?fields=summary,description`);
+    } catch (e) {
+      if (status(e) === 404) continue; // deleted by hand: Recreate brings it back
+      throw e;
+    }
+    const fields = {};
+    if ((n.formerly || []).includes(iss.fields?.summary)) fields.summary = n.label;
+    if (n.description && adfText(iss.fields?.description) === DEFAULT_DESCRIPTION) fields.description = adf(n.description);
+    if (!Object.keys(fields).length) continue;
+    await jira(`/rest/api/3/issue/${encodeURIComponent(key)}`, { method: 'PUT', body: { fields } });
+    if (fields.summary) report.retitled.push(key);
+    if (fields.description) report.described.push(key);
+  }
+  const missing = demo.nodes.filter((n) => addable(n) && !keys[n.id]);
+  if (missing.length) {
+    let candidates = found;
+    if (!candidates.length) {
+      const res = await jira(`/rest/api/3/search/jql`, {
+        method: 'POST',
+        body: { jql: `project = "${project.key}" AND labels = ouch-demo`, fields: ['labels', 'summary'], maxResults: 100 },
+      });
+      candidates = res.issues || [];
+    }
+    const taken = new Set(Object.values(keys));
+    const issueType = pickIssueType(project);
+    for (const n of missing) {
+      const prior = candidates.find((i) => !taken.has(i.key) && titlesOf(n).includes(i.fields?.summary));
+      let key = prior?.key;
+      if (!key) {
+        key = (await jira(`/rest/api/3/issue`, { method: 'POST', body: { fields: issueFields(project, issueType, n) } }))?.key;
+        if (!key) throw new Error(`creating the demo item ${n.id} returned no key`);
+        report.added.push(key);
+      }
+      const p = actorProps(n);
+      if (Object.keys(p).length) await jira(`/rest/api/3/issue/${encodeURIComponent(key)}/properties/ouch`, { method: 'PUT', body: p });
+      keys[n.id] = key;
+      taken.add(key);
+    }
+  }
+  const changed = report.retitled.length + report.described.length + report.added.length > 0 || Object.keys(keys).length !== Object.keys(keysIn).length;
+  return { keys, changed, report };
 }
 
 function addPerson(p, actor) {

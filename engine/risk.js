@@ -183,11 +183,21 @@ export function incidentEvidence(matches) {
  *   reach:      how many hops from an anchor the touched nodes may be
  *   denyTypes:  node types that must not sit within `guardHops` of the change
  *   guardHops:  how close a denied node may be before the change leaves the clearance
+ *   guardVia:   which links the guard walk may follow (measured in docs/stop-rate.md; default 'any'):
+ *                 'any'         every link, both ways (the shipped rule)
+ *                 'no-context'  every link, but never THROUGH a person, team or agent (a shared assignee
+ *                               does not put two work items next to each other)
+ *                 'impact'      the change's own links (hop 1), then only the directed impact walk
+ *                               (propagate, with `conduits`)
+ *   decisions:  which decisions count (default 'any'). 'skip-current': not a decision the change is built on
+ *               (built_on) at its current version, since the work was planned against the decision as it
+ *               stands; a stale or merely linked decision still counts. 'skip-stale': the opposite, for
+ *               comparison only. Both evaluated in docs/stop-rate.md.
  * Returns the first breach with the path that caused it, or null.
  */
-export function checkClearance(graph, epicenters, clearance) {
+export function checkClearance(graph, epicenters, clearance, { conduits = DEFAULT_CONDUITS } = {}) {
   if (!clearance) return null;
-  const { anchors = [], reach = 1, denyTypes = [], guardHops = 2 } = clearance;
+  const { anchors = [], reach = 1, denyTypes = [], guardHops = 2, guardVia = 'any', decisions = 'any' } = clearance;
   // Anchors outside the loaded graph (assigned work far away from this change) clear nothing here,
   // but still count as an assignment: the agent has one, this change is just not part of it.
   const present = anchors.filter((a) => graph.nodes.has(a));
@@ -200,14 +210,61 @@ export function checkClearance(graph, epicenters, clearance) {
       return { kind: 'outside-reach', node: id, path: [id], reason };
     }
   }
-  const near = walk(graph, epicenters, { maxHops: guardHops });
+  const near = guardWalk(graph, epicenters, guardHops, guardVia, conduits);
   const offenders = [...near.dist.entries()]
-    .filter(([id, d]) => d > 0 && denyTypes.includes(graph.node(id).type))
+    .filter(([id, d]) => d > 0 && denyTypes.includes(graph.node(id).type) && decisionCounts(graph, epicenters, id, decisions))
     .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
   if (!offenders.length) return null;
   const [id] = offenders[0];
   const path = pathTo(near, id);
   return { kind: 'denied-type', node: id, path, reason: `reaches ${graph.node(id).type} "${label(graph, id)}" in ${hopCount(path.length - 1)}` };
+}
+
+/** 'current' | 'stale' if a change epicenter is built on this decision at its current / an older version, else null. */
+function builtOn(graph, epicenters, id) {
+  const current = graph.node(id).attrs?.version;
+  let seen = null;
+  for (const e of [].concat(epicenters)) {
+    for (const { id: v, edge } of graph.neighbours(e)) {
+      if (v !== id || edge.type !== 'built_on') continue;
+      const ver = edge.attrs?.version;
+      if (current == null || ver == null || ver < current) return 'stale';
+      seen = 'current';
+    }
+  }
+  return seen;
+}
+function decisionCounts(graph, epicenters, id, rule) {
+  if (rule === 'any' || graph.node(id).type !== 'decision') return true;
+  const b = builtOn(graph, epicenters, id);
+  if (rule === 'skip-current') return b !== 'current';
+  if (rule === 'skip-stale') return b !== 'stale';
+  throw new Error(`unknown decisions rule ${rule}`);
+}
+
+/** The guard's walk for checkClearance: { dist, parent } over the nodes within guardHops. */
+function guardWalk(graph, epicenters, guardHops, via, conduits) {
+  if (via === 'any') return walk(graph, epicenters, { maxHops: guardHops });
+  if (via === 'impact') return propagate(graph, epicenters, { maxHops: guardHops, conduits });
+  if (via !== 'no-context') throw new Error(`unknown guardVia ${via}`);
+  const starts = [].concat(epicenters);
+  const dist = new Map(starts.map((id) => [id, 0]));
+  const parent = new Map(starts.map((id) => [id, null]));
+  let frontier = starts;
+  for (let hop = 1; hop <= guardHops && frontier.length; hop++) {
+    const next = [];
+    for (const u of frontier) {
+      if (dist.get(u) > 0 && CONTEXT.has(graph.node(u).type)) continue;
+      for (const { id: v } of graph.neighbours(u)) {
+        if (dist.has(v)) continue;
+        dist.set(v, hop);
+        parent.set(v, u);
+        next.push(v);
+      }
+    }
+    frontier = next;
+  }
+  return { dist, parent };
 }
 
 const label = (graph, id) => graph.node(id)?.label || id;
@@ -261,7 +318,7 @@ export function assess(graph, change, context = {}) {
   const incidents = matchIncidents({ pathEdges: prop.pathEdges, touched, typeOf: (id) => graph.node(id)?.type }, context.incidents);
   const incidentRaw = INCIDENT_BONUS * incidentEvidence(incidents);
 
-  const breach = change.actor?.kind === 'agent' ? checkClearance(graph, change.epicenters, change.actor.clearance) : null;
+  const breach = change.actor?.kind === 'agent' ? checkClearance(graph, change.epicenters, change.actor.clearance, { conduits: change.conduits ?? DEFAULT_CONDUITS }) : null;
   // Independent hard rule: an agent outside its clearance is stopped whenever the change has real impact.
   // A breach with trivial impact is not scored or stopped, but is at least a warn, so the verdict never
   // contradicts the "Outside clearance" reason.

@@ -94,6 +94,11 @@ export function fakeJira({ accountTypeOf = {}, userLookup = 'ok', project: kind 
       const key = { 11: 'new', 21: 'indeterminate', 31: 'done' }[m[1]];
       return key ? { id: m[1], statusCategory: { key } } : fail(404);
     }
+    if (method === 'POST' && p === '/rest/api/3/issue') {
+      const key = `PAY-${++seq}`;
+      issues.set(key, { id: String(10000 + seq), key, fields: { ...structuredClone(body.fields), issuelinks: [], subtasks: [], status: { name: 'To Do' } }, properties: {} });
+      return { id: String(10000 + seq), key };
+    }
     if (method === 'POST' && p === '/rest/api/3/issue/bulk') {
       return {
         issues: body.issueUpdates.map(({ fields }) => {
@@ -132,6 +137,8 @@ export function fakeJira({ accountTypeOf = {}, userLookup = 'ok', project: kind 
     if ((m = /^\/rest\/api\/3\/issue\/([\w-]+)$/.exec(p))) {
       if (!issues.has(m[1])) fail(404);
       if (method === 'DELETE') { issues.delete(m[1]); return {}; }
+      // PUT /rest/api/3/issue/{key} (edit): sets the fields given, as Jira does; 204 with no body.
+      if (method === 'PUT') { Object.assign(issues.get(m[1]).fields, structuredClone(body?.fields || {})); return {}; }
       const i = issues.get(m[1]);
       return structuredClone(i);
     }

@@ -3,20 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ouch: agents</title>
+<title>AI agent activity</title>
 <style>
 :root{--danger-bg:var(--ds-background-danger,#ffeceb);--success-bg:var(--ds-background-success,#dcfff1);--mark-red:#C9372C;--ink:var(--ds-text,#172b4d);--sub:var(--ds-text-subtle,#44546f);--bg:var(--ds-surface,#fff);--line:var(--ds-border,#091e4224);--red:var(--ds-text-danger,#ae2e24);--teal:var(--ds-text-success,#216e4e);--warn:var(--ds-text-warning,#a54800);--brand:var(--ds-background-brand-bold,#0c66e4);--onbrand:var(--ds-text-inverse,#fff);--link:var(--ds-link,#0c66e4);--neutral:var(--ds-background-neutral,#091e420f);--neutral-hover:var(--ds-background-neutral-hovered,#091e4224);--input:var(--ds-background-input,#fff);--input-border:var(--ds-border-input,#8590a2);--focus:var(--ds-border-focused,#388bff)}
 *{box-sizing:border-box}
-body{margin:0;padding:16px 0 32px;font:14px/1.45 var(--ds-font-family-body,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);color:var(--ink);background:var(--bg);max-width:1040px}
-h1{font-size:20px;font-weight:600;margin:0 0 4px}
-h2{font-size:16px;font-weight:600;margin:32px 0 4px}
-h3{font-size:14px;font-weight:600;margin:24px 0 4px}
+body{margin:0;padding:16px 0 32px;font:var(--ds-font-body,normal 400 14px/20px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);color:var(--ink);background:var(--bg);max-width:1040px}
+h1{font:var(--ds-font-heading-medium,normal 653 20px/24px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);margin:0 0 4px}
+h2{font:var(--ds-font-heading-small,normal 653 16px/20px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);margin:32px 0 8px}
+h3{font:var(--ds-font-heading-xsmall,normal 653 14px/20px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif);margin:24px 0 4px}
 .head{display:flex;gap:8px;align-items:center;margin:0 0 4px}
 .head h1{margin:0}
 .mark{width:24px;height:24px;flex:none;color:var(--ink)}
-.chip{display:inline-block;font-size:11px;font-weight:700;line-height:16px;text-transform:uppercase;padding:0 4px;border-radius:3px;background:var(--neutral);color:var(--ink);white-space:nowrap}
-.chip.paused{background:var(--danger-bg);color:var(--red)}
-.chip.active{background:var(--success-bg);color:var(--teal);font-weight:700}
+/* ADS Lozenge, sentence case: default (neutral) for the normal state, colour only for the exception. */
+.chip,.loz{display:inline-block;font-size:11px;font-weight:700;line-height:16px;padding:0 4px;border-radius:3px;background:var(--neutral);color:var(--ink);white-space:nowrap;vertical-align:1px}
+.chip.paused,.loz.removed{background:var(--danger-bg);color:var(--red)}
+.loz.success{background:var(--success-bg);color:var(--teal)}
+.loz.moved{background:var(--ds-background-warning,#fff7d6);color:var(--warn)}
+.loz+.wtext{margin-left:6px}
+.ev{color:var(--sub)}
+tr.day th{font-size:12px;font-weight:600;color:var(--sub);padding:16px 8px 4px;border-bottom:1px solid var(--line);text-align:left}
 .attn{list-style:none;margin:8px 0 0;padding:0}
 .attn li{display:flex;gap:4px 16px;align-items:flex-start;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
 .attn .main{flex:1 1 320px;min-width:0}
@@ -66,10 +71,6 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 td.when{white-space:nowrap;color:var(--sub)}
 td.reason{max-width:360px;overflow-wrap:anywhere}
 .mono{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;overflow-wrap:anywhere}
-.stop,.blocked,span.paused{color:var(--red);font-weight:600}
-.warn,.overridden,.collision{color:var(--warn);font-weight:600}
-.pass,.allowed{color:var(--teal)}
-.wouldblock{color:var(--sub);font-weight:600}
 .pager{display:flex;gap:12px;align-items:center}
 .msg:empty{display:none}
 .msg.ok{color:var(--teal)}
@@ -103,22 +104,21 @@ legend{font-size:12px;font-weight:600;color:var(--sub);padding:0;margin-bottom:4
 <body>
 <div class="head">
 <svg class="mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19.4 12.1A7.4 7.4 0 1 1 11.9 4.6" fill="none" stroke="currentColor" stroke-width="3.2"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/><circle cx="17.23" cy="6.77" r="3.8" fill="var(--mark-red)"/></svg>
-<h1>Ouch: agents</h1>
+<h1>AI agent activity</h1>
 </div>
-<p class="sub">What Ouch decided about AI agents on this site. Only Jira admins can see this page.</p>
+<p class="sub">Only Jira admins see this page.</p>
 <p id="summary" role="status" aria-live="polite"></p>
 
 <h2 id="attnTitle">Needs attention</h2>
-<p id="attnEmpty" class="sub" hidden>Nothing needs attention. A stopped agent move shows here until a person approves it.</p>
+<p id="attnEmpty" class="sub" hidden>Nothing needs you right now. When Ouch holds an agent&rsquo;s move, it shows here until someone approves it.</p>
 <ul id="attention" class="attn" aria-labelledby="attnTitle" hidden></ul>
 
 <h2>Agents</h2>
 <div class="scroll"><table id="agentsTable" hidden>
-  <caption>Agents seen in this period, and paused agents. Pause stops an agent on every guarded move until you resume it.</caption>
   <thead><tr><th scope="col">Agent</th><th scope="col">Status</th><th scope="col"><span class="sub">Action</span></th></tr></thead>
   <tbody id="agentRows"></tbody>
 </table></div>
-<p id="personHint" class="sub" hidden>A person listed through Rovo or MCP is a person&rsquo;s login: pausing it stops only Ouch&rsquo;s Rovo and MCP checks for that login, never their own Jira moves.</p>
+<p id="personHint" class="sub" hidden>&ldquo;Through Rovo or MCP&rdquo; is a person&rsquo;s login. Pausing it only pauses Ouch&rsquo;s checks for that login, never their own Jira moves.</p>
 <p id="pauseMsg" class="msg" role="status" aria-live="polite" tabindex="-1"></p>
 
 <h2 id="logTitle">Log</h2>
@@ -140,14 +140,14 @@ legend{font-size:12px;font-weight:600;color:var(--sub);padding:0;margin-bottom:4
 <p id="listMsg" class="msg" role="alert"></p>
 
 <div class="scroll"><table id="table" hidden>
-  <caption id="caption">Ouch decisions, newest first</caption>
+  <caption id="caption">Newest first</caption>
   <thead><tr>
     <th scope="col">Time</th><th scope="col">Work item</th><th scope="col">Actor</th>
     <th scope="col">What happened</th><th scope="col" class="num">Impact</th><th scope="col">Reason</th>
   </tr></thead>
   <tbody id="rows"></tbody>
 </table></div>
-<p id="empty" hidden>No Ouch decisions match this period and filter.</p>
+<p id="empty" hidden>Nothing in this period matches the filter.</p>
 <div class="pager" id="pager" hidden>
   <button id="prev" type="button">Previous</button>
   <span id="pageText"></span>
@@ -155,22 +155,20 @@ legend{font-size:12px;font-weight:600;color:var(--sub);padding:0;margin-bottom:4
 </div>
 
 <h2>Scope</h2>
-<p class="sub">How far an AI agent may reach from the work it was given, in every project without settings of its own.</p>
+<p class="sub">How far an AI agent may go from the work it was given, in every project without its own settings.</p>
 <form id="scopeForm" class="row" novalidate>
   <label class="field"><span>Scope for all projects</span><select id="scopeQuick" aria-describedby="scopeHint"></select></label>
-  <label class="check"><input id="observeOnly" type="checkbox" aria-describedby="observeHint"> Observe only (record, don&rsquo;t stop agents)</label>
+  <label class="check"><input id="observeOnly" type="checkbox" aria-describedby="observeHint"> Observe only (note it, don&rsquo;t stop agents)</label>
   <button type="submit" class="primary">Save</button>
 </form>
 <p id="scopeHint" class="sub"></p>
-<p id="observeHint" class="sub">Observe only: the workflow guard records what it would have stopped as &ldquo;Would stop&rdquo; and lets the move through. A paused agent is still stopped.</p>
+<p id="observeHint" class="sub">With observe only on, Ouch lets agents&rsquo; moves through and notes what it would have stopped as &ldquo;Would stop&rdquo;. A paused agent is still stopped.</p>
 <p id="scopeMsg" class="msg" role="status" aria-live="polite"></p>
 
 <details class="adv" id="advanced">
 <summary>Advanced settings</summary>
-<p class="sub">Settings for one project, daily budgets, which apps are AI agents, and pausing an agent by account ID.</p>
 
 <h3>Projects and daily budgets</h3>
-<p class="sub">A project&rsquo;s own settings win over the default for all projects. Every verdict says which settings applied.</p>
 <div class="scroll"><table id="settingsTable">
   <caption>Saved settings</caption>
   <thead><tr><th scope="col">Applies to</th><th scope="col">Scope</th><th scope="col">Protects</th><th scope="col">Daily budget</th><th scope="col">Last changed</th><th scope="col"><span class="sub">Action</span></th></tr></thead>
@@ -192,7 +190,7 @@ legend{font-size:12px;font-weight:600;color:var(--sub);padding:0;margin-bottom:4
 <p id="settingsMsg" class="msg" role="status" aria-live="polite"></p>
 
 <h3>Apps and AI agents</h3>
-<p class="sub">Ouch checks an app&rsquo;s move as an AI agent when the app is assigned the work item or has open assigned work. List apps here to decide it yourself. Jira Automation and other apps not listed are judged by the work item&rsquo;s assignee.</p>
+<p class="sub">Ouch treats an app as an AI agent when it&rsquo;s assigned the work item or has open assigned work. List apps here to decide it yourself. Jira Automation and other apps not listed are judged by the work item&rsquo;s assignee.</p>
 <div class="lists">
   <div class="scroll"><table id="appAgents">
     <caption id="appAgentsCap">AI agents</caption>

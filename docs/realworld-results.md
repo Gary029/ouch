@@ -108,6 +108,7 @@ Verdicts over the 332 changes. Agent = the Forge default clearance anchored on t
 - With components as services Ouch is not usable as a gate: the median human score is 100, because each component pulls in dozens of incident-like bugs at hop 2 and they add up. The agent rule fires on almost every change, because any component with one Blocker or Critical bug puts an incident within 2 hops.
 - With links only, a human would see a stop on about one change in five and a warn on one in five; 61 changes had a past incident whose cause sat within 2 hops (the "Same path as" reason). An agent would be stopped on almost half of its changes. Whether that is right cannot be read from this data: MariaDB developers are not agents, and nothing here says a stop would have been correct.
 - Adding releases as goal nodes makes it worse in every row, as expected from a node shared by hundreds of issues.
+- **Approvals per 100 agent changes** (the workflow guard holds a stop or any breach; here the held set equals the stop set): B 46.7, A 98.8, against 100 for approve-every-move. 77 of the 332 changes were later recorded as causing a bug (a perfect gate would hold 23.2 per 100); the guard held 41 of those 77 in B, so a held change was a later regression 26.5% of the time against a 23.2% base rate. Score stops alone account for 21.1 per 100 in B. A guard of 1 hop instead of 2 would give 38.9 in B (and drop 5 of the 41 caught). Every variant, and why the default did not change: [stop-rate.md](stop-rate.md).
 
 ### Q4. Worked examples
 

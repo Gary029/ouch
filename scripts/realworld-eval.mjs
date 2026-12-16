@@ -186,10 +186,12 @@ export const summary = (xs) => ({ n: xs.length, mean: xs.length ? Math.round((xs
 
 /**
  * One pass over a set of changes with one graph configuration.
- * opts: { config, conduits, cutoff: 'resolved'|'created', q1, q2, q3, examples: [changeKeys] }
+ * opts: { config, conduits, cutoff: 'resolved'|'created', q1, q2, q3, examples: [changeKeys], clearances }
+ * clearances (scripts/stop-rate.mjs): { name: (changeKey) => clearance }; with q3, row.q3.held[name] says whether
+ * the workflow guard would hold an agent's move with that clearance (a stop verdict or any clearance breach).
  */
 export function runPass(idx, changes, opts) {
-  const { config, conduits, cutoff = 'resolved', q1 = false, q2 = false, q3 = false, examples = [] } = opts;
+  const { config, conduits, cutoff = 'resolved', q1 = false, q2 = false, q3 = false, examples = [], clearances = null } = opts;
   // 'created': the graph as it stood when the change was filed (the change itself included).
   const cut = (c) => (cutoff === 'created' ? c.crMs + 1 : c.rdMs);
   const order = [...changes].sort((a, b) => cut(a) - cut(b) || a.k.localeCompare(b.k));
@@ -233,6 +235,14 @@ export function runPass(idx, changes, opts) {
         agent: { score: agent.score, verdict: agent.verdict, breach: agent.breach ? agent.breach.kind : null },
       };
       human = humanRes;
+      if (clearances) {
+        row.q3.held = {};
+        for (const [name, clr] of Object.entries(clearances)) {
+          const a = assess(view, { epicenters: [c.k], actor: { id: 'agent', kind: 'agent', clearance: clr(c.k) }, maxHops: MAX_HOPS, conduits }, { incidents });
+          row.q3.held[name] = a.verdict === 'stop' || !!a.breach;
+        }
+        row.q3.regression = regs.length > 0;
+      }
     }
     if (q2 && regs.length) {
       row.q2 = regs.map((r) => {

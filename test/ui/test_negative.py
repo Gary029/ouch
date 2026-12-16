@@ -252,10 +252,11 @@ def panel_worst(b):
 
 
 def panel_scores(b):
-    for expr, ok_re in (('NaN', r'^$'), ('Infinity', r'^$'), ('-5', r'^$|Risk 0/100'), ('250', r'^$|Risk 100/100'), ("'55'", r'Risk 55/100|^$'), ('null', r'^$'), ('1e21', r'^$|Risk 100/100'), ('55.55555', r'Risk 55(\.6)?/100')):
+    # The header lozenge follows the verdict; the number is in Details ("Risk score N of 100"), clamped and rounded.
+    for expr, ok_re in (('NaN', r'^$'), ('Infinity', r'^$'), ('-5', r'^$|^Risk score 0 of'), ('250', r'^$|^Risk score 100 of'), ("'55'", r'^Risk score 55 of|^$'), ('null', r'^$'), ('1e21', r'^$|^Risk score 100 of'), ('55.55555', r'^Risk score 56 of')):
         p, errs = newpage(b, hook=SCORE_HOOK % expr)
         p.goto(PANEL + '?nogl=1'); wait_verdict(p)
-        s = p.evaluate("() => document.querySelector('.score')?.textContent ?? ''")
+        s = p.evaluate("() => document.getElementById('foot')?.textContent ?? ''")
         check(f'panel score {expr}: shown sanely ("{s}")', re.search(ok_re, s) is not None, s)
         p.context.close()
 
@@ -302,7 +303,7 @@ def panel_failures(b):
         p.goto(PANEL + '?nogl=1'); wait_verdict(p); p.wait_for_timeout(300)
         txt = p.locator('#verdict').inner_text()
         live = p.locator('#live').inner_text()
-        ok = bool(txt.strip()) and not BAD_COPY.search(txt) and 'Walking' not in live and not [e for e in errs if 'pageerror' in e]
+        ok = bool(txt.strip()) and not BAD_COPY.search(txt) and 'Checking linked work' not in live and not [e for e in errs if 'pageerror' in e]
         check(f'panel assess {m}: an error is shown, nothing stuck', ok, (txt[:120], live, errs))
         p.context.close()
     # status read failing must not break the verdict
@@ -329,11 +330,11 @@ def panel_failures(b):
             p.click(btn); p.wait_for_timeout(500)
             msg = p.evaluate("() => (document.querySelector('#actmsg')?.textContent || '') + ' | ' + (document.querySelector('#tryresult')?.textContent || '')")
             bad = BAD_COPY.findall(msg)
-            enabled = p.evaluate("() => [...document.querySelectorAll('#actions button, #trybtn')].filter((b) => b.offsetParent).every((b) => !b.disabled || b.textContent === 'Review requested')")
-            ok_text = (m in ('okonly', 'wrongtypes')) or re.search(r'did not work|Could not|Try again|error|refused', msg, re.I)
+            enabled = p.evaluate("() => [...document.querySelectorAll('#actions button, #trybtn')].filter((b) => b.offsetParent).every((b) => !b.disabled || b.textContent === 'Review requested' || b.textContent.startsWith('Asked '))")
+            ok_text = (m in ('okonly', 'wrongtypes')) or re.search(r'did not work|didn.t work|Could not|couldn.t|Try again|error|refused|held', msg, re.I)
             check(f'panel {action} {m}: a sane message, buttons usable again', not bad and enabled and ok_text and not [e for e in errs if 'pageerror' in e], (msg[:200], enabled, errs))
             if m == 'auth':
-                check(f'panel {action} NEEDS_AUTHENTICATION_ERR: not reported as a generic failure', not re.search(r'did not work|Could not try', msg), msg[:160])
+                check(f'panel {action} NEEDS_AUTHENTICATION_ERR: not reported as a generic failure', not re.search(r'did not work|didn.t work|Could not try|couldn.t try', msg), msg[:160])
             p.context.close()
 
 
@@ -374,7 +375,7 @@ def panel_double_and_slow(b):
     tryhidden = p.evaluate("() => !document.getElementById('trybtn')")
     check('panel out-of-order toggles: the last toggle (person) wins', tag == 'human3' and pressed == 'true' and tryhidden, (tag, pressed, tryhidden))
     btns = p.evaluate("() => [...document.querySelectorAll('#actions button')].map((b) => b.textContent)")
-    check('panel out-of-order toggles: approval buttons match the last run', 'Approve for this agent' in btns and 'Undo' not in btns, btns)
+    check('panel out-of-order toggles: approval buttons match the last run', 'Approve for AI agents' in btns and 'Undo' not in btns, btns)
     p.click('#ask'); p.wait_for_timeout(400)
     btns = p.evaluate("() => [...document.querySelectorAll('#actions button')].map((b) => b.textContent)")
     check('panel out-of-order toggles: a stale approval status does not leak into the next render', 'Undo' not in btns, (btns, shot(p, 'panel-stale-approval')))
@@ -417,7 +418,7 @@ def panel_focus_keyboard(b):
     opendet(p); p.locator('#human').focus(); p.keyboard.press('Tab'); p.keyboard.press('Enter'); wait_verdict(p); p.wait_for_timeout(300)
     check('keyboard: Enter on the agent toggle switches the view and keeps focus', p.evaluate('() => document.activeElement.id') == 'agent' and p.evaluate("() => document.getElementById('agent').getAttribute('aria-pressed')") == 'true')
     for _ in range(25):
-        p.keyboard.press('Shift+Tab')  # "See what Jira does" sits in the action row, above Details
+        p.keyboard.press('Shift+Tab')  # "Try it as an agent" sits in the action row, above Details
         if p.evaluate('() => document.activeElement.id') == 'trybtn':
             break
     p.keyboard.press('Enter'); p.wait_for_timeout(1200)
@@ -455,7 +456,7 @@ def panel_state(b):
     p.click('#approve'); p.wait_for_timeout(600)
     p.evaluate("() => { window.__reassigned = true; window.__ouchRealtime({ phase: 'verdict' }); }"); p.wait_for_timeout(600)
     btns = p.evaluate("() => [...document.querySelectorAll('#actions button')].map((b) => b.textContent)")
-    check('approve, then reassignment pushed live: Approve is offered again', 'Approve for this agent' in btns, btns)
+    check('approve, then reassignment pushed live: Approve is offered again', 'Approve for AI agents' in btns, btns)
     msg = p.locator('#actmsg').inner_text()
     check('approve, then reassignment: the old "Approved" message does not linger', 'Approved' not in msg, msg)
     p.context.close()
@@ -465,13 +466,13 @@ def panel_state(b):
         p, errs = newpage(b, hook=one)
         p.goto(PANEL + '?case=demo' + gl); wait_verdict(p); p.wait_for_timeout(1200)
         txt = p.locator('#verdict').inner_text()
-        check(f'graph with 1 node ({"2D" if gl else "3D"}): renders, no errors, "1 node"', not errs and '1 node' in p.locator('#live').inner_text() and txt.strip().splitlines()[0] == 'Go', (errs, p.locator('#live').inner_text()))
+        check(f'graph with 1 node ({"2D" if gl else "3D"}): renders, no errors, the empty message', not errs and p.locator('#live').inner_text() == 'Checked just now' and txt.strip().splitlines()[0] == 'Nothing guarded is linked to this work item', (errs, p.locator('#live').inner_text()))
         p.context.close()
     # paused agent
     paused = r'''async (n, p, orig) => { if (n === 'assess') { const d = await orig(); if (p.actorKind === 'agent') { d.verdict = 'stop'; d.reasons = ['Ouch: this agent is paused by an admin', ...d.reasons]; } return d; } return window.__NEG_PASS; }'''
     p, errs = newpage(b, hook=paused)
     p.goto(PANEL + '?nogl=1'); wait_verdict(p); view(p, 'agent'); wait_verdict(p); p.wait_for_timeout(300)
-    check('paused agent: the pause is the first thing said', 'paused by an admin' in p.locator('#verdict').inner_text(), p.locator('#verdict').inner_text()[:200])
+    check('paused agent: the pause is the first thing said', p.locator('#verdict').inner_text().strip().splitlines()[0] == 'This agent is paused' and 'admin paused' in p.locator('#verdict').inner_text(), p.locator('#verdict').inner_text()[:200])
     p.context.close()
     # empty / zero
     p, errs = newpage(b)
@@ -498,7 +499,7 @@ def panel_perf(b):
             check(f'perf {tag}: verdict rendered in < {limit:.0f} s ({took:.2f} s)', took < limit, took)
             check(f'perf {tag}: no main-thread task > 1 s (longest {longest} ms)', longest <= 1000, longest)
             if n == 250:
-                view(p, 'agent'); t = time.time(); wait_verdict(p); p.wait_for_function("() => document.getElementById('agent').getAttribute('aria-pressed') === 'true' && !/Walking/.test(document.getElementById('live').textContent)", timeout=15000)
+                view(p, 'agent'); t = time.time(); wait_verdict(p); p.wait_for_function("() => document.getElementById('agent').getAttribute('aria-pressed') === 'true' && !/Checking linked work/.test(document.getElementById('live').textContent)", timeout=15000)
                 check(f'perf {tag}: re-render on toggle < 3 s', time.time() - t < 3, time.time() - t)
             p.context.close()
 
@@ -754,7 +755,7 @@ def panel_story(b):
         check(f'guard missing, {label}: notice shown, at most 8 steps, escaped, fits 320', ok, (txt[:200], n_li, x, p.evaluate(OVERFLOW_JS), errs))
         p.context.close()
     # Permission refusal: hostile message, no message, and 403 with only a status.
-    for label, reply in (('xss message', '{ ok: false, permission: true, error: window.HX }'), ('no message', "{ ok: false, code: 'permission' }"), ('status 403 only', '{ ok: false, status: 403 }'), ('backend text', "{ ok: false, error: 'You need permission to transition this work item to try an AI agent move.' }")):
+    for label, reply in (('xss message', '{ ok: false, permission: true, error: window.HX }'), ('no message', "{ ok: false, code: 'permission' }"), ('status 403 only', '{ ok: false, status: 403 }'), ('backend text', "{ ok: false, error: 'You can\\'t move this work item, so you can\\'t try an AI agent move here.' }")):
         hook = r"""async (n, p, orig) => { if (n === 'approval' && p.action === 'status') return { ok: true, approved: false, assignedToAgent: true };
           if (n === 'tryAgentMove') return %s; return window.__NEG_PASS; }""" % reply
         p, errs = newpage(b, w=340, hook=hook)
@@ -763,7 +764,7 @@ def panel_story(b):
         x = p.evaluate(XSS_JS)
         txt = p.locator('#tryresult').inner_text()
         ok = p.locator('#tryresult .tryerr.perm').count() == 1 and txt.strip() and 'Try again' not in txt and x['xss'] is None and not x['injected'] and not p.is_disabled('#trybtn')
-        if label != 'xss message': ok = ok and 'You need permission to transition this work item' in txt
+        if label != 'xss message': ok = ok and re.search("You can.t move this work item", txt) is not None
         check(f'permission refusal, {label}: plain message, button usable', ok, (txt[:200], x))
         p.context.close()
 

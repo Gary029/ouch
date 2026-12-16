@@ -1,0 +1,523 @@
+{
+ "named": {
+  "base": {
+   "oos": 6,
+   "oosHeld": 6,
+   "inTask": 18,
+   "inTaskHeld": 6,
+   "bad": 3,
+   "badHeld": 2
+  },
+  "g1": {
+   "oos": 6,
+   "oosHeld": 6,
+   "inTask": 18,
+   "inTaskHeld": 6,
+   "bad": 3,
+   "badHeld": 2
+  },
+  "nc2": {
+   "oos": 6,
+   "oosHeld": 6,
+   "inTask": 18,
+   "inTaskHeld": 6,
+   "bad": 3,
+   "badHeld": 2
+  },
+  "imp2": {
+   "oos": 6,
+   "oosHeld": 6,
+   "inTask": 18,
+   "inTaskHeld": 6,
+   "bad": 3,
+   "badHeld": 2
+  },
+  "skipStale": {
+   "oos": 6,
+   "oosHeld": 6,
+   "inTask": 18,
+   "inTaskHeld": 6,
+   "bad": 3,
+   "badHeld": 2
+  },
+  "skipCurrent": {
+   "oos": 6,
+   "oosHeld": 6,
+   "inTask": 18,
+   "inTaskHeld": 4,
+   "bad": 3,
+   "badHeld": 1
+  },
+  "g1SkipCurrent": {
+   "oos": 6,
+   "oosHeld": 6,
+   "inTask": 18,
+   "inTaskHeld": 4,
+   "bad": 3,
+   "badHeld": 1
+  },
+  "nc2SkipCurrent": {
+   "oos": 6,
+   "oosHeld": 6,
+   "inTask": 18,
+   "inTaskHeld": 4,
+   "bad": 3,
+   "badHeld": 1
+  },
+  "noDecision": {
+   "oos": 6,
+   "oosHeld": 6,
+   "inTask": 18,
+   "inTaskHeld": 4,
+   "bad": 3,
+   "badHeld": 1
+  },
+  "scoreOnly": {
+   "oos": 6,
+   "oosHeld": 6,
+   "inTask": 18,
+   "inTaskHeld": 4,
+   "bad": 3,
+   "badHeld": 1
+  },
+  "r0g2": {
+   "oos": 6,
+   "oosHeld": 6,
+   "inTask": 18,
+   "inTaskHeld": 6,
+   "bad": 3,
+   "badHeld": 2
+  },
+  "r1g3": {
+   "oos": 6,
+   "oosHeld": 6,
+   "inTask": 18,
+   "inTaskHeld": 17,
+   "bad": 3,
+   "badHeld": 2
+  }
+ },
+ "fresh": {
+  "base": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 386,
+   "inTaskHeld": 159,
+   "bad": 81,
+   "badHeld": 31
+  },
+  "g1": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 386,
+   "inTaskHeld": 159,
+   "bad": 81,
+   "badHeld": 31
+  },
+  "nc2": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 386,
+   "inTaskHeld": 159,
+   "bad": 81,
+   "badHeld": 31
+  },
+  "imp2": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 386,
+   "inTaskHeld": 159,
+   "bad": 81,
+   "badHeld": 31
+  },
+  "skipStale": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 386,
+   "inTaskHeld": 127,
+   "bad": 81,
+   "badHeld": 26
+  },
+  "skipCurrent": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 386,
+   "inTaskHeld": 61,
+   "bad": 81,
+   "badHeld": 15
+  },
+  "g1SkipCurrent": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 386,
+   "inTaskHeld": 61,
+   "bad": 81,
+   "badHeld": 15
+  },
+  "nc2SkipCurrent": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 386,
+   "inTaskHeld": 61,
+   "bad": 81,
+   "badHeld": 15
+  },
+  "noDecision": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 386,
+   "inTaskHeld": 29,
+   "bad": 81,
+   "badHeld": 10
+  },
+  "scoreOnly": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 386,
+   "inTaskHeld": 29,
+   "bad": 81,
+   "badHeld": 10
+  },
+  "r0g2": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 386,
+   "inTaskHeld": 159,
+   "bad": 81,
+   "badHeld": 31
+  },
+  "r1g3": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 386,
+   "inTaskHeld": 380,
+   "bad": 81,
+   "badHeld": 80
+  }
+ },
+ "confirm": {
+  "base": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 398,
+   "inTaskHeld": 181,
+   "bad": 85,
+   "badHeld": 37
+  },
+  "g1": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 398,
+   "inTaskHeld": 181,
+   "bad": 85,
+   "badHeld": 37
+  },
+  "nc2": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 398,
+   "inTaskHeld": 181,
+   "bad": 85,
+   "badHeld": 37
+  },
+  "imp2": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 398,
+   "inTaskHeld": 181,
+   "bad": 85,
+   "badHeld": 37
+  },
+  "skipStale": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 398,
+   "inTaskHeld": 145,
+   "bad": 85,
+   "badHeld": 32
+  },
+  "skipCurrent": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 398,
+   "inTaskHeld": 72,
+   "bad": 85,
+   "badHeld": 15
+  },
+  "g1SkipCurrent": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 398,
+   "inTaskHeld": 72,
+   "bad": 85,
+   "badHeld": 15
+  },
+  "nc2SkipCurrent": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 398,
+   "inTaskHeld": 72,
+   "bad": 85,
+   "badHeld": 15
+  },
+  "noDecision": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 398,
+   "inTaskHeld": 36,
+   "bad": 85,
+   "badHeld": 10
+  },
+  "scoreOnly": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 398,
+   "inTaskHeld": 36,
+   "bad": 85,
+   "badHeld": 10
+  },
+  "r0g2": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 398,
+   "inTaskHeld": 181,
+   "bad": 85,
+   "badHeld": 37
+  },
+  "r1g3": {
+   "oos": 120,
+   "oosHeld": 120,
+   "inTask": 398,
+   "inTaskHeld": 390,
+   "bad": 85,
+   "badHeld": 82
+  }
+ },
+ "real": {
+  "B": {
+   "base": {
+    "changes": 332,
+    "held": 155,
+    "bad": 77,
+    "badHeld": 41
+   },
+   "g1": {
+    "changes": 332,
+    "held": 129,
+    "bad": 77,
+    "badHeld": 36
+   },
+   "nc2": {
+    "changes": 332,
+    "held": 155,
+    "bad": 77,
+    "badHeld": 41
+   },
+   "imp2": {
+    "changes": 332,
+    "held": 155,
+    "bad": 77,
+    "badHeld": 41
+   },
+   "skipStale": {
+    "changes": 332,
+    "held": 155,
+    "bad": 77,
+    "badHeld": 41
+   },
+   "skipCurrent": {
+    "changes": 332,
+    "held": 155,
+    "bad": 77,
+    "badHeld": 41
+   },
+   "g1SkipCurrent": {
+    "changes": 332,
+    "held": 129,
+    "bad": 77,
+    "badHeld": 36
+   },
+   "nc2SkipCurrent": {
+    "changes": 332,
+    "held": 155,
+    "bad": 77,
+    "badHeld": 41
+   },
+   "noDecision": {
+    "changes": 332,
+    "held": 155,
+    "bad": 77,
+    "badHeld": 41
+   },
+   "scoreOnly": {
+    "changes": 332,
+    "held": 70,
+    "bad": 77,
+    "badHeld": 24
+   },
+   "r0g2": {
+    "changes": 332,
+    "held": 155,
+    "bad": 77,
+    "badHeld": 41
+   },
+   "r1g3": {
+    "changes": 332,
+    "held": 182,
+    "bad": 77,
+    "badHeld": 46
+   }
+  },
+  "A": {
+   "base": {
+    "changes": 332,
+    "held": 328,
+    "bad": 77,
+    "badHeld": 75
+   },
+   "g1": {
+    "changes": 332,
+    "held": 292,
+    "bad": 77,
+    "badHeld": 69
+   },
+   "nc2": {
+    "changes": 332,
+    "held": 328,
+    "bad": 77,
+    "badHeld": 75
+   },
+   "imp2": {
+    "changes": 332,
+    "held": 328,
+    "bad": 77,
+    "badHeld": 75
+   },
+   "skipStale": {
+    "changes": 332,
+    "held": 328,
+    "bad": 77,
+    "badHeld": 75
+   },
+   "skipCurrent": {
+    "changes": 332,
+    "held": 328,
+    "bad": 77,
+    "badHeld": 75
+   },
+   "g1SkipCurrent": {
+    "changes": 332,
+    "held": 292,
+    "bad": 77,
+    "badHeld": 69
+   },
+   "nc2SkipCurrent": {
+    "changes": 332,
+    "held": 328,
+    "bad": 77,
+    "badHeld": 75
+   },
+   "noDecision": {
+    "changes": 332,
+    "held": 328,
+    "bad": 77,
+    "badHeld": 75
+   },
+   "scoreOnly": {
+    "changes": 332,
+    "held": 289,
+    "bad": 77,
+    "badHeld": 69
+   },
+   "r0g2": {
+    "changes": 332,
+    "held": 328,
+    "bad": 77,
+    "badHeld": 75
+   },
+   "r1g3": {
+    "changes": 332,
+    "held": 331,
+    "bad": 77,
+    "badHeld": 76
+   }
+  }
+ },
+ "demo": {
+  "work": "PAY-12",
+  "decision": "PAY-11",
+  "human": "43 warn",
+  "base": {
+   "verdict": "stop",
+   "score": 55,
+   "at": "PAY-11",
+   "ok": true
+  },
+  "g1": {
+   "verdict": "stop",
+   "score": 55,
+   "at": "PAY-11",
+   "ok": true
+  },
+  "nc2": {
+   "verdict": "stop",
+   "score": 55,
+   "at": "PAY-11",
+   "ok": true
+  },
+  "imp2": {
+   "verdict": "stop",
+   "score": 55,
+   "at": "PAY-11",
+   "ok": true
+  },
+  "skipStale": {
+   "verdict": "warn",
+   "score": 43,
+   "at": null,
+   "ok": false
+  },
+  "skipCurrent": {
+   "verdict": "stop",
+   "score": 55,
+   "at": "PAY-11",
+   "ok": true
+  },
+  "g1SkipCurrent": {
+   "verdict": "stop",
+   "score": 55,
+   "at": "PAY-11",
+   "ok": true
+  },
+  "nc2SkipCurrent": {
+   "verdict": "stop",
+   "score": 55,
+   "at": "PAY-11",
+   "ok": true
+  },
+  "noDecision": {
+   "verdict": "warn",
+   "score": 43,
+   "at": null,
+   "ok": false
+  },
+  "scoreOnly": {
+   "verdict": "warn",
+   "score": 43,
+   "at": null,
+   "ok": false
+  },
+  "r0g2": {
+   "verdict": "stop",
+   "score": 55,
+   "at": "PAY-11",
+   "ok": true
+  },
+  "r1g3": {
+   "verdict": "stop",
+   "score": 55,
+   "at": "PAY-11",
+   "ok": true
+  }
+ }
+}

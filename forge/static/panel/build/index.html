@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ouch</title>
 <style>
-:root{--ink:var(--ds-text,#172b4d);--sub:var(--ds-text-subtle,#44546f);--bg:var(--ds-surface,#fff);--sunken:var(--ds-surface-sunken,#f7f8f9);--line:var(--ds-border,#091e4224);--red:var(--ds-text-danger,#ae2e24);--redline:var(--ds-border-danger,#e2483d);--redbg:var(--ds-background-danger,#ffeceb);--amber:var(--ds-text-warning,#a54800);--amberbg:var(--ds-background-warning,#fff7d6);--teal:var(--ds-text-success,#216e4e);--tealbg:var(--ds-background-success,#dcfff1);--btn:var(--ds-background-neutral,#091e420f);--amberdot:var(--ds-icon-warning,#e56910);--reddot:var(--ds-icon-danger,#c9372c);--link:var(--ds-link,#0c66e4);--logo-ink:#22272b;--logo-red:#c9372c;
+:root{--ink:var(--ds-text,#172b4d);--sub:var(--ds-text-subtle,#44546f);--bg:var(--ds-surface,#fff);--sunken:var(--ds-surface-sunken,#f7f8f9);--line:var(--ds-border,#091e4224);--red:var(--ds-text-danger,#ae2e24);--redbg:var(--ds-background-danger,#ffeceb);--amber:var(--ds-text-warning,#a54800);--amberbg:var(--ds-background-warning,#fff7d6);--teal:var(--ds-text-success,#216e4e);--tealbg:var(--ds-background-success,#dcfff1);--infobg:var(--ds-background-information,#e9f2ff);--btn:var(--ds-background-neutral,#091e420f);--btnhover:var(--ds-background-neutral-hovered,#091e4224);--amberdot:var(--ds-icon-warning,#e56910);--reddot:var(--ds-icon-danger,#c9372c);--link:var(--ds-link,#0c66e4);--logo-ink:#22272b;--logo-red:#c9372c;
 /* Atlassian Design System type and space tokens (Jira sets them on the app iframe); the fallbacks are their values. */
 --stack:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Ubuntu,"Helvetica Neue",sans-serif;
 --f-body:var(--ds-font-body,normal 400 14px/20px var(--stack));--f-small:var(--ds-font-body-small,normal 400 12px/16px var(--stack));
---f-h:var(--ds-font-heading-large,normal 653 24px/28px var(--stack));--f-hs:var(--ds-font-heading-medium,normal 653 20px/24px var(--stack));
+--f-hxs:var(--ds-font-heading-xsmall,normal 653 14px/20px var(--stack));
 --semi:var(--ds-font-weight-semibold,600);--bold:var(--ds-font-weight-bold,700);
 --s025:var(--ds-space-025,2px);--s050:var(--ds-space-050,4px);--s075:var(--ds-space-075,6px);--s100:var(--ds-space-100,8px);--s150:var(--ds-space-150,12px);--s200:var(--ds-space-200,16px);
---r100:var(--ds-border-radius,4px);--r200:var(--ds-border-radius-200,8px)}
+--r100:var(--ds-border-radius-100,4px);--r050:var(--ds-border-radius-050,3px)}
 html[data-color-mode=dark]{--logo-ink:#dee4ea;--logo-red:#f15b50}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -21,133 +21,151 @@ body{margin:0;font:var(--f-body);color:var(--ink);background:var(--bg)}
 .logo{flex:none;display:block;width:18px;height:18px}
 .name{font-weight:var(--bold)}
 .live{margin-left:auto;font:var(--f-small);color:var(--sub);text-align:right}
-button{font:inherit;font-weight:var(--semi);border:0;border-radius:var(--r100);padding:var(--s075) var(--s150);background:var(--btn);color:var(--ink);cursor:pointer;min-height:32px}
+button{font:inherit;font-weight:var(--semi);border:0;border-radius:var(--r050);padding:var(--s075) var(--s150);background:var(--btn);color:var(--ink);cursor:pointer;min-height:32px}
+button:hover{background:var(--btnhover)}
 button[aria-pressed=true]{background:var(--ds-background-selected,#e9f2ff);color:var(--ds-text-selected,#0c66e4);box-shadow:inset 0 0 0 1px var(--ds-border-selected,#0c66e4)}
 button:focus-visible,.stage:focus-visible,summary:focus-visible{outline:2px solid var(--ds-border-focused,#388bff);outline-offset:2px}
-.verdict{border-radius:var(--r200);padding:var(--s150) var(--s150);margin-bottom:var(--s100)}
+/* "View as: Person | AI agent": a segmented control. At the top on the demo item or when no agent is assigned. */
+.viewas{display:flex;gap:var(--s100);align-items:center;flex-wrap:wrap;margin:0 0 var(--s100)}
+.viewas .muted{flex:none}
+.seg{display:inline-flex;gap:var(--s025);padding:var(--s025);border-radius:var(--r100);background:var(--btn)}
+.seg button{min-height:28px;padding:var(--s025) var(--s150);background:none;font-weight:500}
+.seg button:hover{background:var(--btnhover)}
+.seg button[aria-pressed=true]{font-weight:var(--semi);background:var(--ds-background-selected,#e9f2ff)}
+#details .viewas{margin:var(--s050) 0 var(--s075)}
+/* Section message (ADS SectionMessage): one style for the verdict, notices and errors. No side stripes. */
+.sm{display:flex;gap:var(--s200);align-items:flex-start;padding:var(--s200);border-radius:var(--r100);background:var(--btn);overflow-wrap:anywhere}
+.sm.error{background:var(--redbg)}.sm.warning{background:var(--amberbg)}.sm.success{background:var(--tealbg)}.sm.information{background:var(--infobg)}
+.sm-icon{flex:none;width:24px;height:24px;display:block}
+.sm.error .sm-icon{color:var(--reddot)}.sm.warning .sm-icon{color:var(--amberdot)}.sm.success .sm-icon{color:var(--ds-icon-success,#22a06b)}.sm.information .sm-icon{color:var(--ds-icon-information,#1d7afc)}
+.sm-body{flex:1 1 auto;min-width:0}
+.sm-title{display:block;font:var(--f-hxs);color:var(--ink);margin:0}
+.sm-body p{margin:var(--s050) 0 0}
+.sm-body p:first-child{margin-top:0}
+.verdict{margin-bottom:var(--s100)}
 .verdict:empty{display:none}
-.verdict.stop{background:var(--redbg)}.verdict.warn{background:var(--amberbg)}.verdict.pass{background:var(--tealbg)}
-.vt{display:flex;justify-content:space-between;gap:var(--s100);flex-wrap:wrap;align-items:baseline}
-.vt b{font:var(--f-h);letter-spacing:-.01em}
-.score{white-space:nowrap;font-weight:var(--semi)}
-.counts .c{white-space:nowrap}
-.stop .vt b{color:var(--red)}.warn .vt b{color:var(--amber)}.pass .vt b{color:var(--teal)}
+.vt{display:flex;justify-content:flex-start;gap:var(--s050) var(--s100);flex-wrap:wrap;align-items:center}
+.vt b{font:var(--f-hxs)}
+/* ADS Lozenge, default appearance, sentence case. */
+.lozenge{display:inline-block;white-space:nowrap;font:var(--f-small);font-size:11px;line-height:16px;font-weight:var(--bold);padding:0 var(--s050);border-radius:var(--r050);background:var(--ds-background-neutral,#091e420f);color:var(--ink)}
+.lozenge.success{background:var(--ds-background-success-bold,#1f845a);color:var(--ds-text-inverse,#fff)}
+.lozenge.warning{background:var(--ds-background-warning-bold,#f5cd47);color:var(--ds-text-warning-inverse,#172b4d)}
+.lozenge.danger{background:var(--ds-background-danger-bold,#c9372c);color:var(--ds-text-inverse,#fff)}
 ul,ol{margin:var(--s075) 0 0;padding-left:var(--s200)}
 li{margin:var(--s025) 0}
-li,.hand,.muted,.err,.lead{overflow-wrap:anywhere}
+li,.hand,.muted,.err{overflow-wrap:anywhere}
 .hand{margin:var(--s075) 0 0;font-weight:var(--semi)}
-.lead{margin:var(--s075) 0 0}
 .none{margin:var(--s050) 0 0}
 .viz{position:relative}
 svg{width:100%;display:block}
-svg line{stroke:var(--sub);stroke-opacity:.25;stroke-width:1}
-svg line.on{stroke:var(--sub);stroke-opacity:.55;stroke-width:1.2}
+svg line{stroke:var(--sub);stroke-opacity:.2;stroke-width:1}
+svg line.on{stroke:var(--sub);stroke-opacity:.45;stroke-width:1.2}
 svg line.breach{stroke:var(--reddot);stroke-opacity:1;stroke-width:3}
 svg[data-tone=amber] line.breach{stroke:var(--amberdot)}
-svg circle.ring{fill:none;stroke:var(--line);stroke-dasharray:3 4}
-svg .n circle{fill:var(--sub);fill-opacity:.3;transition:fill .35s,fill-opacity .35s}
-svg .n.hi circle{fill:var(--red);fill-opacity:1}
-svg .n.lo circle{fill:var(--teal);fill-opacity:1}
-svg .n.ep circle{fill:var(--ink);fill-opacity:1}
+svg .n circle{fill:var(--line);fill-opacity:1;transition:fill .25s}
+svg .n.hi circle{fill:var(--ds-icon,#44546f)}
+svg .n.lo circle{fill:var(--ds-icon-subtle,#626f86)}
+svg .n.ep circle{fill:var(--ds-icon-brand,#0c66e4)}
+svg .n.target circle{fill:var(--reddot)}
+svg[data-tone=amber] .n.target circle{fill:var(--amberdot)}
 svg .n.sh circle{stroke:var(--amberdot);stroke-width:1.5}
 svg .n.sh.hi circle,svg .n.sh.lo circle{fill:var(--amberdot);fill-opacity:1}
-svg .n text{font:var(--f-small);font-size:11px;fill:var(--ink);opacity:.5;paint-order:stroke;stroke:var(--bg);stroke-width:3px}
+svg .n text{font:var(--f-small);fill:var(--ink);opacity:.55;paint-order:stroke;stroke:var(--bg);stroke-width:3px}
 svg .n.hi text,svg .n.lo text,svg .n.ep text{opacity:1}
-.stage{position:relative;border-radius:var(--r200);overflow:hidden;background:var(--sunken);touch-action:pan-y;cursor:grab}
+.stage{position:relative;border-radius:var(--r100);overflow:hidden;background:var(--sunken);touch-action:pan-y;cursor:grab}
 .stage.dragging{cursor:grabbing}
 .stage canvas{display:block;width:100%}
 #labels{position:absolute;inset:0;pointer-events:none}
 .leaders{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .leaders line{stroke:var(--sub);stroke-opacity:.6;stroke-width:1}
-.lbl{position:absolute;left:0;top:0;font:var(--f-small);font-size:11px;font-weight:var(--semi);line-height:16px;color:var(--ink);background:color-mix(in srgb,var(--sunken) 86%,transparent);padding:1px var(--s050);border-radius:3px;white-space:nowrap;transition:opacity .3s;-webkit-font-smoothing:antialiased}
+.lbl{position:absolute;left:0;top:0;font:var(--f-small);font-weight:500;line-height:16px;color:var(--ink);background:color-mix(in srgb,var(--sunken) 86%,transparent);padding:1px var(--s050);border-radius:var(--r050);white-space:nowrap;transition:opacity .2s;-webkit-font-smoothing:antialiased}
 .lbl.on{background:var(--bg);box-shadow:0 0 0 1px var(--line)}
-.lbl.target{background:var(--bg);box-shadow:inset 2px 0 0 var(--amberdot),0 0 0 1px var(--line)}
-.lbl.target.red{color:var(--red);box-shadow:inset 2px 0 0 var(--reddot),0 0 0 1px var(--line)}
-.stamp{position:absolute;left:var(--s150);top:var(--s150);z-index:2;pointer-events:none;font:var(--f-hs);font-size:22px;line-height:1.2;font-weight:var(--bold);color:var(--red);background:var(--bg);border:2px solid var(--redline);border-radius:var(--r100);padding:var(--s025) var(--s100);transform:rotate(-3deg);animation:stamp .22s cubic-bezier(.2,.8,.2,1)}
-@keyframes stamp{from{transform:rotate(-3deg) scale(1.2);opacity:0}to{transform:rotate(-3deg) scale(1);opacity:1}}
+.lbl.target{background:var(--bg);color:var(--amber);font-weight:var(--semi);box-shadow:0 0 0 1px var(--line)}
+.lbl.target.red{color:var(--red)}
+/* One-line legend under the stage: turns the picture into a diagram. */
+.legend{display:flex;flex-wrap:wrap;gap:var(--s025) var(--s150);margin:var(--s050) 0 0;font:var(--f-small);color:var(--sub)}
+.legend span{display:inline-flex;align-items:center;gap:var(--s050);white-space:nowrap}
+.legend i{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%}
+.legend .k-item{background:var(--ds-icon-brand,#0c66e4)}
+.legend .k-reach{background:var(--ds-icon,#44546f)}
+.legend .k-path{width:14px;height:3px;border-radius:2px;background:var(--reddot)}
+.legend .k-path.amber{background:var(--amberdot)}
 .muted{color:var(--sub);font:var(--f-small)}
-.empty{border-radius:var(--r200);background:var(--sunken);padding:var(--s150) var(--s150);overflow-wrap:anywhere}
-.empty p{margin:0}
-.empty p+p{margin-top:var(--s050)}
-.emptytitle{font-weight:var(--semi)}
 .details{margin:var(--s100) 0 0;border-top:1px solid var(--line);padding-top:var(--s050)}
 .details>summary{cursor:pointer;font-weight:var(--semi);color:var(--sub);padding:var(--s075) 0;min-height:32px;border-radius:var(--r100);list-style-position:inside}
 .details[open]>summary{color:var(--ink)}
 .details p{margin:var(--s075) 0 0}
-.prev{display:flex;gap:var(--s075);flex-wrap:wrap;align-items:center;margin:var(--s050) 0 var(--s075)}
-.prev .muted{margin-right:var(--s025)}
 .lane{display:flex;gap:var(--s075);align-items:baseline;margin-top:var(--s075);overflow-wrap:anywhere}
 .lanemark{flex:none;width:8px;height:8px;border-radius:50%;background:var(--amberdot);transform:translateY(-1px)}
 .dele.bad{color:var(--red)}
 .alt{color:var(--sub);overflow-wrap:anywhere}
 .replay{margin-top:var(--s100)}
-.actions{display:flex;flex-wrap:wrap;gap:var(--s075);align-items:center;margin:0 0 var(--s075)}
+.actions{display:flex;flex-wrap:wrap;gap:var(--s100);align-items:center;margin:0 0 var(--s100)}
 .actions button{white-space:normal;text-align:left;overflow-wrap:anywhere}
 .actions button.primary{background:var(--ds-background-brand-bold,#0c66e4);color:var(--ds-text-inverse,#fff)}
+.actions button.primary:hover{background:var(--ds-background-brand-bold-hovered,#0055cc)}
 .actions button:disabled{background:var(--ds-background-disabled,#091e4208);color:var(--ds-text-disabled,#091e424f);cursor:not-allowed}
+.actions button.done:disabled{color:var(--sub);background:none;padding-left:0;padding-right:0;font-weight:500;cursor:default}
 .actions .state{margin:0;font-weight:var(--semi);overflow-wrap:anywhere}
 button.link,.actions button.link{background:none;padding:var(--s075) var(--s050);color:var(--link);font-weight:500}
 button.link:hover{text-decoration:underline}
 button.link.inline{padding:0;min-height:0;font-weight:var(--semi)}
 .actions button.link:disabled{background:none}
+/* Overflow menu (ADS DropdownMenu with a subtle "…" trigger) for actions that change the agent itself. */
+.more{position:relative;margin-left:auto}
+.actions .more>button{background:none;padding:var(--s050) var(--s100);font-weight:var(--bold);letter-spacing:1px}
+.actions .more>button:hover,.actions .more>button[aria-expanded=true]{background:var(--btn)}
+.menu{position:absolute;right:0;top:calc(100% + var(--s050));z-index:3;min-width:160px;padding:var(--s050) 0;border-radius:var(--r100);background:var(--ds-surface-overlay,#fff);box-shadow:var(--ds-shadow-overlay,0 8px 12px #091e4226,0 0 1px #091e424f)}
+.actions .menu button{display:block;width:100%;border-radius:0;background:none;font-weight:400;padding:var(--s075) var(--s150);white-space:nowrap}
+.actions .menu button:hover,.actions .menu button:focus-visible{background:var(--btn)}
 .actmsg{margin:0 0 var(--s100);color:var(--ink);overflow-wrap:anywhere}
 .actmsg:empty{display:none}
 .tryresult{margin:0 0 var(--s150)}
 .tryresult:empty{display:none}
-.refused,.guardmiss{border:1px solid var(--redline);border-radius:var(--r200);padding:var(--s100) var(--s150);background:var(--bg);color:var(--ink)}
-.refused b{display:block;color:var(--red)}
-.refused p{margin:var(--s050) 0 0;overflow-wrap:anywhere}
-.guardmiss{border-color:var(--ds-border-warning,#e56910);overflow-wrap:anywhere}
-.guardmiss b{display:block;color:var(--amber)}
-.guardmiss p{margin:var(--s075) 0 0}
-.guardmiss .guardhow{font-weight:var(--semi)}
-.guardmiss ol{margin-top:var(--s025)}
-.guardmiss button{margin-top:var(--s100)}
-.moved{margin:0 0 var(--s075);color:var(--teal);overflow-wrap:anywhere}
-.tryerr{margin:0;color:var(--red);overflow-wrap:anywhere}
-.tryerr.perm{color:var(--ink);border-left:3px solid var(--redline);padding-left:var(--s100)}
+.tryresult ol{margin-top:var(--s025)}
+.tryresult .sm-body>button{margin-top:var(--s100)}
+.guardhow{font-weight:var(--semi)}
+.moved{color:var(--ink);overflow-wrap:anywhere}
+.tryerr{margin:0;overflow-wrap:anywhere}
 .keylink{background:none;border:0;padding:0;min-height:0;font:inherit;font-weight:var(--semi);color:var(--link);cursor:pointer}
-.keylink:hover{text-decoration:underline}
+.keylink:hover{text-decoration:underline;background:none}
 .actmsg.bad{color:var(--red)}
-.err{color:var(--red);margin:0}
+.err{margin:0}
 .footer{margin-top:var(--s050)}
 @media(max-width:419px){
-.verdict{padding:var(--s100) var(--s150)}
-.vt b{font:var(--f-hs);font-size:22px}
+.sm{gap:var(--s150)}
 ul,ol{padding-left:var(--s200)}
-.stamp{left:var(--s100);top:var(--s100);font-size:16px;padding:1px var(--s075);border-width:1.5px}
-.lbl{font-size:10.5px;padding:0 var(--s050)}
 }
-@media(prefers-reduced-motion:reduce){.stamp{animation:none}svg *,.lbl{transition:none!important}}
+@media(prefers-reduced-motion:reduce){svg *,.lbl{transition:none!important}}
 </style>
 </head>
 <body>
 <header class="head">
   <svg class="logo" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M19.4 12.1A7.4 7.4 0 1 1 11.9 4.6" fill="none" stroke="var(--logo-ink)" stroke-width="3.2"/><circle cx="12" cy="12" r="2.8" fill="var(--logo-ink)"/><circle cx="17.23" cy="6.77" r="3.8" fill="var(--logo-red)"/></svg>
   <span class="name">Ouch</span>
-  <span class="live" id="live" role="status">Walking the graph…</span>
+  <span class="live" id="live" role="status">Checking linked work…</span>
 </header>
+<div id="viewtop"></div>
 <div id="verdict" aria-live="polite"></div>
-<div id="actions" class="actions" role="group" aria-label="Act on this verdict" hidden></div>
+<div id="actions" class="actions" role="group" aria-label="What you can do" hidden></div>
 <p id="actmsg" class="actmsg" role="status" tabindex="-1"></p>
 <div id="tryresult" class="tryresult" role="status" aria-live="polite"></div>
 <div class="viz" id="viz">
-  <div id="stage" class="stage" role="img" tabindex="0" aria-label="3D impact of this work item. Drag or use the arrow keys to rotate. Enter steps through the key nodes."><div id="gl"></div><div id="labels"></div></div>
-  <svg id="g" role="img" aria-label="Impact of this work item" hidden></svg>
+  <div id="stage" class="stage" role="img" tabindex="0" aria-label="What this work item is linked to, in 3D. Drag or use the arrow keys to turn it. Enter steps through the named items."><div id="gl"></div><div id="labels"></div></div>
+  <svg id="g" role="img" aria-label="What this work item is linked to" hidden></svg>
+  <p id="legend" class="legend" hidden></p>
 </div>
-<div id="empty" class="empty" role="note" hidden></div>
 <details id="details" class="details">
   <summary>Details</summary>
-  <div class="prev" role="group" aria-label="Preview as">
-    <span class="muted">Preview as</span>
-    <button id="human" aria-pressed="true" type="button">Person</button>
-    <button id="agent" aria-pressed="false" type="button">AI agent</button>
-  </div>
+  <div id="viewslot"><div class="viewas" id="viewas" role="group" aria-label="View as">
+    <span class="muted">View as</span>
+    <span class="seg"><button id="human" aria-pressed="true" type="button">Person</button><button id="agent" aria-pressed="false" type="button">AI agent</button></span>
+  </div></div>
   <div id="info"></div>
   <button id="replay" class="replay" type="button" hidden>Replay</button>
   <p class="muted" id="foot"></p>
 </details>
-<footer id="footer" class="footer" hidden><button type="button" class="link" id="allact">All agent activity</button></footer>
+<footer id="footer" class="footer" hidden><button type="button" class="link" id="allact">All AI agent activity</button></footer>
 <script src="main.js"></script>
 </body>
 </html>

@@ -1,15 +1,13 @@
-// 3D impact view: the work item at the centre, each hop on its own shell. When the view opens, a light pulse
-// travels along the edges hop by hop from the origin (ease-out, about 1.2 s, once) and lights each node as it
-// arrives. Then the story path is drawn: for an AI agent outside its clearance the breach path, else the path the
-// panel names (opts.path, for example to the nearest decision a Check names). When the verdict is stop the panel
-// shows the Stopped stamp (via onStop) as the pulse ends.
-// The story reads in two seconds: the origin (blue), one thick coloured path to the node that matters (red for an
-// agent's Stop, amber for a Check) with a soft ring on that node, every other edge thin and grey, and the nodes
-// nothing reaches small and pale. The camera frames the origin, the reached nodes and the path with some padding,
-// so a stray far node never shrinks the story. Labels are HTML and keep clear of each other, the stamp and the
-// key nodes; a label pushed away from its node gets a thin leader line.
-// Look: light and clean. Satin spheres, thin lines, no floor or shadows. Colours come from the Atlassian design
-// tokens, so the stage follows Jira's light and dark themes.
+// 3D impact view: the work item at the centre, each link step on its own shell. When the view opens, one short
+// blue pulse (about 0.6 s, once) travels out along the links and lights each node as it arrives. Then the story path
+// is drawn: for an AI agent outside its assigned work the breach path, else the path the panel names (opts.path, for
+// example to the nearest decision a Check names), as one thick token-coloured line with a thin flat ring on the
+// node that matters.
+// Calm on purpose (docs/research/ui-slop-audit.md, section 3): matte nodes in Atlassian design tokens under one soft
+// light, no glow or rim light, no floor or shadows, no unexplained rings. Only the origin, the path and the named
+// nodes are drawn in full; every other node is a small faint dot. The camera frames the origin, the reached nodes and
+// the path, so a stray far node never shrinks the story. Labels are HTML and keep clear of each other and the key
+// nodes; a label pushed away from its node gets a thin leader line. Colours follow Jira's light and dark themes.
 // Cost: a handful of draw calls whatever the graph size (nodes and edges are one draw call each).
 import * as THREE from 'three';
 
@@ -19,7 +17,7 @@ const LABEL_H = 18;
 const MARGIN = 0.86; // the fitted story fills at most this share of the frame
 const NARROW = 420; // Jira's issue view with its right sidebar renders the panel about 340px wide
 const TAN = Math.tan((45 / 2) * (Math.PI / 180));
-const PULSE_MS = 1200; // the whole pulse, origin to the outer shell
+const PULSE_MS = 600; // the whole pulse, origin to the outer shell: one short authored moment
 const SEG = 10; // sub-segments per edge, so the pulse can travel along it
 const FLAT = 0.75; // shells are flattened vertically
 
@@ -64,12 +62,16 @@ function palette(el) {
     blue: cssColor(el, 'var(--ds-icon-brand, #0c66e4)'),
     red: cssColor(el, 'var(--ds-icon-danger, #c9372c)'),
     amber: cssColor(el, 'var(--ds-icon-warning, #e56910)'),
+    icon: cssColor(el, 'var(--ds-icon, #44546f)'),
+    border: cssColor(el, 'var(--ds-border, #091e4224)'),
   };
   P.dark = P.bg.getHSL({}).l < 0.5;
-  // Neutrals: unreached nodes fade into the stage, reached ones are slate, high-risk ones a deeper slate.
-  P.idle = P.sub.clone().lerp(P.bg, P.dark ? 0.68 : 0.74);
-  P.lo = P.sub.clone().lerp(P.bg, P.dark ? 0.05 : 0.18);
-  P.hi = P.ink.clone().lerp(P.sub, P.dark ? 0.15 : 0.42);
+  // Neutrals: named nodes in the icon token; everything else (unreached, or reached but unnamed) a faint dot, the
+  // border token at about 35% over the stage. The border token is itself translucent, so it is mixed from text.
+  P.idle = P.sub.clone().lerp(P.bg, P.dark ? 0.72 : 0.78);
+  P.faint = P.idle;
+  P.lo = P.icon.clone();
+  P.hi = P.icon.clone();
   P.edgeIdle = P.bg.clone().lerp(P.sub, P.dark ? 0.22 : 0.2);
   P.edgeOn = P.bg.clone().lerp(P.sub, P.dark ? 0.45 : 0.45);
   return P;
@@ -77,24 +79,6 @@ function palette(el) {
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const easeOut = (x) => 1 - (1 - clamp(x, 0, 1)) ** 3;
-
-/** A soft ring (bright band fading both ways), white: the sprite's colour tints it. */
-function ringTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d');
-  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  grad.addColorStop(0, 'rgba(255,255,255,0)');
-  grad.addColorStop(0.42, 'rgba(255,255,255,0.05)');
-  grad.addColorStop(0.62, 'rgba(255,255,255,0.75)');
-  grad.addColorStop(0.72, 'rgba(255,255,255,0.35)');
-  grad.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 128, 128);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.NoColorSpace;
-  return t;
-}
 
 /** Hop distances from one node over the (undirected) edges. */
 function hopsFrom(start, edges) {
@@ -114,7 +98,7 @@ function hopsFrom(start, edges) {
 
 const Y = new THREE.Vector3(0, 1, 0);
 
-export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
+export function mount3d(host, labelsHost) {
   const stage = host.closest('.stage') || host;
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -122,18 +106,11 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
   host.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
-  // Soft studio light: a sky/ground fill for the satin falloff, one key light from the upper left, a weak rim.
-  const hemi = new THREE.HemisphereLight(0xffffff, 0xd8dde3, 1.35);
+  // One soft sky/ground light for matte (Lambert) nodes: a little shape, no highlights, no rim.
+  const hemi = new THREE.HemisphereLight(0xffffff, 0xd8dde3, 2.6);
   scene.add(hemi);
-  const key = new THREE.DirectionalLight(0xffffff, 1.5);
-  key.position.set(-5, 9, 7);
-  scene.add(key);
-  const rim = new THREE.DirectionalLight(0xffffff, 0.35);
-  rim.position.set(6, 2, -6);
-  scene.add(rim);
   const world = new THREE.Group();
   scene.add(world);
-  const ringTex = ringTexture();
   const unitSphere = new THREE.SphereGeometry(1, 32, 20);
   // Leader lines from a node to a label that had to move away from it: one SVG over the canvas.
   const SVGNS = 'http://www.w3.org/2000/svg';
@@ -217,7 +194,8 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
   };
   const size = () => {
     const w = host.clientWidth || 600;
-    const h = w < NARROW ? Math.max(240, Math.round(w * 0.76)) : Math.max(300, Math.min(460, Math.round(w * 0.62)));
+    // Capped so the verdict and the actions stay above the fold in Jira's sidebar: 240px narrow, 280px wider.
+    const h = w < NARROW ? 240 : 280;
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -300,8 +278,8 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     clear();
     const P = palette(stage);
     renderer.setClearColor(P.bg);
-    hemi.groundColor.copy(P.dark ? P.bg.clone().lerp(P.sub, 0.2) : P.bg.clone().lerp(P.sub, 0.15));
-    hemi.intensity = P.dark ? 1.1 : 1.35;
+    hemi.groundColor.copy(P.dark ? P.bg.clone().lerp(P.sub, 0.35) : P.bg.clone().lerp(P.sub, 0.25));
+    hemi.intensity = P.dark ? 2.4 : 2.6;
     const nodes = data.graph.nodes;
     const key = data.issueKey;
     const hopOf = (n) => (n.id === key ? 0 : n.hops ?? null);
@@ -323,11 +301,11 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     const tone = data.verdict === 'stop' ? P.red : P.amber;
     if (target) stage.dataset.target = `${target}|${data.verdict === 'stop' ? 'red' : 'amber'}`;
 
-    // Nodes: one instanced mesh of satin spheres; colour per instance. Unreached nodes are small.
+    // Nodes: one instanced mesh of matte spheres; colour per instance. Unreached nodes are small faint dots.
     const order = nodes.slice();
-    const nodeMesh = new THREE.InstancedMesh(unitSphere, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0 }), order.length);
+    const nodeMesh = new THREE.InstancedMesh(unitSphere, new THREE.MeshLambertMaterial({ color: 0xffffff }), order.length);
     nodeMesh.frustumCulled = false;
-    const radius = order.map((n) => (n.id === key ? 0.27 : n.id === target ? 0.25 : hopOf(n) == null ? 0.085 : HIGH.has(n.type) ? 0.18 : 0.12));
+    const radius = order.map((n) => (n.id === key ? 0.27 : n.id === target ? 0.25 : hopOf(n) == null ? 0.06 : HIGH.has(n.type) ? 0.18 : 0.12));
     order.forEach((n, i) => nodeMesh.setColorAt(i, P.idle));
     nodeMesh.name = 'nodes';
     world.add(nodeMesh);
@@ -364,22 +342,6 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     }
     stage.dataset.pulse2 = lane ? (reduce ? 'still' : 'on') : 'none';
 
-    // The agent's clearance boundary: two thin neutral rings just outside the first shell.
-    let fence = null;
-    if (breachPath.length > 1) {
-      fence = new THREE.Group();
-      const R = SHELL + 0.35;
-      const ringCol = P.sub.clone().lerp(P.bg, 0.45);
-      for (const tilt of [Math.PI / 2, 0]) {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(R, 0.01, 6, 128), new THREE.MeshBasicMaterial({ color: ringCol, transparent: true, opacity: 0.45 }));
-        ring.rotation.x = tilt;
-        ring.scale.y = tilt ? 1 : FLAT;
-        fence.add(ring);
-      }
-      fence.name = 'fence';
-      world.add(fence);
-    }
-
     // What the camera frames: the origin, every reached node and the story path, each padded by its radius.
     const fitPts = [];
     order.forEach((n, i) => {
@@ -395,7 +357,7 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     hover.className = 'lbl';
     hover.style.opacity = '0';
     state = {
-      data, opts, P, hopOf, hopById, pos, SHELL, maxHop, reachedMax, order, radius, nodeMesh, lines, edges, lane, fence, fitPts, tone,
+      data, opts, P, hopOf, hopById, pos, SHELL, maxHop, reachedMax, order, radius, nodeMesh, lines, edges, lane, fitPts, tone, named: new Set(),
       path, target, ring: null, labels: [], hoverEl: hover, hover: null, focus: null, lift: new Float32Array(order.length), t0: performance.now(), lit: new Set(), pop: new Map(), stopped: false, settled: false,
     };
     fitKey = '';
@@ -439,6 +401,13 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     });
     state.short = short;
     labelsHost.appendChild(state.hoverEl);
+    // Only named nodes (and the origin, the path and shared nodes) are drawn in full; the rest fade to faint dots.
+    state.named = new Set([key, ...path, ...labelled.map((n) => n.id), ...data.graph.nodes.filter((n) => n.shared).map((n) => n.id)].map(String));
+    for (const id of state.lit) {
+      const i = state.order.findIndex((n) => n.id === id);
+      if (i >= 0) state.nodeMesh.setColorAt(i, colourOf(state.order[i]));
+    }
+    if (state.nodeMesh.instanceColor) state.nodeMesh.instanceColor.needsUpdate = true;
   }
 
   /** Jump to the end state: every reached node lit, edges at rest, no pulse. */
@@ -455,6 +424,7 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     if (n.id === data.issueKey) return P.blue;
     if (n.id === target) return tone;
     if (n.shared) return P.amber;
+    if (!state.named.has(String(n.id))) return P.faint;
     return HIGH.has(n.type) ? P.hi : P.lo;
   }
 
@@ -473,7 +443,7 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     state.stopped = true;
     const { data, pos, path, target, tone } = state;
     // The story path: one thick coloured tube from the origin to the node that matters, drawn as the pulse ends,
-    // and a soft ring around that node.
+    // and a thin flat ring around that node that always faces the camera (no glow sprite).
     if (path.length > 1) {
       const curve = new THREE.CurvePath();
       for (let i = 0; i < path.length - 1; i++) curve.add(new THREE.LineCurve3(pos[path[i]], pos[path[i + 1]]));
@@ -481,15 +451,13 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
       tube.userData.breach = true;
       tube.name = 'path';
       world.add(tube);
-      const ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex, color: tone, transparent: true, opacity: state.P.dark ? 0.55 : 0.45, depthWrite: false }));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.4, 48), new THREE.MeshBasicMaterial({ color: tone, side: THREE.DoubleSide }));
       ring.position.copy(pos[target]);
-      ring.scale.setScalar(1.25);
       ring.name = 'ring';
       world.add(ring);
       state.ring = ring;
       stage.dataset.path = String(path.length - 1);
     }
-    if (data.verdict === 'stop') onStop();
   }
 
   /**
@@ -536,7 +504,7 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     col.needsUpdate = true;
   }
 
-  // ---------- labels: placed in priority order, clear of each other, the stamp and the key nodes ----------
+  // ---------- labels: placed in priority order, clear of each other and the key nodes ----------
   const v = new THREE.Vector3();
   const vw = new THREE.Vector3();
   function screenOf(id, lift, r, w, h) {
@@ -558,11 +526,6 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
     const rank = (id) => (id === key ? 0 : id === target ? 1 : path.includes(id) ? 2 : 3);
     items.sort((a, b) => rank(a.L.n.id) - rank(b.L.n.id) || a.sy - b.sy);
     const placed = [];
-    const stamp = stage.parentElement?.querySelector('.stamp');
-    if (stamp) {
-      const a = stamp.getBoundingClientRect(), b = stage.getBoundingClientRect();
-      placed.push({ x: a.left - b.left, y: a.top - b.top, w: a.width, h: a.height });
-    }
     // The labelled nodes themselves are obstacles: no label covers the origin, the node that matters or any other
     // labelled node.
     for (const it of items) if (it.vis) placed.push({ x: it.sx - it.rp, y: it.sy - it.rp, w: it.rp * 2, h: it.rp * 2 });
@@ -631,6 +594,7 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
 
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
+  const q2 = new THREE.Quaternion();
   const sc = new THREE.Vector3();
   const p3 = new THREE.Vector3();
   function loop() {
@@ -671,13 +635,18 @@ export function mount3d(host, labelsHost, { onStop = () => {} } = {}) {
         const target = n.id === active ? 0.16 : 0;
         lift[i] = reduce ? target : lift[i] + (target - lift[i]) * 0.2;
         const started = state.pop.get(n.id);
-        const pop = started && !reduce ? 1 + 0.18 * Math.sin(Math.PI * clamp((now - started) / 320, 0, 1)) : 1;
-        const r = radius[i] * pop * (1 + lift[i] * 0.9);
+        const pop = started && !reduce ? 1 + 0.12 * Math.sin(Math.PI * clamp((now - started) / 200, 0, 1)) : 1;
+        const faint = state.named.has(String(n.id)) || n.id === active ? 1 : 0.6;
+        const r = radius[i] * pop * faint * (1 + lift[i] * 0.9);
         p3.copy(state.pos[n.id]);
         p3.y += lift[i];
         nodeMesh.setMatrixAt(i, m4.compose(p3, q, sc.setScalar(r)));
       });
-      if (state.ring) state.ring.position.copy(state.pos[state.target]).setY(state.pos[state.target].y + liftOf(state.target));
+      if (state.ring) {
+        state.ring.position.copy(state.pos[state.target]).setY(state.pos[state.target].y + liftOf(state.target));
+        // Face the camera: the ring lives in the turned world group, so undo the turn and look at the camera.
+        state.ring.quaternion.copy(camera.quaternion).premultiply(q2.setFromAxisAngle(Y, -turn));
+      }
       nodeMesh.instanceMatrix.needsUpdate = true;
       placeLabels(liftOf);
     }

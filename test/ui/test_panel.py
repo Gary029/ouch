@@ -37,7 +37,7 @@ DECISION_READABLE = '''() => { const d = [...document.querySelectorAll('.lbl')].
  if (!d) return 'no decision label'; if (+d.style.opacity !== 1) return 'opacity ' + d.style.opacity;
  const r = d.getBoundingClientRect(), s = document.getElementById('stage').getBoundingClientRect();
  if (r.left < s.left - 1 || r.right > s.right + 1 || r.top < s.top - 1 || r.bottom > s.bottom + 1) return 'off stage';
- for (const o of document.querySelectorAll('.lbl, .stamp')) { if (o === d || (o.classList.contains('lbl') && +o.style.opacity === 0)) continue; const q = o.getBoundingClientRect();
+ for (const o of document.querySelectorAll('.lbl')) { if (o === d || (o.classList.contains('lbl') && +o.style.opacity === 0)) continue; const q = o.getBoundingClientRect();
    if (r.left < q.right - 1 && q.left < r.right - 1 && r.top < q.bottom - 1 && q.top < r.bottom - 1) return 'covered by ' + o.textContent.slice(0, 30); }
  return ''; }'''
 NO_REPEAT = '''() => { const lis = [...document.querySelectorAll('#verdict li, #details li')].map(l => l.textContent);
@@ -61,7 +61,7 @@ def opendet(p): p.evaluate("() => { document.getElementById('details').open = tr
 
 
 def view(p, kind):
-    """The Person / AI agent preview switch lives inside Details: open it, then click."""
+    """The Person / AI agent switch: at the top when no agent is assigned (or on the demo item), else inside Details."""
     opendet(p); p.click('#' + kind)
 
 
@@ -89,37 +89,38 @@ with sync_playwright() as pw:
     gl = p.evaluate("() => !document.getElementById('stage').hidden && !!document.querySelector('#gl canvas')")
     check('3D mounted (WebGL available in headless)', gl)
     check('loads with no console errors', not errs, '; '.join(errs))
-    vt = verdict_text(p); sc = p.evaluate('window.__ouchLast.score'); check('human default: warn, score shown', first(vt) == 'Check' and f'Risk {sc}/100' in vt, str(vt.splitlines()[0:2]))
-    check('no stamp on human/warn', p.locator('.stamp').count() == 0)
+    vt = verdict_text(p); check('human default: warn, plain title and a risk lozenge (no number)', first(vt) == 'Worth a second look' and 'Medium risk' in vt and '/100' not in vt, str(vt.splitlines()[0:2]))
+    check('verdict is a warning section message (icon, 14px title, 4px radius, 16px padding, no stripe)', p.evaluate("() => { const sm = document.querySelector('#verdict .sm'); const cs = getComputedStyle(sm), t = getComputedStyle(sm.querySelector('.vt b')); return sm.classList.contains('warning') && !!sm.querySelector('svg.sm-icon') && cs.borderTopLeftRadius === '4px' && cs.paddingTop === '16px' && t.fontSize === '14px' && cs.borderLeftWidth === '0px'; }"))
+    check('no stamp anywhere', p.locator('.stamp').count() == 0)
     check('copy: no (s), undefined, zero counts or AI disclaimer (human)', not COPY_BAD.search(vt + p.inner_text('#foot')), vt[:300])
-    gap = p.evaluate("() => document.getElementById('details').getBoundingClientRect().top - document.getElementById('stage').getBoundingClientRect().bottom")
-    check('no empty gap under the 3D stage', gap < 30, f'gap={gap}')
+    gap = p.evaluate("() => document.getElementById('details').getBoundingClientRect().top - document.getElementById('legend').getBoundingClientRect().bottom")
+    check('no empty gap under the 3D stage and its legend', gap < 30, f'gap={gap}')
     check('stage background follows --ds-surface-sunken (light)', close(canvas_corner(p), (247, 248, 249)), str(canvas_corner(p)))
     p.screenshot(path=f'{OUT}/01_human_warn_560.png', full_page=True)
     view(p, 'agent'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('stop')", timeout=5000)
-    vt = verdict_text(p); sc = p.evaluate('window.__ouchLast.score'); check('agent: stop, score shown', first(vt) == 'Stop' and f'Risk {sc}/100' in vt, str(vt.splitlines()[0:2]))
+    vt = verdict_text(p); check('agent: stop, plain title and a risk lozenge', first(vt) == 'Needs a person’s OK first' and 'High risk' in vt and 'danger' in p.get_attribute('#verdict .lozenge', 'class') and '/100' not in vt and 'error' in p.get_attribute('#verdict .sm', 'class'), str(vt.splitlines()[0:2]))
+    check('risk score and its parts in Details', p.evaluate("() => document.getElementById('foot').textContent").startswith('Risk score '), p.inner_text('#foot'))
     check('copy: no (s), undefined, zero counts or AI disclaimer (agent)', not COPY_BAD.search(vt + p.inner_text('#foot')), vt[:300])
     check('aria-pressed swaps', p.get_attribute('#agent', 'aria-pressed') == 'true' and p.get_attribute('#human', 'aria-pressed') == 'false')
     p.wait_for_timeout(4000)
-    check('stamp appears on stop', p.locator('.stamp').count() == 1)
-    stamp = p.evaluate("""() => { const s = document.querySelector('.stamp'); if (!s) return null; const cs = getComputedStyle(s); const m = new DOMMatrix(cs.transform);
-      const probe = document.createElement('span'); probe.style.color = 'var(--ds-text-danger, #ae2e24)'; document.body.appendChild(probe); const want = getComputedStyle(probe).color; probe.remove();
-      return { color: cs.color, want, deg: Math.abs(Math.atan2(m.b, m.a) * 180 / Math.PI), shadow: cs.boxShadow + cs.textShadow }; }""")
-    check('stamp uses the danger token, rotated at most 3 degrees, no glow', stamp and stamp['color'] == stamp['want'] and stamp['deg'] <= 3.01 and 'rgb' not in stamp['shadow'], str(stamp))
+    check('no stamp on stop (the verdict says it once)', p.locator('.stamp').count() == 0)
+    objs = str(p.evaluate("() => window.__ouch3d.probe().objects"))
+    check('3D: no glow sprite, no clearance fence', 'Sprite' not in objs and 'fence' not in objs, objs)
+    check('one-line legend under the stage', p.locator('#legend').is_visible() and 'This work item' in p.inner_text('#legend') and 'AI agent would cross' in p.inner_text('#legend'), p.inner_text('#legend'))
     check('decision label readable in the default agent view', p.evaluate(DECISION_READABLE) == '', p.evaluate(DECISION_READABLE))
     coll = p.evaluate(LBL_COLLIDE); check('3D labels do not overlap each other', not coll, ' | '.join(coll))
     p.screenshot(path=f'{OUT}/02_agent_stop_560.png', full_page=True)
     opendet(p); p.click('#replay'); p.wait_for_timeout(80)
-    gone = p.locator('.stamp').count() == 0
-    p.wait_for_timeout(4000); back = p.locator('.stamp').count() == 1
-    check('replay restarts wave (stamp cleared then returns)', gone and back, f'cleared={gone} returned={back}')
+    lit0 = int(p.evaluate("() => +document.getElementById('stage').dataset.lit"))
+    p.wait_for_timeout(2000); lit1 = int(p.evaluate("() => +document.getElementById('stage').dataset.lit"))
+    check('replay restarts the pulse (fewer nodes lit, then all)', lit0 < lit1, f'{lit0} -> {lit1}')
     p.screenshot(path=f'{OUT}/03_agent_after_replay_560.png', full_page=True)
     view(p, 'human'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('warn')"); p.wait_for_timeout(3500)
-    check('stamp gone after switching back to human', p.locator('.stamp').count() == 0)
+    check('still no stamp after switching back to human', p.locator('.stamp').count() == 0)
     check('no console errors after interactions', not errs, '; '.join(errs))
     # live update from the walker
     p.evaluate("() => window.__ouchRealtime && window.__ouchRealtime({ phase: 'verdict' })"); p.wait_for_timeout(600)
-    live = p.inner_text('#live'); check('realtime rerun ends showing "Updated live"', live.startswith('Updated live') and 'node' in live, live)
+    live = p.inner_text('#live'); check('realtime rerun ends showing "Updated just now" (no node count)', live == 'Updated just now', live)
     # interaction affordances
     st = p.evaluate("() => { const s = getComputedStyle(document.getElementById('stage')); return { touch: s.touchAction, cursor: s.cursor }; }")
     check('stage lets the page scroll vertically on touch (touch-action: pan-y)', st['touch'] == 'pan-y', str(st))
@@ -129,13 +130,12 @@ with sync_playwright() as pw:
     # keyboard
     p.reload(); p.wait_for_selector('#verdict .vt'); p.locator('body').focus()
     order = []
-    for _ in range(3):
+    for _ in range(5):
         p.keyboard.press('Tab'); order.append(p.evaluate('document.activeElement.id || document.activeElement.tagName'))
-    check('Tab reaches ask, the 3D view, then Details', order[:3] == ['ask', 'stage', 'SUMMARY'], str(order))
+    check('Tab reaches the View as switch (top, no agent assigned), ask, the 3D view, then Details', order[:5] == ['human', 'agent', 'ask', 'stage', 'SUMMARY'], str(order))
+    check('View as switch sits at the top, above the verdict', p.evaluate("() => !!document.querySelector('#viewtop #viewas') && document.getElementById('viewas').getBoundingClientRect().bottom <= document.getElementById('verdict').getBoundingClientRect().top"))
     p.keyboard.press('Enter'); p.wait_for_timeout(100)
     check('Enter on the Details summary opens it (native disclosure)', p.evaluate("() => document.getElementById('details').open"))
-    p.keyboard.press('Tab'); nxt = p.evaluate('document.activeElement.id')
-    check('Tab inside Details reaches the Preview as switch', nxt == 'human', nxt)
     opendet(p); p.focus('#agent'); p.keyboard.press('Enter'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('stop')", timeout=5000)
     check('Enter on agent toggles', True)
     focus = p.evaluate("() => { const s = getComputedStyle(document.activeElement); return s.outlineStyle + ' ' + s.outlineColor; }")
@@ -180,23 +180,26 @@ with sync_playwright() as pw:
     vis = lambda p, sel: p.locator(sel).count() == 1 and p.locator(sel).is_visible()
     p, errs = newpage(b)
     ready(p)
-    lead = p.locator('#verdict .lead').all_inner_texts()
-    check('lead sentence (person warn)', lead == ['This change reaches the path of past incident INC-212 and the decision "retries max 3".'], str(lead))
+    check('no lead sentence that repeats the bullets', p.locator('#verdict .lead').count() == 0)
+    lis = p.locator('#verdict li').all_inner_texts()
+    check('reasons in plain words (no hops, nodes, clearance or percentages)', lis and not any(re.search(r'hop|node|clearance|% of', t) for t in lis) and 'Same route as the March outage (INC-212)' in lis, str(lis))
     check('person view, not assigned to an agent: ask shown, approve hidden', vis(p, '#ask') and p.locator('#approve').count() == 0, p.inner_text('#actions'))
     check('ask button names the next expert', p.inner_text('#ask') == 'Ask Dewi Lestari to review', p.inner_text('#ask'))
     check('hand-to line folded into the ask button', 'Hand to' not in verdict_text(p))
     p.click('#ask'); p.wait_for_function("() => document.getElementById('actmsg').textContent.startsWith('Asked')", timeout=3000)
-    check('ask: inline confirmation in a live region', p.inner_text('#actmsg') == 'Asked Dewi Lestari to review.' and p.get_attribute('#actmsg', 'role') == 'status', p.inner_text('#actmsg'))
-    check('ask: button settles as "Review requested", disabled', p.inner_text('#ask') == 'Review requested' and p.is_disabled('#ask'))
+    check('ask: inline confirmation in a live region', p.inner_text('#actmsg') == 'Asked Dewi Lestari in a comment on this work item.' and p.get_attribute('#actmsg', 'role') == 'status', p.inner_text('#actmsg'))
+    check('ask: button settles as "Asked Dewi Lestari · just now", disabled', p.inner_text('#ask') == 'Asked Dewi Lestari · just now' and p.is_disabled('#ask'), p.inner_text('#ask'))
     sent = p.evaluate("() => window.__ouchCalls.filter(c => c.name === 'askReview')")
     check('ask sends only the view, never a key or account id', sent == [{'name': 'askReview', 'actorKind': 'human'}], str(sent))
     view(p, 'agent'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('stop')", timeout=5000); p.wait_for_timeout(300)
-    lead = p.locator('#verdict .lead').all_inner_texts()
-    check('lead sentence (agent stop)', lead == ['An AI agent changing this would reach the decision "retries max 3" 1 hop away and the path of past incident INC-212.'], str(lead))
-    check('agent what-if: one primary "Approve for this agent", secondary ask, "See what Jira does" link', p.inner_text('#approve') == 'Approve for this agent' and 'primary' in p.get_attribute('#approve', 'class') and p.inner_text('#ask') in ('Ask Dewi Lestari', 'Review requested') and 'primary' not in (p.get_attribute('#ask', 'class') or '') and p.inner_text('#trybtn') == 'See what Jira does' and p.locator('#actions .primary').count() == 1, p.inner_text('#actions'))
+    lis = p.locator('#verdict li').all_inner_texts()
+    check('agent stop: the breach in plain words, type said once', lis and lis[0] == 'Linked to the team decision “retries max 3” (1 link away), which is outside the agent’s work' and not any('Decision: retries' in t for t in lis), str(lis))
+    check('agent what-if, no agent assigned: one primary "Approve for AI agents", ask kept in its done state, "Try it as an agent" link', p.inner_text('#approve') == 'Approve for AI agents' and 'primary' in p.get_attribute('#approve', 'class') and p.inner_text('#ask').startswith('Asked Dewi Lestari') and 'primary' not in (p.get_attribute('#ask', 'class') or '') and p.inner_text('#trybtn') == 'Try it as an agent' and p.locator('#actions .primary').count() == 1, p.inner_text('#actions'))
     p.focus('#approve'); p.keyboard.press('Enter')
     p.wait_for_function("() => document.getElementById('actmsg').textContent.startsWith('Approved')", timeout=3000)
     check('approve: confirmation', p.inner_text('#actmsg') == 'Approved. An AI agent can now move this item.', p.inner_text('#actmsg'))
+    p.wait_for_timeout(500)
+    check('approve: the verdict turns into a success message, "Approved by you"', first(verdict_text(p)) == 'Approved by you' and 'success' in p.get_attribute('#verdict .sm', 'class'), verdict_text(p)[:100])
     p.wait_for_timeout(600)
     check('approve: re-runs the check and keeps the message', p.evaluate("() => window.__ouchCalls.filter(c => c.name === 'assess').length") >= 3 and p.inner_text('#actmsg').startswith('Approved'))
     check('approve: "Approved by you · Undo", approve gone', vis(p, '#undo') and p.inner_text('#undo') == 'Undo' and p.inner_text('#actions .state') == 'Approved by you ·' and p.locator('#approve').count() == 0, p.inner_text('#actions'))
@@ -207,10 +210,11 @@ with sync_playwright() as pw:
 
     p, errs = newpage(b); ready(p, 'assigned')
     check('assigned to an agent: opens in the AI agent view', p.get_attribute('#agent', 'aria-pressed') == 'true' and 'stop' in p.get_attribute('#verdict', 'class'), p.get_attribute('#verdict', 'class'))
-    check('assigned to an agent: one label, "Approve for this agent"', p.locator('#approve').count() == 1 and p.inner_text('#approve') == 'Approve for this agent', p.inner_text('#actions'))
+    check('assigned to an agent: the approve button names it, "Approve for Coding agent"', p.locator('#approve').count() == 1 and p.inner_text('#approve') == 'Approve for Coding agent', p.inner_text('#actions'))
+    check('assigned to an agent: the View as switch stays in Details', p.evaluate("() => !!document.querySelector('#details #viewas') && !document.querySelector('#viewtop #viewas')"))
     check('not an admin: no "Pause this agent" and no "All agent activity"', p.locator('#pause').count() == 0 and p.locator('#footer').is_hidden())
     view(p, 'human'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('warn')", timeout=5000); p.wait_for_timeout(300)
-    check('assigned, person preview: approve stays the one primary action', p.inner_text('#approve') == 'Approve for this agent' and p.locator('#trybtn').count() == 0, p.inner_text('#actions'))
+    check('assigned, person preview: approve stays the one primary action', p.inner_text('#approve') == 'Approve for Coding agent' and p.locator('#trybtn').count() == 0, p.inner_text('#actions'))
     p.context.close()
     p, errs = newpage(b); ready(p, 'demo')
     check('not assigned: opens in the person view', p.get_attribute('#human', 'aria-pressed') == 'true')
@@ -221,15 +225,19 @@ with sync_playwright() as pw:
 
     # --- kill switch and the activity page link (Jira admins only) ---
     p, errs = newpage(b, w=340); ready(p, 'admin')
-    check('admin, Stop with an agent assigned: "Pause this agent" link', vis(p, '#pause') and 'link' in p.get_attribute('#pause', 'class'), p.inner_text('#actions'))
-    check('admin: footer "All agent activity"', vis(p, '#allact') and p.inner_text('#allact') == 'All agent activity')
+    check('admin, Stop with an agent assigned: "Pause this agent" in the ••• menu, not the main row', vis(p, '#more') and p.locator('#pause').count() == 1 and not p.locator('#pause').is_visible(), p.inner_text('#actions'))
+    p.click('#more'); p.wait_for_timeout(50)
+    check('••• opens the menu, focus on its item', vis(p, '#pause') and p.get_attribute('#more', 'aria-expanded') == 'true' and p.evaluate('document.activeElement.id') == 'pause' and p.get_attribute('#pause', 'role') == 'menuitem')
+    p.keyboard.press('Escape'); p.wait_for_timeout(50)
+    check('Escape closes the menu, focus back on •••', not p.locator('#pause').is_visible() and p.evaluate('document.activeElement.id') == 'more')
+    check('admin: footer "All AI agent activity"', vis(p, '#allact') and p.inner_text('#allact') == 'All AI agent activity')
     p.click('#allact'); p.wait_for_timeout(100)
     check('"All agent activity" opens the ouch-activity admin page', p.evaluate('window.__ouchNavigated') == {'target': 'module', 'moduleKey': 'ouch-activity'}, str(p.evaluate('window.__ouchNavigated')))
-    p.click('#pause'); p.wait_for_function("() => document.getElementById('actmsg').textContent.startsWith('Agent paused')", timeout=3000); p.wait_for_timeout(500)
+    p.click('#more'); p.click('#pause'); p.wait_for_function("() => document.getElementById('actmsg').textContent.startsWith('Agent paused')", timeout=3000); p.wait_for_timeout(500)
     check('pause: "Agent paused" + Resume, focus on Resume', p.inner_text('#actions .state') == 'Agent paused' and vis(p, '#resume') and p.evaluate('document.activeElement.id') == 'resume', p.inner_text('#actions'))
-    check('pause: the verdict says the agent is paused', 'paused' in p.locator('#verdict .lead').inner_text(), p.locator('#verdict .lead').inner_text())
+    check('pause: the verdict says the agent is paused', first(verdict_text(p)) == 'This agent is paused', verdict_text(p)[:80])
     p.click('#resume'); p.wait_for_function("() => document.getElementById('actmsg').textContent.startsWith('Agent resumed')", timeout=3000); p.wait_for_timeout(500)
-    check('resume: back to Approve', vis(p, '#approve') and vis(p, '#pause'))
+    check('resume: back to Approve, Pause back in the menu', vis(p, '#approve') and vis(p, '#more') and p.locator('#pause').count() == 1)
     check('kill switch: console clean', not errs, '; '.join(errs)[:300])
     p.context.close()
     p, errs = newpage(b, w=340); ready(p, 'pausednotadmin')
@@ -243,7 +251,7 @@ with sync_playwright() as pw:
             p.context.close()
     p.context.close()
     p, errs = newpage(b); ready(p, 'zero')
-    check('pass verdict: no actions, no lead sentence', p.evaluate("() => document.getElementById('actions').hidden") and p.locator('#verdict .lead').count() == 0)
+    check('nothing linked: no actions, one information message', p.evaluate("() => document.getElementById('actions').hidden") and p.locator('#verdict .sm').count() == 1 and 'information' in p.get_attribute('#verdict .sm', 'class'))
     p.context.close()
     p, errs = newpage(b); ready(p, 'noreviewer', agent=True)
     check('no next expert: ask hidden, approve still offered', p.locator('#ask').count() == 0 and p.locator('#approve').count() == 1, p.inner_text('#actions'))
@@ -292,17 +300,15 @@ with sync_playwright() as pw:
     a = p.evaluate(AMBER)
     check('collision 2D: shared nodes amber (warning icon token)', sorted(a['shared']) == ['checkout', 'payments-api'] and all(f == a['want'] for f in a['fills']), str(a))
     check('collision: shared nodes labelled', 'Checkout' in a['labels'] and 'Payments API' in a['labels'], str(a['labels']))
-    check('collision: lane line with amber marker', lane_text(p) == ['Lane held by Triage agent on PAY-305 since 03:00 UTC. Shared: Payments API and Checkout.'] and a['dot'] == a['want'], f"{lane_text(p)} dot={a['dot']}")
-    lis = p.locator('#verdict li, #details li').all_text_contents()
-    check('collision: overlap reason not repeated under the lane line', not any(t.startswith('Overlaps') for t in lis), str(lis))
-    check('collision: lead sentence names the other lane', p.locator('#verdict .lead').inner_text().startswith("An AI agent changing this would reach another AI agent's lane on PAY-305"), p.locator('#verdict .lead').inner_text())
+    check('collision: other-agent line with amber marker, no "lane"', lane_text(p) == ['Triage agent is working on PAY-305 since 03:00 UTC. Both touch Payments API and Checkout.'] and a['dot'] == a['want'], f"{lane_text(p)} dot={a['dot']}")
+    lis = p.locator('#verdict li').all_text_contents()
+    check('collision: the first reason names the other AI agent in plain words', lis and lis[0] == 'Triage agent is already working on Payments API and Checkout (PAY-305)' and not any('lane' in t.lower() for t in lis), str(lis))
     check('collision: stop keeps "Ask … to review"', vis(p, '#ask'))
     check('collision 2D console clean', not errs, '; '.join(errs)[:300])
     p.context.close()
 
     p, errs = lane_page('collision', agent=False, gl='&nogl=1', wait=2500)
-    check('person view: lane line from the overlap, "For information" folded into it', lane_text(p) == ['Lane held by Triage agent on PAY-305 since 03:00 UTC. Shared: Payments API and Checkout.'] and not any('For information' in t for t in p.locator('#verdict li, #details li').all_text_contents()), str(lane_text(p)))
-    check('person view: the lane is folded into the lead sentence', p.locator('#verdict .lead').inner_text().startswith("This change reaches another AI agent's lane on PAY-305"), p.locator('#verdict .lead').inner_text())
+    check('person view: other-agent line from the overlap, no "For information"', lane_text(p) == ['Triage agent is working on PAY-305 since 03:00 UTC. Both touch Payments API and Checkout.'] and not any('For information' in t for t in p.locator('#verdict li, #details li').all_text_contents()), str(lane_text(p)))
     check('person view: shared nodes amber too', len(p.evaluate(AMBER)['shared']) == 2)
     p.context.close()
 
@@ -323,24 +329,23 @@ with sync_playwright() as pw:
     p.context.close()
 
     p, errs = lane_page('collisionapproved', wait=1500)
-    check('collision approved: lane line says a person approved sharing', lane_text(p) and lane_text(p)[0].endswith('A person approved sharing this lane.'), str(lane_text(p)))
-    check('collision approved: lead does not call it a collision', "another AI agent's lane" not in p.locator('#verdict .lead').inner_text())
+    check('collision approved: the line says a person approved sharing', lane_text(p) and lane_text(p)[0].endswith('A person approved sharing this work.'), str(lane_text(p)))
     p.context.close()
     p, errs = lane_page('lanehold', wait=1500)
-    check('lane held by this item: says so and names the overlap', lane_text(p) == ['This item holds the lane for Coding agent since 02:00 UTC. Triage agent on PAY-305 overlaps it on Payments API.'], str(lane_text(p)))
+    check('this item is an agent\'s work: says so and names the overlap', lane_text(p) == ['Coding agent is working on this item since 02:00 UTC. Triage agent on PAY-305 also touches Payments API.'], str(lane_text(p)))
     p.context.close()
     p, errs = lane_page('delegated', wait=800)
     dl = p.locator('#info .dele').all_text_contents()
-    check('delegation: one muted line', dl == ['Acting for PAY-2 (Triage agent): clearance narrowed to both.'] and 'bad' not in (p.get_attribute('#info .dele', 'class') or ''), str(dl))
+    check('delegation: one muted line', dl == ['Working for PAY-2 (Triage agent), so it may only change what both may change.'] and 'bad' not in (p.get_attribute('#info .dele', 'class') or ''), str(dl))
     check('no lane line without lanes', p.locator('#info .lane').count() == 0)
     p.context.close()
     p, errs = lane_page('delegationrejected', wait=800)
     dl = p.locator('#info .dele').all_text_contents()
-    check('delegation rejected: the refusal, in the danger colour', dl == ['Delegation refused: the chain loops back to PAY-13, so Ouch refuses it and every change is outside clearance.'] and 'bad' in p.get_attribute('#info .dele', 'class'), str(dl))
+    check('delegation rejected: the refusal, in the danger colour', dl == ['Ouch couldn’t confirm who this AI agent works for: the chain loops back to PAY-13, so Ouch refuses it and every change is outside its work.'] and 'bad' in p.get_attribute('#info .dele', 'class'), str(dl))
     p.context.close()
     p, errs = lane_page('handoffagent', wait=800)
     alt = p.locator('#info .alt').all_text_contents()
-    check('handoff: ask button stays, the AI agent that could take it is in Details', vis(p, '#ask') and alt == ['An AI agent cleared for this change: PAY-305 (Triage agent)'] and p.locator('#actions .alt').count() == 0, str(alt))
+    check('handoff: ask button stays, the AI agent that could take it is in Details', vis(p, '#ask') and alt == ['Triage agent on PAY-305 is allowed to make this change.'] and p.locator('#actions .alt').count() == 0, str(alt))
     opendet(p); p.click('#handagent'); p.wait_for_timeout(100)
     check('handoff: the item key opens the work item', p.evaluate('window.__ouchNavigated') == '/browse/PAY-305', str(p.evaluate('window.__ouchNavigated')))
     p.context.close()
@@ -350,7 +355,7 @@ with sync_playwright() as pw:
     p, errs = lane_page('demo', wait=600)
     check('demo: no lane, delegation or handoff lines (fields absent)', p.locator('#info .lane, #info .dele, #info .alt').count() == 0 and p.evaluate("() => document.getElementById('stage').dataset.pulse2") == 'none')
     p.evaluate("() => window.__ouchRealtime({ phase: 'lanes' })"); p.wait_for_timeout(600)
-    check("realtime 'lanes' ping re-runs the check", p.inner_text('#live').startswith('Updated live'), p.inner_text('#live'))
+    check("realtime 'lanes' ping re-runs the check", p.inner_text('#live') == 'Updated just now', p.inner_text('#live'))
     p.context.close()
     for w in (320, 340, 560):
         for dark in (False, True):
@@ -368,8 +373,8 @@ with sync_playwright() as pw:
                     p.context.close()
 
     # --- try an AI agent move (Ouch's app account attempts the move; Jira's validator answers) ---
-    REFUSAL = "Ouch stopped this: PAY-12 \u2192 PAY-11 (a decision outside the agent's clearance). A person can approve it in the Ouch panel on this work item."
-    HELPER = "Ouch's own app account tries to move this to In Progress, the way an AI agent would. Your own moves are never blocked."
+    REFUSAL = "Ouch held this move: PAY-12 is linked to a team decision (PAY-11) that's outside the agent's work. Ask a person to approve it in the Ouch panel on PAY-12."
+    HELPER = "Ouch moves this to In Progress the way an AI agent would, so you can see what Jira does. Your own moves are never blocked."
     assess_n = lambda p: p.evaluate("() => window.__ouchCalls.filter(c => c.name === 'assess').length")
     def move_page(case, w=560, dark=False, agent=True):
         p, errs = newpage(b, w=w, dark=dark)
@@ -380,16 +385,16 @@ with sync_playwright() as pw:
     p, errs = move_page('agentmoverefused', agent=False)
     check('try move: hidden in the person view', p.locator('#trybtn').count() == 0)
     view(p, 'agent'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('stop')", timeout=5000); p.wait_for_timeout(300)
-    check('try move: a text link in the action row, helper as its tooltip', vis(p, '#actions #trybtn') and p.inner_text('#trybtn') == 'See what Jira does' and p.get_attribute('#trybtn', 'title') == HELPER and 'link' in (p.get_attribute('#trybtn', 'class') or ''), p.inner_text('#actions'))
+    check('try move: a text link in the action row, helper as its tooltip', vis(p, '#actions #trybtn') and p.inner_text('#trybtn') == 'Try it as an agent' and p.get_attribute('#trybtn', 'title') == HELPER and 'link' in (p.get_attribute('#trybtn', 'class') or ''), p.inner_text('#actions'))
     n0 = assess_n(p)
     p.focus('#trybtn'); p.keyboard.press('Enter')
     p.wait_for_selector('#tryresult .refused', timeout=3000)
-    check('refused: result block with the exact validator message', p.inner_text('#tryresult .refused b') == 'Stopped' and p.inner_text('#tryresult .refused p') == REFUSAL, p.inner_text('#tryresult'))
-    col = p.evaluate("() => { const pr = document.createElement('span'); pr.style.color = 'var(--ds-text-danger, #ae2e24)'; document.body.appendChild(pr); const want = getComputedStyle(pr).color; pr.remove(); return [getComputedStyle(document.querySelector('.refused b')).color, want, getComputedStyle(document.querySelector('.refused')).borderTopStyle]; }")
-    check('refused: danger token title, bordered block', col[0] == col[1] and col[2] == 'solid', str(col))
+    check('refused: "Jira held the agent’s move." with the exact validator message', p.inner_text('#tryresult .refused b') == 'Jira held the agent’s move.' and p.inner_text('#tryresult .refused p') == REFUSAL, p.inner_text('#tryresult'))
+    col = p.evaluate("() => { const pr = document.createElement('span'); pr.style.background = 'var(--ds-background-danger, #ffeceb)'; document.body.appendChild(pr); const want = getComputedStyle(pr).backgroundColor; pr.remove(); const cs = getComputedStyle(document.querySelector('.refused')); return [cs.backgroundColor, want, cs.borderLeftWidth, !!document.querySelector('.refused svg.sm-icon')]; }")
+    check('refused: an error section message (danger background, icon, no stripe)', col[0] == col[1] and col[2] == '0px' and col[3], str(col))
     check('refused: live region', p.get_attribute('#tryresult', 'role') == 'status')
     keys = p.locator('#tryresult .keylink').all_inner_texts()
-    check('refused: work item keys are links', keys == ['PAY-12', 'PAY-11'], str(keys))
+    check('refused: work item keys are links', keys == ['PAY-12', 'PAY-11', 'PAY-12'], str(keys))
     p.locator('#tryresult .keylink', has_text='PAY-11').focus(); p.keyboard.press('Enter'); p.wait_for_timeout(100)
     check('refused: a key opens its work item', p.evaluate('window.__ouchNavigated') == '/browse/PAY-11', str(p.evaluate('window.__ouchNavigated')))
     check('refused: no re-run and no Move back', assess_n(p) == n0 and p.locator('#moveback').count() == 0)
@@ -405,7 +410,7 @@ with sync_playwright() as pw:
     p.click('#trybtn'); p.wait_for_selector('#tryresult .refused', timeout=3000)
     p.click('#approve'); p.wait_for_function("() => document.getElementById('actmsg').textContent.startsWith('Approved')", timeout=3000); p.wait_for_timeout(600)
     check('approve after a refusal: the refusal block is gone', p.locator('#tryresult .refused').count() == 0 and p.inner_text('#tryresult').strip() == '', p.inner_text('#tryresult'))
-    check('approve after a refusal: "See what Jira does" can be tried again', vis(p, '#trybtn') and not p.is_disabled('#trybtn'))
+    check('approve after a refusal: "Try it as an agent" can be tried again', vis(p, '#trybtn') and not p.is_disabled('#trybtn'))
     p.click('#trybtn'); p.wait_for_selector('#tryresult .refused', timeout=3000)
     p.click('#undo'); p.wait_for_function("() => document.getElementById('actmsg').textContent.startsWith('Approval removed')", timeout=3000); p.wait_for_timeout(600)
     check('undo after a refusal: the refusal block is gone', p.locator('#tryresult .refused').count() == 0, p.inner_text('#tryresult'))
@@ -419,11 +424,11 @@ with sync_playwright() as pw:
     p.context.close()
 
     # reviewer source line
-    for case, want in (('demo', 'Reviewer suggested from linked work in Jira'), ('twg', 'Reviewer suggested from recent work in Teamwork Graph')):
+    for case, want in (('demo', 'Dewi Lestari worked on the linked work items in Jira.'), ('twg', 'Dewi Lestari has worked in this area recently (from Teamwork Graph).')):
         for agent in (False, True):
             p, errs = move_page(case, agent=agent)
             src = p.locator('#info .src').all_text_contents()
-            check(f'reviewer source line in Details ({case}, {"agent" if agent else "person"} view)', src == [want] and p.inner_text('#ask') == ('Ask Dewi Lestari' if agent else 'Ask Dewi Lestari to review'), str(src))
+            check(f'reviewer source line in Details ({case}, {"agent" if agent else "person"} view)', src == [want] and p.inner_text('#ask') == 'Ask Dewi Lestari to review', str(src))
             p.context.close()
     p, errs = move_page('zero', agent=False)
     check('no reviewer source line without a review button', p.locator('#info .src').count() == 0)
@@ -439,7 +444,7 @@ with sync_playwright() as pw:
     p, errs = move_page('agentmoveallowed')
     n0 = assess_n(p)
     p.click('#trybtn'); p.wait_for_selector('#moveback', timeout=3000); p.wait_for_timeout(500)
-    check('allowed: success line and Move back', p.inner_text('#tryresult .moved') == "An AI agent's move to In Progress went through: Ouch did not stop it." and vis(p, '#moveback'), p.inner_text('#tryresult'))
+    check('allowed: success line and Move back', p.inner_text('#tryresult .moved') == 'Moved to In Progress. Ouch let the AI agent through.' and vis(p, '#moveback'), p.inner_text('#tryresult'))
     check('allowed: re-runs the assessment', assess_n(p) > n0)
     check('allowed: focus lands on Move back', p.evaluate("document.activeElement.id") == 'moveback', p.evaluate("document.activeElement.id"))
     n1 = assess_n(p)
@@ -476,9 +481,9 @@ with sync_playwright() as pw:
         if kind == 'agent': view(p, 'agent'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('stop')", timeout=5000)
         rep = p.evaluate(NO_REPEAT); check(f'no node is named in two reasons ({kind})', not rep, ' | '.join(rep))
         lis = p.locator('#verdict li, #details li').all_text_contents()
-        check(f'incident reason carries its hop count ({kind})', 'Same path as INC-212 March outage, 3 hops (100% of its path)' in lis, str(lis))
+        check(f'incident reason in plain words ({kind})', 'Same route as the March outage (INC-212)' in lis and not any('% of its path' in t or 'hop' in t for t in lis), str(lis))
         if kind == 'agent':
-            check('breach reason carries its hop count', 'Outside clearance: reaches decision "Decision: retries max 3" (1 hop)' in lis, str(lis))
+            check('breach reason in plain words, how far in links', 'Linked to the team decision “retries max 3” (1 link away), which is outside the agent’s work' in lis, str(lis))
         p.context.close()
 
     # --- no redundant headings: Jira's panel header already says "Ouch" ---
@@ -500,15 +505,15 @@ with sync_playwright() as pw:
         check(f'anchored human: no actor line for a person {gl}', who_h == [], str(who_h))
         view(p, 'agent'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('stop')", timeout=5000); p.wait_for_timeout(3500)
         who_a = p.locator('#info .who').all_text_contents()
-        check(f'anchored agent: clearance line {gl}', who_a == ['Agent check, clearance anchored on PAY-2 (assigned to the agent)'], str(who_a))
+        check(f'anchored agent: clearance line {gl}', who_a == ['Checked as an AI agent working on PAY-2 (assigned to the agent)'], str(who_a))
         bad = p.evaluate(OVERFLOW_JS) + p.evaluate(LBL_OVER) + p.evaluate(SVG_OVER)
         check(f'anchored @ 340 no overflow {gl}', not bad, ' | '.join(bad)[:400])
         check(f'anchored console clean {gl}', not errs, '; '.join(errs)[:300])
         p.screenshot(path=f'{OUT}/anchored_agent_340{"_2d" if gl else ""}.png', full_page=True)
         p.context.close()
 
-    for case, want in (('anchoredsrc', 'Agent check, clearance anchored on PAY-2, PAY-7, PAY-9 and 1 more (assigned to the agent)'),
-                       ('noanchor', 'Agent check: no assignment found, so every change is outside clearance')):
+    for case, want in (('anchoredsrc', 'Checked as an AI agent working on PAY-2, PAY-7, PAY-9 and 1 more (assigned to the agent)'),
+                       ('noanchor', 'Checked as an AI agent: no assignment found, so every change is outside its work')):
         p, errs = newpage(b, w=340)
         p.goto(f'{BASE}?case={case}'); p.wait_for_selector('#verdict .vt')
         none_h = p.locator('#info .who').count() == 0
@@ -530,10 +535,9 @@ with sync_playwright() as pw:
                 check(f'narrow no overflow {tag}', not bad, ' | '.join(bad)[:600])
                 bar = p.evaluate("() => { const a = document.getElementById('human').getBoundingClientRect(), b = document.getElementById('agent').getBoundingClientRect(); return [Math.round(a.top), Math.round(b.top), a.height, b.height]; }")
                 check(f'narrow toggles on one row {tag}', bar[0] == bar[1] and bar[2] <= 36 and bar[3] <= 36, str(bar))
-                vt = p.evaluate("() => { const r = [...document.querySelectorAll('#verdict .vt > *')].map(e => e.getBoundingClientRect()); return r.length === 2 && r[1].top < r[0].bottom && r[1].bottom > r[0].top; }")
-                check(f'narrow verdict title and score share a row {tag}', vt)
-                st = p.evaluate("() => { const s = document.querySelector('.stamp'); return s ? s.getBoundingClientRect().height : 0; }")
-                check(f'narrow stamp present and compact {tag}', 0 < st <= 30, f'h={st}')
+                vt = p.evaluate("() => [...document.querySelectorAll('#verdict .vt > *')].length === 2")
+                check(f'narrow verdict title and risk lozenge {tag}', vt)
+                check(f'narrow: no stamp {tag}', p.locator('.stamp').count() == 0)
                 rp = p.evaluate("() => { const r = document.getElementById('replay'); const b = r.getBoundingClientRect(); return !!r.closest('details') && b.right <= document.documentElement.clientWidth + 0.5 && b.height >= 24; }")
                 check(f'narrow Replay inside Details {tag}', rp)
                 if gl:
@@ -544,7 +548,7 @@ with sync_playwright() as pw:
                     check(f'narrow 3D labels: epicentre, breach path, top 2 only {tag}', 0 < len(lbls) <= 4 and all(len(t) <= 24 for t in lbls), str(lbls))
                     coll = p.evaluate(LBL_COLLIDE); check(f'narrow 3D labels do not overlap {tag}', not coll, ' | '.join(coll))
                     sh = p.evaluate("() => document.getElementById('stage').getBoundingClientRect().height")
-                    check(f'narrow 3D stage height 240-300 {tag}', 240 <= sh <= 300, f'h={sh}')
+                    check(f'narrow 3D stage height 240 {tag}', 239 <= sh <= 241, f'h={sh}')
                 rep = p.evaluate(NO_REPEAT); check(f'narrow reasons not repeated {tag}', not rep, ' | '.join(rep))
                 check(f'narrow console clean {tag}', not errs, '; '.join(errs)[:300])
                 p.screenshot(path=f'{OUT}/narrow_{w}_agent{"_2d" if gl else ""}{"_dark" if dark else ""}.png', full_page=True)
@@ -583,13 +587,13 @@ with sync_playwright() as pw:
                 check('2D fallback: epicentre at the centre', ep == [0, 0], str(ep))
             view(p, 'agent'); p.wait_for_timeout(3000)
             if case == 'demo' and w == 400:
-                check('2D fallback: agent verdict stop', first(verdict_text(p)) == 'Stop')
-                check('2D fallback: stamp and breach path on stop', p.locator('.stamp').count() == 1 and p.locator('#g line.breach').count() > 0, f"stamp={p.locator('.stamp').count()} breach={p.locator('#g line.breach').count()}")
+                check('2D fallback: agent verdict stop', 'stop' in p.get_attribute('#verdict', 'class'))
+                check('2D fallback: breach path on stop, no stamp', p.locator('.stamp').count() == 0 and p.locator('#g line.breach').count() > 0, f"stamp={p.locator('.stamp').count()} breach={p.locator('#g line.breach').count()}")
                 check('2D fallback: replay control reachable', p.locator('#replay').is_visible())
                 try: p.click('#replay', timeout=2000)
                 except Exception: pass
-                p.wait_for_timeout(60); gone = p.locator('.stamp').count() == 0 and p.locator('#g .n.hi').count() == 0
-                p.wait_for_timeout(3000); back = p.locator('.stamp').count() == 1
+                p.wait_for_timeout(60); gone = p.locator('#g line.breach').count() == 0 and p.locator('#g .n.hi').count() == 0
+                p.wait_for_timeout(3000); back = p.locator('#g line.breach').count() > 0
                 check('2D fallback: replay redraws the wave', gone and back, f'cleared={gone} returned={back}')
             if case == 'eighty':
                 n, t = p.evaluate("() => [document.querySelectorAll('#g .n').length, document.querySelectorAll('#g .n text').length]")
@@ -614,10 +618,10 @@ with sync_playwright() as pw:
             tag = '2D' if gl else '3D'
             stamp = p.locator('.stamp').count(); vt = verdict_text(p)
             cls = p.get_attribute('#verdict', 'class')
-            if case == 'warnbreach': check(f'{tag} stamp only when verdict=stop (warn+breach)', stamp == 0, f'verdict={cls} stamp={stamp}')
-            if case == 'stopnobreach': check(f'{tag} stamp shown when verdict=stop without breach', stamp == 1, f'verdict={cls} stamp={stamp}')
+            if case in ('warnbreach', 'stopnobreach'): check(f'{tag} no stamp ({case})', stamp == 0, f'verdict={cls} stamp={stamp}')
+            if case == 'stopnobreach': check(f'{tag} a person\'s stop reads as advice', first(vt) == 'Talk to someone before you change this', vt[:80])
             if case == 'missing': check(f'{tag} missing fields render without crash', not errs and 'could not' not in vt and 'undefined' not in vt, '; '.join(errs)[:300] + ' | ' + vt[:200])
-            if case == 'zero': check(f'{tag} 0 hits: no crash, sensible copy', not errs and not COPY_BAD.search(vt) and first(vt) == 'Go', vt.replace('\n', ' / ')[:200] + ' ' + '; '.join(errs)[:200])
+            if case == 'zero': check(f'{tag} 0 hits: no crash, sensible copy', not errs and not COPY_BAD.search(vt) and first(vt) == 'Nothing guarded is linked to this work item', vt.replace('\n', ' / ')[:200] + ' ' + '; '.join(errs)[:200])
             if case == 'unknown': check(f'{tag} unknown verdict: no "undefined" title', 'undefined' not in vt and vt.strip() != '', vt[:120])
             if case == 'error':
                 hid = p.evaluate("() => document.getElementById('stage').hidden && document.getElementById('g').hasAttribute('hidden') && document.getElementById('replay').hidden")
@@ -689,14 +693,15 @@ with sync_playwright() as pw:
     p.context.close()
 
     # --- empty state: nothing linked reaches anything Ouch guards ---
-    EMPTY = 'Nothing linked to this work item reaches anything Ouch guards.'
+    EMPTY = 'Nothing guarded is linked to this work item'
     for gl in ('', '&nogl=1'):
         for w in (340, 700):
             tag = f'{"2D" if gl else "3D"} @ {w}'
             p, errs = newpage(b, w=w)
             p.goto(f'{BASE}?case=zero{gl}'); p.wait_for_selector('#verdict .vt'); p.wait_for_timeout(800)
-            st = p.evaluate("() => ({ empty: !document.getElementById('empty').hidden, stage: document.getElementById('stage').hidden, svg: document.getElementById('g').hasAttribute('hidden'), replay: document.getElementById('replay').hidden })")
-            check(f'empty state replaces the 3D/2D view ({tag})', st == {'empty': True, 'stage': True, 'svg': True, 'replay': True}, str(st))
+            st = p.evaluate("() => ({ empty: !!document.getElementById('empty') && !document.getElementById('empty').hidden, stage: document.getElementById('stage').hidden, svg: document.getElementById('g').hasAttribute('hidden'), replay: document.getElementById('replay').hidden, legend: document.getElementById('legend').hidden })")
+            check(f'empty state replaces the 3D/2D view ({tag})', st == {'empty': True, 'stage': True, 'svg': True, 'replay': True, 'legend': True}, str(st))
+            check(f'empty state is one information section message, no risk number ({tag})', p.locator('#verdict .sm').count() == 1 and 'information' in p.get_attribute('#verdict .sm', 'class') and 'risk' not in p.inner_text('#verdict').lower(), p.inner_text('#verdict'))
             check(f'empty state copy ({tag})', p.inner_text('#empty .emptytitle') == EMPTY and 'load demo data' in p.inner_text('#empty .emptyhint'), p.inner_text('#empty'))
             check(f'empty state: "Nothing else depends" not said twice ({tag})', p.locator('#verdict .none').count() == 0)
             check(f'empty state: link to the demo item ({tag})', p.inner_text('#demolink') == 'See Ouch on the demo item')
@@ -712,11 +717,11 @@ with sync_playwright() as pw:
     p.context.close()
     p, errs = newpage(b, w=340)
     p.goto(f'{BASE}?case=demo'); p.wait_for_selector('#verdict .vt'); p.wait_for_timeout(600)
-    check('a reached graph shows no empty state', p.evaluate("() => document.getElementById('empty').hidden && !document.getElementById('stage').hidden"))
+    check('a reached graph shows no empty state', p.evaluate("() => !document.getElementById('empty') && !document.getElementById('stage').hidden"))
     p.context.close()
 
     # --- the workflow has no Ouch rule: Jira let the simulated move through ---
-    GUARD = 'Jira let this move through: the Ouch rule isn’t on this workflow yet.'
+    GUARD = 'The Ouch rule isn’t on this workflow yet'
     for w in (320, 340, 700):
         for dark in (False, True):
             tag = f'{w} {"dark" if dark else "light"}'
@@ -727,7 +732,7 @@ with sync_playwright() as pw:
             check(f'guard missing: says Ouch moved it back, no Move back button ({tag})', 'Ouch moved it back to To Do.' in p.inner_text('#tryresult') and p.locator('#moveback').count() == 0, p.inner_text('#tryresult'))
             pos = p.evaluate("() => [document.getElementById('actions').getBoundingClientRect().bottom, document.querySelector('#tryresult .guardmiss').getBoundingClientRect().top, document.getElementById('stage').getBoundingClientRect().top]")
             check(f'guard missing: sits under the action row, above the view ({tag})', pos[0] <= pos[1] < pos[2], str(pos))
-            check(f'guard missing: not shown as a refusal or an error ({tag})', p.locator('#tryresult .refused, #tryresult .tryerr').count() == 0)
+            check(f'guard missing: a warning section message, not a refusal or an error ({tag})', p.locator('#tryresult .refused, #tryresult .tryerr').count() == 0 and 'warning' in p.get_attribute('#tryresult .guardmiss', 'class'))
             bad = p.evaluate(OVERFLOW_JS)
             check(f'guard missing fits ({tag})', not bad and not errs, ' | '.join(bad)[:300] + '; '.join(errs)[:200])
             if w in (340, 700) and not dark: p.screenshot(path=f'{OUT}/guardmissing_{w}.png', full_page=True)
@@ -740,7 +745,7 @@ with sync_playwright() as pw:
     p.context.close()
 
     # --- the person may not move the item ---
-    NOPERM = 'You need permission to transition this work item to try an AI agent move.'
+    NOPERM = "You can't move this work item, so you can't try an AI agent move here."
     for w in (340, 700):
         p, errs = move_page('agentmovenoperm', w=w)
         p.click('#trybtn'); p.wait_for_selector('#tryresult .tryerr', timeout=3000)
@@ -753,11 +758,11 @@ with sync_playwright() as pw:
     # --- Atlassian Design System type and space tokens drive the panel ---
     p, errs = newpage(b, w=560)
     p.goto(f'{BASE}?case=demo'); p.wait_for_selector('#verdict .vt')
-    before = p.evaluate("() => { const b = getComputedStyle(document.body), v = getComputedStyle(document.getElementById('verdict')); return [b.fontSize, b.lineHeight, b.fontFamily, v.marginBottom, v.paddingTop]; }")
-    check('fallback type and spacing match the ADS token values (14px/20px, space-100 = 8px, space-150 = 12px)', before[0] == '14px' and before[1] == '20px' and 'ui-sans-serif' in before[2] and before[3] == '8px' and before[4] == '12px', str(before))
-    p.evaluate("() => { const s = document.documentElement.style; s.setProperty('--ds-font-body', 'normal 400 15px/22px serif'); s.setProperty('--ds-space-100', '10px'); s.setProperty('--ds-space-150', '14px'); s.setProperty('--ds-font-heading-large', 'normal 700 26px/30px serif'); }")
-    after = p.evaluate("() => { const b = getComputedStyle(document.body), v = getComputedStyle(document.getElementById('verdict')), t = getComputedStyle(document.querySelector('.vt b')); return [b.fontSize, b.lineHeight, b.fontFamily, v.marginBottom, v.paddingTop, t.fontSize]; }")
-    check('body font, heading font and spacing follow --ds-font-* and --ds-space-* tokens', after == ['15px', '22px', 'serif', '10px', '14px', '26px'], str(after))
+    before = p.evaluate("() => { const b = getComputedStyle(document.body), v = getComputedStyle(document.getElementById('verdict')), sm = getComputedStyle(document.querySelector('#verdict .sm')); return [b.fontSize, b.lineHeight, b.fontFamily, v.marginBottom, sm.paddingTop]; }")
+    check('fallback type and spacing match the ADS token values (14px/20px, space-100 = 8px, space-200 = 16px)', before[0] == '14px' and before[1] == '20px' and 'ui-sans-serif' in before[2] and before[3] == '8px' and before[4] == '16px', str(before))
+    p.evaluate("() => { const s = document.documentElement.style; s.setProperty('--ds-font-body', 'normal 400 15px/22px serif'); s.setProperty('--ds-space-100', '10px'); s.setProperty('--ds-space-200', '18px'); s.setProperty('--ds-font-heading-xsmall', 'normal 700 15px/21px serif'); }")
+    after = p.evaluate("() => { const b = getComputedStyle(document.body), v = getComputedStyle(document.getElementById('verdict')), sm = getComputedStyle(document.querySelector('#verdict .sm')), t = getComputedStyle(document.querySelector('.vt b')); return [b.fontSize, b.lineHeight, b.fontFamily, v.marginBottom, sm.paddingTop, t.fontSize]; }")
+    check('body font, heading font and spacing follow --ds-font-* and --ds-space-* tokens', after == ['15px', '22px', 'serif', '10px', '18px', '15px'], str(after))
     p.context.close()
 
     # --- dark theme ---
@@ -766,7 +771,7 @@ with sync_playwright() as pw:
     check('stage background follows --ds-surface-sunken (dark)', close(canvas_corner(p), (22, 26, 29)), str(canvas_corner(p)))
     p.screenshot(path=f'{OUT}/01_human_warn_560_dark.png', full_page=True)
     view(p, 'agent'); p.wait_for_timeout(4500)
-    check('dark: stamp on stop', p.locator('.stamp').count() == 1)
+    check('dark: no stamp on stop', p.locator('.stamp').count() == 0)
     check('dark: decision label readable', p.evaluate(DECISION_READABLE) == '', p.evaluate(DECISION_READABLE))
     check('dark: console clean', not errs, '; '.join(errs)[:300])
     p.screenshot(path=f'{OUT}/02_agent_stop_560_dark.png', full_page=True); p.context.close()
@@ -791,7 +796,6 @@ with sync_playwright() as pw:
     c = p.locator('#gl canvas')
     h1 = hashlib.md5(c.screenshot()).hexdigest(); p.wait_for_timeout(170); h2 = hashlib.md5(c.screenshot()).hexdigest()
     check('reduced motion: 3D canvas static once settled', h1 == h2, 'canvas keeps changing (fence pulse / pop)' if h1 != h2 else '')
-    check('reduced motion: stamp has no animation', p.evaluate("() => { const s=document.querySelector('.stamp'); return !!s && getComputedStyle(s).animationName === 'none'; }"))
     p.screenshot(path=f'{OUT}/reduced_agent_560.png', full_page=True)
     view(p, 'human'); p.wait_for_timeout(1500); p.screenshot(path=f'{OUT}/reduced_human_560.png', full_page=True)
     p.context.close()
@@ -807,13 +811,14 @@ with sync_playwright() as pw:
     def apage(w=1000, dark=False, case='', adv=True):
         p, errs = newpage(b, w=w, dark=dark)
         p.goto(f'{ABASE}?{"theme=dark&" if dark else ""}case={case or "demo"}')
-        if case != 'notadmin': p.wait_for_selector('#rows tr', timeout=10000); p.wait_for_selector('#settingsRows tr', state='attached', timeout=10000); p.wait_for_timeout(200)
+        if case != 'notadmin': p.wait_for_selector('#rows tr.logrow', timeout=10000); p.wait_for_selector('#settingsRows tr', state='attached', timeout=10000); p.wait_for_timeout(200)
         else: p.wait_for_timeout(800)
         if adv: p.evaluate("() => { document.getElementById('advanced').open = true; }"); p.wait_for_timeout(100)
         return p, errs
     p, errs = apage(adv=False)
     check('activity: loads clean', not errs, '; '.join(errs)[:300])
-    check('activity: heading "Ouch: agents" with the logo mark', p.inner_text('h1') == 'Ouch: agents' and p.locator('.head svg.mark').count() == 1 and p.title() == 'Ouch: agents', p.inner_text('h1'))
+    check('activity: heading "AI agent activity" with the logo mark', p.inner_text('h1') == 'AI agent activity' and p.locator('.head svg.mark').count() == 1 and p.title() == 'AI agent activity', p.inner_text('h1'))
+    check('activity: headings use the ADS heading tokens (20/24, 16/20)', p.evaluate("() => [getComputedStyle(document.querySelector('h1')).lineHeight, getComputedStyle(document.querySelector('h2')).lineHeight]") == ['24px', '20px'])
     order = p.evaluate("() => [...document.querySelectorAll('h2, details > summary')].map(h => h.textContent)")
     check('activity: Needs attention first, then Agents, Log, Scope and a collapsed Advanced settings', order == ['Needs attention', 'Agents', 'Log', 'Scope', 'Advanced settings'] and not p.evaluate("() => document.getElementById('advanced').open"), str(order))
     check('activity: no hub cap, reach or guard distance controls', p.locator('#sHubCap, #sReach, #sGuard').count() == 0 and 'big components' not in p.inner_text('body').lower() and 'Guard distance' not in p.inner_text('body'))
@@ -823,6 +828,9 @@ with sync_playwright() as pw:
     p.click('#attention button:has-text("Approve on PAY-7")'); p.wait_for_timeout(100)
     check('needs attention: Approve on PAY-7 opens the work item', p.evaluate('window.__ouchNavigated') == '/browse/PAY-7', p.evaluate('window.__ouchNavigated'))
     p.evaluate('window.__ouchNavigated = null'); p.click('#rows button.key >> nth=0'); p.wait_for_timeout(100)
+    days = p.evaluate("() => [...document.querySelectorAll('#rows tr.day')].map(t => t.textContent)")
+    whens = p.evaluate("() => [...document.querySelectorAll('#rows td.when time')].map(t => [t.textContent, t.title])")
+    check('log: grouped by day, only the time in each row, full date in its tooltip', len(days) >= 1 and all(len(w[0]) <= 8 and '2026' in w[1] for w in whens), f'{days} {whens[:2]}')
     check('log: a work item key is a button that opens the work item', (p.evaluate('window.__ouchNavigated') or '').startswith('/browse/PAY-'), p.evaluate('window.__ouchNavigated'))
     p.click('#agentRows button.who:has-text("Coding agent")')
     p.wait_for_function("() => document.getElementById('agent').value.startsWith('557058:0c0de')", timeout=3000); p.wait_for_timeout(300)
@@ -832,11 +840,14 @@ with sync_playwright() as pw:
     p.click('#rows tr:has-text("Gary M") button.who'); p.wait_for_timeout(400)
     check('log: clicking an actor name sets the Agent filter', p.evaluate("() => document.getElementById('agent').selectedOptions[0].textContent") == 'Gary M (through MCP)')
     p.select_option('#agent', ''); p.wait_for_timeout(400)
-    chips = p.evaluate("() => [...document.querySelectorAll('#agentRows tr')].map(tr => tr.cells[0].textContent + '=' + tr.querySelector('.chip').textContent)")
-    check('agents: status chips (paused folded into the agent rows)', 'Triage agent=Paused' in chips and 'Coding agent=Active' in chips and p.locator('h2:has-text("Paused agents")').count() == 0, str(chips))
+    chips = p.evaluate("() => [...document.querySelectorAll('#agentRows tr')].map(tr => tr.cells[0].textContent + '=' + tr.querySelector('.chip').textContent + '=' + getComputedStyle(tr.querySelector('.chip')).textTransform + '=' + tr.querySelector('.chip').className)")
+    check('agents: sentence-case lozenges, Active neutral, only Paused coloured', any(c.startswith('Triage agent=Paused=none=') and 'removed' in c for c in chips) and any(c.startswith('Coding agent=Active=none=') and 'removed' not in c for c in chips), str(chips))
     check('agents: the person-pause explainer is one line', p.is_visible('#personHint') and len(p.inner_text('#personHint')) < 160, p.inner_text('#personHint'))
-    words = p.evaluate("() => [...document.querySelectorAll('#rows td.what span:first-child')].map(s => s.textContent)")
-    check('log: page words Stopped / Approved / verdict Go, Check, Stop', 'Stopped' in words and any(w.startswith('Approved by') for w in words) and 'Checked through MCP: Stop' in words and 'Checked through Rovo: Check' in words and not any(w.startswith('Validator:') or w.endswith(': pass') or w.endswith(': stop') for w in words), str(words))
+    rows_ = p.evaluate("() => [...document.querySelectorAll('#rows tr.logrow')].map(tr => [tr.querySelector('td.what .loz')?.textContent || '', tr.querySelector('td.what .wtext').textContent])")
+    loz = [x[0] for x in rows_]; texts = [x[1] for x in rows_]
+    check('log: an outcome lozenge and a plain phrase (Stopped, Approved by a name, Stop/Check via MCP/Rovo)', 'Stopped' in loz and ['Approved', 'by Rina S'] in rows_ and ['Stop', 'Checked via MCP'] in rows_ and ['Check', 'Checked via Rovo'] in rows_ and not any(t.startswith('Validator:') or 'profile' in t for t in texts), str(rows_))
+    weight = p.evaluate("() => [...document.querySelectorAll('#rows td.what .wtext')].map(s => getComputedStyle(s).fontWeight)")
+    check('log: no rainbow, the phrase is plain weight-400 text', set(weight) == {'400'}, str(set(weight)))
     check('log: Impact column', 'Impact' in p.inner_text('#table thead'))
     q = p.evaluate("() => [scopeQuick.value, [...scopeQuick.options].map(o => o.textContent), scopeHint.textContent]")
     check('scope: Standard (the built-in reach 1, guard 2) is chosen, with Tight and Wide', q[0] == '1:2' and q[1] == ['Tight', 'Standard', 'Wide'] and 'direct links' in q[2], str(q))
@@ -857,34 +868,34 @@ with sync_playwright() as pw:
     check('scope: unchecking enforces again', not p.is_checked('#observeOnly') and 'observe only' not in p.evaluate("() => document.getElementById('settingsRows').textContent"), p.evaluate("() => document.getElementById('settingsRows').textContent"))
     p.context.close()
     p, errs = apage()
-    check('activity: summary counts lane collisions', 'lane collision' in p.inner_text('#summary'), p.inner_text('#summary'))
-    rows = p.evaluate("() => [...document.querySelectorAll('#rows tr')].map(tr => ({ what: tr.querySelector('td.what span').textContent, cls: tr.querySelector('td.what span').className, chain: tr.querySelector('.chain')?.textContent || '', reason: tr.querySelector('td.reason').textContent }))")
-    by = {r['what']: r for r in rows}
-    check('activity: collision row in the warning colour', by.get('Collision with Triage agent on PAY-5', {}).get('cls') == 'collision', str([r['what'] for r in rows]))
-    wb = by.get('Would stop', {})
-    check('activity: an observe-only hold reads "Would stop" in its own neutral style, with the reason', wb.get('cls') == 'wouldblock' and 'PAY-1 14 open customer tickets' in wb.get('reason', '') and 'Approve it' not in wb.get('reason', ''), str(wb))
-    wc = p.evaluate("() => { const s = document.querySelector('#rows .wouldblock'); const b = document.querySelector('#rows .blocked'); return s && b ? [getComputedStyle(s).color, getComputedStyle(b).color] : null; }")
+    check('activity: summary counts overlaps between agents (no "lane")', 'overlap between agents' in p.inner_text('#summary') and 'lane' not in p.inner_text('#summary'), p.inner_text('#summary'))
+    rows = p.evaluate("() => [...document.querySelectorAll('#rows tr.logrow')].map(tr => ({ loz: tr.querySelector('td.what .loz')?.textContent || '', tone: tr.querySelector('td.what .loz')?.className || '', what: tr.querySelector('td.what .wtext').textContent, cls: tr.querySelector('td.what .wtext').className, chain: tr.querySelector('.chain')?.textContent || '', reason: tr.querySelector('td.reason').textContent }))")
+    by = {r['loz'] + '|' + r['what']: r for r in rows}
+    check('activity: overlap row with a warning lozenge', 'moved' in by.get('Overlap|With Triage agent on PAY-5', {}).get('tone', ''), str(list(by)))
+    wb = next((r for r in rows if r['loz'] == 'Would stop'), {})
+    check('activity: an observe-only hold reads "Would stop", with the reason and no approve hint', 'PAY-1 14 open customer tickets' in wb.get('reason', '') and 'approve it' not in wb.get('reason', '').lower(), str(wb))
+    wc = p.evaluate("() => { const s = [...document.querySelectorAll('#rows .loz')].find(l => l.textContent === 'Would stop'); const b = [...document.querySelectorAll('#rows .loz')].find(l => l.textContent === 'Stopped'); return s && b ? [getComputedStyle(s).color, getComputedStyle(b).color] : null; }")
     check('activity: "Would stop" is not the red of Stopped', wc and wc[0] != wc[1], str(wc))
     check('activity: summary counts observe-only holds', '1 would have been stopped (observe only)' in p.inner_text('#summary'), p.inner_text('#summary'))
     check('activity: the guard marker (no actor) is not a log row', not any('marker' in r['reason'] for r in rows), str(rows)[:300])
-    check('activity: lane opened and released rows are quiet', by.get('Lane opened on assignment', {}).get('cls') == 'ev' and by.get('Lane released', {}).get('cls') == 'ev', str(by.get('Lane released')))
+    check('activity: agent started / finished rows are quiet, no lozenge, no "lane"', 'ev' in by.get('|Agent started on this item', {}).get('cls', '') and 'ev' in by.get('|Agent finished with this item', {}).get('cls', ''), str(list(by)))
     deleg = [r for r in rows if r['chain']]
-    check('activity: delegation chain on its own line', len(deleg) == 1 and deleg[0]['what'] == 'Checked through Rovo: Go' and deleg[0]['chain'] == 'Delegated: PAY-13 Coding agent acting for PAY-2 Triage agent', str(deleg))
+    check('activity: who an agent works for on its own line', len(deleg) == 1 and deleg[0]['loz'] == 'Go' and deleg[0]['what'] == 'Checked via Rovo' and deleg[0]['chain'] == 'Working for: PAY-13 Coding agent, working for PAY-2 Triage agent', str(deleg))
     check('activity: no "(s)" in reasons', not any('(s)' in r['reason'] for r in rows), str([r['reason'] for r in rows]))
     # A person whose login was used through MCP: named as that person, not as an AI agent; the pause button says what it does.
     ag = p.evaluate("() => [...document.querySelectorAll('#agentRows tr')].map(tr => ({ name: tr.cells[0].textContent, btn: tr.querySelector('button[data-account]').textContent, tip: tr.querySelector('button[data-account]').title }))")
     gary = [a for a in ag if a['name'].startswith('Gary M')]
     check('activity: a person through MCP is listed as "Gary M (through MCP)"', len(gary) == 1 and gary[0]['name'] == 'Gary M (through MCP)', str(ag))
-    check('activity: the person\'s button reads "Pause Rovo/MCP checks for this person", with a tooltip', gary and gary[0]['btn'] == 'Pause Rovo/MCP checks for this person' and 'never blocked' in gary[0]['tip'], str(gary))
-    check('activity: genuine app agents keep the plain Pause button', any(a['name'] == 'Coding agent' and a['btn'] == 'Pause' and not a['tip'] for a in ag), str(ag))
-    actors = p.evaluate("() => [...document.querySelectorAll('#rows tr')].map(tr => tr.querySelector('td.actor').textContent)")
+    check('activity: the person\'s button reads "Pause checks", with a tooltip', gary and gary[0]['btn'] == 'Pause checks' and 'never blocked' in gary[0]['tip'], str(gary))
+    check('activity: genuine app agents keep the plain Pause button', any(a['name'] == 'Coding agent' and a['btn'] == 'Pause' for a in ag), str(ag))
+    actors = p.evaluate("() => [...document.querySelectorAll('#rows tr.logrow')].map(tr => tr.querySelector('td.actor').textContent)")
     check('activity: the person\'s check row names them "(through MCP)"', 'Gary M (through MCP)' in actors and 'Gary M' not in actors, str(actors))
     opt = p.evaluate("() => [...document.querySelectorAll('#agent option')].map(o => o.textContent)")
     check('activity: the filter lists the person as "(through MCP)"', 'Gary M (through MCP)' in opt, str(opt))
     p.locator('#agentRows tr:has-text("Gary M") button[data-account]').click()
     p.wait_for_function("() => document.getElementById('pauseMsg').textContent.startsWith('Paused')", timeout=3000); p.wait_for_timeout(300)
     btn = p.locator('#agentRows tr:has-text("Gary M") button[data-account]').inner_text()
-    check('activity: pausing the person pauses their Rovo/MCP checks', p.inner_text('#pauseMsg') == 'Paused Rovo/MCP checks for Gary M.' and btn == 'Resume Rovo/MCP checks for this person', (p.inner_text('#pauseMsg'), btn))
+    check('activity: pausing the person pauses their Rovo/MCP checks', p.inner_text('#pauseMsg') == 'Paused Rovo/MCP checks for Gary M.' and btn == 'Resume checks', (p.inner_text('#pauseMsg'), btn))
     f = p.evaluate("() => ({ svc: [sService.value, sService.min, sService.max], hr: [sHighRisk.value, sHighRisk.min, sHighRisk.max], scope: sScope.value, row: [...document.querySelectorAll('#settingsRows tr')[0].querySelectorAll('td')].map(t => t.textContent) })")
     check('settings form: budgets from built-in values, ranges from the resolver, Standard scope', f['svc'] == ['5', '0', '100'] and f['hr'] == ['20', '0', '500'] and f['scope'] == '1:2', str(f))
     check('settings table: scope and daily budget columns', '5 per service, 20 high-risk per agent' in f['row'] and 'Standard' in f['row'], str(f['row']))
@@ -941,9 +952,9 @@ with sync_playwright() as pw:
     check('apps: invalid id refused in the page, field marked, nothing sent', p.inner_text('#appMsg').startswith('That is not an Atlassian account id') and p.get_attribute('#appId', 'aria-invalid') == 'true' and p.evaluate('window.__ouchApps.length') == before, p.inner_text('#appMsg'))
     p.fill('#appId', ''); p.click('#appForm button[type=submit]'); p.wait_for_timeout(100)
     check('apps: empty id asks for one', p.inner_text('#appMsg') == 'Enter the account id of an app.')
-    rows = p.evaluate("() => [...document.querySelectorAll('#rows tr')].map(tr => tr.querySelector('td.what').textContent + ' | ' + tr.querySelector('td.reason').textContent)")
-    check('activity: simulated move row reads as a simulated AI agent move with who tried it', any(r.startswith('Stopped (simulated AI agent move, tried by a person) (tester profile)') for r in rows), str(rows)[:400])
-    check('activity: lane released reason from a collision', any("Released: another AI agent\u2019s lane was there first, so the move was refused" in r for r in rows), str(rows)[:400])
+    rows = p.evaluate("() => [...document.querySelectorAll('#rows tr.logrow')].map(tr => tr.querySelector('td.what').textContent + ' | ' + tr.querySelector('td.reason').textContent)")
+    check('activity: a test move names who tried it', any(r.startswith('StoppedTest move by Rina S') for r in rows), str(rows)[:400])
+    check('activity: a finished-work reason from an overlap, in plain words', any("another AI agent\u2019s work was there first, so the move was refused" in r for r in rows), str(rows)[:400])
     bad = p.evaluate(A_OVER); check('apps: no overflow @ 340', not bad, ' | '.join(bad)[:300])
     check('apps: console clean', not errs, '; '.join(errs)[:300])
     p.context.close()
@@ -976,7 +987,7 @@ with sync_playwright() as pw:
                 check('get started: heading "Ouch: get started" with the logo mark', p.inner_text('h1') == 'Ouch: get started' and p.locator('.head svg.mark').count() == 1 and p.title() == 'Ouch: get started', p.inner_text('h1'))
                 check('get started: no next steps before the demo is loaded', p.locator('#next').is_hidden())
             p.click('#load'); p.wait_for_selector('#next:not([hidden])', timeout=3000); p.wait_for_timeout(100)
-            check(f'get started {tag}: after loading, Open PAY-12 and "Guard added to PAY workflow." (no manual steps)', p.inner_text('#open') == 'Open PAY-12' and p.inner_text('#guardDone') == 'Guard added to PAY workflow.' and p.locator('#guardHow').is_hidden() and p.inner_text('#result') == 'Created PAY-1 to PAY-14.', (p.inner_text('#result'), p.inner_text('#guardDone')))
+            check(f'get started {tag}: after loading, Open PAY-12 is the one primary, "Added the Ouch rule to the PAY workflow." (no manual steps)', p.inner_text('#open') == 'Open PAY-12' and p.inner_text('#guardDone') == 'Added the Ouch rule to the PAY workflow.' and p.locator('#guardHow').is_hidden() and p.inner_text('#result') == 'Created PAY-1 to PAY-14.' and p.locator('#result .sm.success').count() == 1 and p.evaluate("() => [...document.querySelectorAll('button.primary')].filter(b => b.offsetParent).length") == 1, (p.inner_text('#result'), p.inner_text('#guardDone')))
             p.click('#open'); p.wait_for_timeout(100)
             check(f'get started {tag}: Open PAY-12 goes to the work item', p.evaluate('window.__ouchNavigated') == '/browse/PAY-12', p.evaluate('window.__ouchNavigated'))
             bad = p.evaluate(A_OVER)
@@ -988,18 +999,25 @@ with sync_playwright() as pw:
         p.goto(f'{GBASE}?case=guardfail'); p.wait_for_selector('#load'); p.click('#load'); p.wait_for_selector('#next:not([hidden])', timeout=3000); p.wait_for_timeout(100)
         steps = p.evaluate("() => [...document.querySelectorAll('#guardSteps li')].map(li => li.textContent)")
         why = p.inner_text('#guardWhy')
-        check(f'get started {w}: guard not added: the reason and the 3 steps, no "Guard added"', p.locator('#guardDone').is_hidden() and len(steps) == 3 and 'Ouch: stop unsafe agent changes' in steps[1] and why.startswith('Ouch could not add the guard: Jira says other workflow updates are in progress') and 'Created PAY-1 to PAY-14.' == p.inner_text('#result'), (why, steps))
+        check(f'get started {w}: rule not added: the reason and the 3 steps', p.locator('#guardDone').is_hidden() and len(steps) == 3 and 'Ouch: stop unsafe agent changes' in steps[1] and why.startswith('Ouch couldn’t add its rule: Jira says other workflow updates are in progress') and 'Created PAY-1 to PAY-14.' == p.inner_text('#result'), (why, steps))
         bad = p.evaluate(A_OVER)
         check(f'get started guard steps no overflow @ {w}', not bad and not errs, (' | '.join(bad)[:300], errs))
         p.screenshot(path=f'{OUT}/getstarted_guardsteps_{w}.png', full_page=True)
         p.context.close()
     p, errs = newpage(b, w=640)
     p.goto(f'{GBASE}?case=exists'); p.wait_for_selector('#load'); p.click('#load'); p.wait_for_selector('#next:not([hidden])', timeout=3000); p.wait_for_timeout(100)
-    check('get started: demo already there: "The guard is already on the PAY workflow."', p.inner_text('#guardDone') == 'The guard is already on the PAY workflow.' and p.locator('#guardHow').is_hidden(), p.inner_text('#guardDone'))
+    check('get started: demo already there: "The Ouch rule is already on the PAY workflow."', p.inner_text('#guardDone') == 'The Ouch rule is already on the PAY workflow.' and p.locator('#guardHow').is_hidden(), p.inner_text('#guardDone'))
+    check('get started: "Delete and reload" is a separate subtle button with a confirm step', p.locator('#reset').is_visible() and 'subtle' in p.get_attribute('#reset', 'class') and p.locator('#confirm').is_hidden())
+    p.click('#reset'); p.wait_for_timeout(50)
+    check('get started: the confirm step says what is deleted, focus on Cancel', p.locator('#confirm').is_visible() and "can’t undo" in p.inner_text('#confirm') and p.evaluate('document.activeElement.id') == 'resetNo')
+    p.click('#resetNo'); p.wait_for_timeout(50)
+    check('get started: Cancel closes the confirm step', p.locator('#confirm').is_hidden())
+    p.click('#reset'); p.click('#resetYes'); p.wait_for_timeout(300)
+    check('get started: confirming reloads with reset', p.locator('#confirm').is_hidden() and p.inner_text('#result') != '')
     p.context.close()
     p, errs = newpage(b, w=640)
     p.goto(f'{GBASE}?case=error'); p.wait_for_selector('#load'); p.click('#load'); p.wait_for_timeout(400)
-    check('get started: a refusal shows the error and no next steps', 'Jira refused' in p.inner_text('#result') and p.locator('#next').is_hidden(), p.inner_text('#result'))
+    check('get started: a refusal shows the error in an error message and no next steps', 'Jira refused' in p.inner_text('#result') and p.locator('#result .sm.error').count() == 1 and p.locator('#next').is_hidden(), p.inner_text('#result'))
     p.context.close()
     b.close()
 

@@ -55,7 +55,8 @@ test('askReview comments on the panel item, naming the reviewer Ouch picks, with
   assert.equal(s.comments[0].key, key);
   const text = textOf(s.comments[0].body);
   assert.ok(text.startsWith(r.reviewer), text);
-  assert.match(text, /could you review this before it ships\? Ouch: stopped, risk \d+\/100\. Outside clearance: reaches decision "[^"]*Decision: retries max 3" in 1 hop\.$/);
+  assert.match(text, /could you take a look before this goes ahead\? Ouch flagged this as risky\. It's linked to the team decision "retries max 3"( \(PAY-\d+\))?, 1 link away, which is outside the AI agent's work\.$/);
+  assert.doesNotMatch(text, /hop|clearance|\/100/);
   assert.doesNotMatch(text, /\(s\)/);
 });
 
@@ -66,7 +67,7 @@ test('askReview @mentions a real Jira user by account id', () => {
   assert.deepEqual(reviewer, { id: 'user:acc-9', label: 'Budi', accountId: 'acc-9' });
   const doc = reviewComment(reviewer, result);
   assert.deepEqual(doc.content[0].content[0], { type: 'mention', attrs: { id: 'acc-9', text: '@Budi' } });
-  assert.equal(textOf(doc), '@Budi, could you review this before it ships? Ouch: check before you ship, risk 43/100. Reaches 14 open customer tickets in 4 hops.');
+  assert.equal(textOf(doc), '@Budi, could you take a look before this goes ahead? Ouch suggests a second pair of eyes. It can affect 14 open customer tickets (4 links away).');
 });
 
 test('reviewerOf never picks an agent and returns null when nobody is in the radius', () => {
@@ -98,13 +99,15 @@ test('approve records the approval for the assigned agent and mirrors it in the 
   const s = await site();
   const key = s.keys.pay301;
   s.setAssignee(key, { accountId: 'bot', displayName: 'Coding agent', accountType: 'app' });
-  assert.deepEqual(await approval({ payload: { action: 'status' }, context: ctx(key) }, s.jira, s.deps), { ok: true, approved: false, assignedToAgent: true });
+  assert.deepEqual(await approval({ payload: { action: 'status' }, context: ctx(key) }, s.jira, s.deps), { ok: true, approved: false, assignedToAgent: true, agentName: 'Coding agent' });
   // A label added some other way (REST, an automation) is not an approval.
   s.issues.get(key).fields.labels.push(OVERRIDE_LABEL);
   assert.equal((await approval({ payload: { action: 'status' }, context: ctx(key) }, s.jira, s.deps)).approved, false);
   assert.deepEqual(await approval({ payload: { action: 'approve' }, context: ctx(key, { accountId: 'me' }) }, s.jira, s.deps), { ok: true, approved: true });
   assert.deepEqual(s.approvals.rows, [{ issueKey: key, agentId: 'bot', approvedBy: 'me', atMs: 1000, revokedAtMs: null }]);
-  assert.deepEqual(await approval({ payload: { action: 'status' }, context: ctx(key) }, s.jira, s.deps), { ok: true, approved: true, assignedToAgent: true });
+  // Read by someone else: approvedByYou false (no name: the fake site has no user lookup); by the approver: true.
+  assert.deepEqual(await approval({ payload: { action: 'status' }, context: ctx(key) }, s.jira, s.deps), { ok: true, approved: true, assignedToAgent: true, agentName: 'Coding agent', approvedByYou: false });
+  assert.equal((await approval({ payload: { action: 'status' }, context: ctx(key, { accountId: 'me' }) }, s.jira, s.deps)).approvedByYou, true);
   assert.deepEqual(await approval({ payload: { action: 'undo' }, context: ctx(key) }, s.jira, s.deps), { ok: true, approved: false });
   assert.ok(!s.issues.get(key).fields.labels.includes(OVERRIDE_LABEL));
   assert.equal(s.approvals.rows[0].revokedAtMs, 1000, 'undo revokes');
@@ -153,7 +156,7 @@ test('Jira refusals become plain messages; details stay in the log', async () =>
     assert.equal(r.error, 'Could not save the approval. Try again.');
     assert.doesNotMatch(r.error, /500|Jira request/);
     const c403 = await site({ fail: { [`POST /rest/api/3/issue/${key}/comment`]: 403 } });
-    assert.deepEqual(await askReview({ payload: {}, context: ctx(key) }, c403.jira), { ok: false, error: 'You need permission to comment on this work item to ask for a review.' });
+    assert.deepEqual(await askReview({ payload: {}, context: ctx(key) }, c403.jira), { ok: false, error: 'You can\'t comment on this work item, so Ouch can\'t ask for a review for you.' });
     assert.equal((await approval({ payload: { action: 'delete' }, context: ctx(key) }, s403.jira, s403.deps)).ok, false);
   } finally {
     console.error = quiet;

@@ -13,13 +13,13 @@ async function seeded() {
 
 test('seed writes every artifact once and is idempotent', async () => {
   const { jira, out, issues } = await seeded();
-  assert.equal(out.created, 14);
+  assert.equal(out.created, 15);
   assert.ok(out.links > 10);
   const again = await seedDemo(jira, {});
   assert.equal(again.created, 0);
-  assert.equal(issues.size, 14);
+  assert.equal(issues.size, 15);
   const reset = await seedDemo(jira, { reset: true });
-  assert.equal(reset.created, 14);
+  assert.equal(reset.created, 15);
 });
 
 test('graph read back from Jira reproduces the demo verdicts', async () => {

@@ -38,27 +38,28 @@ test('loadDemo creates PAY with the caller as lead, marks it as Ouch\'s, and ret
   const site = fakeJira({ project: 'none' });
   const r = await loadDemo({ payload: {}, context: ctx() }, site.jira);
   // Without the app context (getAppContext) Ouch cannot name its validator, so the guard comes back as steps.
-  assert.deepEqual(r, { ok: true, project: 'PAY', created: 14, first: 'PAY-1', last: 'PAY-14', epicenter: 'PAY-12', guard: { installed: false, reason: 'Ouch could not read its own app and environment ids.', steps: guardSteps('PAY') } });
+  assert.deepEqual(r, { ok: true, project: 'PAY', created: 15, first: 'PAY-1', last: 'PAY-15', epicenter: 'PAY-12', typoKey: 'PAY-15', guard: { installed: false, reason: 'Ouch could not read its own app and environment ids.', steps: guardSteps('PAY') } });
   assert.equal(site.created.length, 1);
   assert.equal(site.created[0].key, 'PAY');
   assert.equal(site.created[0].leadAccountId, 'acc-123');
   assert.deepEqual(site.projectProps['ouch-demo'], { createdBy: 'ouch' });
-  assert.equal(Object.keys(site.projectProps['ouch-demo-complete'].keys).length, 14);
-  assert.equal(site.issues.size, 14);
+  assert.equal(Object.keys(site.projectProps['ouch-demo-complete'].keys).length, 15);
+  assert.equal(site.issues.size, 15);
 });
 
 test('loadDemo is idempotent, and reset deletes by the stored keys and recreates', async () => {
   const site = fakeJira({ project: 'none' });
   await loadDemo({ payload: {}, context: ctx() }, site.jira);
   const again = await loadDemo({ payload: {}, context: ctx() }, site.jira);
-  assert.deepEqual(again, { ok: true, project: 'PAY', existing: 14, created: 0, first: 'PAY-1', last: 'PAY-14', epicenter: 'PAY-12', guard: again.guard });
+  assert.deepEqual(again, { ok: true, project: 'PAY', existing: 15, created: 0, first: 'PAY-1', last: 'PAY-15', epicenter: 'PAY-12', typoKey: 'PAY-15', upgrade: { retitled: [], described: [], added: [] }, guard: again.guard });
   assert.equal(again.guard.installed, false);
   site.calls.length = 0;
   const reset = await loadDemo({ payload: { reset: true }, context: ctx() }, site.jira);
-  assert.equal(reset.created, 14);
-  assert.equal(reset.first, 'PAY-15');
-  assert.equal(reset.epicenter, 'PAY-26');
-  assert.equal(site.issues.size, 14);
+  assert.equal(reset.created, 15);
+  assert.equal(reset.first, 'PAY-16');
+  assert.equal(reset.epicenter, 'PAY-27');
+  assert.equal(reset.typoKey, 'PAY-30');
+  assert.equal(site.issues.size, 15);
   assert.equal(site.created.length, 1);
   assert.ok(!site.calls.includes('POST /rest/api/3/search/jql'), 'with a marker, recreate does not search');
   assert.ok(site.calls.every((c) => !c.includes('deleteSubtasks')));
@@ -75,8 +76,8 @@ test('a run that stopped part way reads as incomplete until Recreate', async () 
   const r = await loadDemo({ payload: {}, context: ctx() }, site.jira);
   assert.deepEqual(r, { ok: false, error: 'Demo data is incomplete. Tick Recreate and load again.' });
   const fixed = await loadDemo({ payload: { reset: true }, context: ctx() }, site.jira);
-  assert.equal(fixed.created, 14);
-  assert.equal(site.issues.size, 14);
+  assert.equal(fixed.created, 15);
+  assert.equal(site.issues.size, 15);
 });
 
 test('loadDemo never writes into a PAY project Ouch did not create', async () => {
@@ -96,7 +97,7 @@ test('loadDemo never writes into a PAY project Ouch did not create', async () =>
 test('a PAY project made by the old seed is adopted and marked', async () => {
   const site = fakeJira({ project: 'legacy' });
   const r = await loadDemo({ payload: {}, context: ctx() }, site.jira);
-  assert.equal(r.created, 14);
+  assert.equal(r.created, 15);
   assert.equal(site.created.length, 0);
   assert.deepEqual(site.projectProps['ouch-demo'], { createdBy: 'ouch' });
 });
@@ -171,7 +172,7 @@ test('seed keeps at most 5 Jira calls in flight', async () => {
     try { return await f.jira(path, opts); } finally { inFlight--; }
   };
   const r = await loadDemo({ payload: {}, context: ctx() }, slow);
-  assert.equal(r.created, 14);
+  assert.equal(r.created, 15);
   assert.ok(peak > 1 && peak <= 5, `peak ${peak}`);
 });
 
@@ -183,7 +184,7 @@ test('a complete demo without the marker (old seed) is adopted with its keys, no
   const r = await loadDemo({ payload: {}, context: ctx() }, site.jira);
   assert.equal(r.ok, true);
   assert.equal(r.epicenter, first.epicenter);
-  assert.equal(site.issues.size, 14);
+  assert.equal(site.issues.size, 15);
   assert.deepEqual(site.writes().slice(before), ['PUT /rest/api/3/project/PAY/properties/ouch-demo-complete']);
   assert.ok(site.projectProps['ouch-demo-complete'].keys);
 });
@@ -298,7 +299,7 @@ test('a PAY workflow other projects use is never changed; the seed still succeed
     const w = workflowSite({ usages });
     const r = await loadDemo({ payload: {}, context: ctx() }, w.site.jira, w.deps);
     assert.equal(r.ok, true);
-    assert.equal(r.created, 14);
+    assert.equal(r.created, 15);
     assert.equal(r.guard.installed, false);
     assert.match(r.guard.reason, /used by other projects too, so Ouch did not change it/);
     assert.equal(r.guard.steps.length, 3);
@@ -391,4 +392,127 @@ test('the guard: a throwing client (no raw client) still works, and any failure 
   assert.equal(r3.ok, true);
   assert.equal(r3.guard.installed, false);
   assert.equal(r3.guard.steps.length, 3);
+});
+
+// ---------- upgrading an existing demo to the current story ("The 2 a.m. fix") ----------
+
+const OLD_DESCRIPTION = 'Demo data for Ouch (fictional). Safe to delete.';
+const NEW_EPICENTRE = 'Raise payment retries to 10';
+const adfOf = (text) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+const textOf = (doc) => doc.content.flatMap((p) => p.content.map((t) => t.text)).join('');
+
+/** A site holding a demo as the previous seed wrote it: old epicentre title, generic descriptions, no typo item. */
+async function oldDemo({ marker = true } = {}) {
+  const site = fakeJira({ project: 'none' });
+  await loadDemo({ payload: {}, context: ctx() }, site.jira);
+  const done = site.projectProps['ouch-demo-complete'];
+  site.issues.delete(done.keys.typo);
+  delete done.keys.typo;
+  site.issues.get('PAY-12').fields.summary = 'PAY-301 retry backoff';
+  for (const k of ['PAY-11', 'PAY-12']) site.issues.get(k).fields.description = adfOf(OLD_DESCRIPTION);
+  if (!marker) delete site.projectProps['ouch-demo-complete'];
+  site.calls.length = 0;
+  return site;
+}
+
+test('Load demo data (no Recreate) upgrades an older demo in place, keys unchanged, and a second load writes nothing', async () => {
+  const site = await oldDemo();
+  const linkTypes = site.projectProps['ouch-demo-complete'].linkTypes;
+  const r = await loadDemo({ payload: {}, context: ctx() }, site.jira);
+  assert.deepEqual(r, { ok: true, project: 'PAY', existing: 15, created: 0, first: 'PAY-1', last: 'PAY-16', epicenter: 'PAY-12', typoKey: 'PAY-16',
+    upgrade: { retitled: ['PAY-12'], described: ['PAY-11', 'PAY-12'], added: ['PAY-16'] }, guard: r.guard });
+  const epi = site.issues.get('PAY-12').fields;
+  assert.equal(epi.summary, NEW_EPICENTRE);
+  assert.equal(textOf(epi.description), 'Demo data for Ouch (fictional). An AI coding agent picked this up to raise payment retries from 3 to 10.');
+  const dec = site.issues.get('PAY-11').fields;
+  assert.equal(dec.summary, 'Decision: retries max 3', 'the decision keeps its title');
+  assert.match(textOf(dec.description), /^Team decision written after INC-212, the March outage\. Payment retries stay at 3, with randomized exponential backoff\. Owner: Budi\./);
+  const typo = site.issues.get('PAY-16');
+  assert.equal(typo.fields.summary, 'Fix typo in receipt email');
+  assert.deepEqual(typo.fields.labels, ['ouch-demo']);
+  assert.deepEqual(typo.fields.issuelinks, []);
+  assert.deepEqual(typo.properties.ouch, { people: [{ id: 'budi', label: 'Budi', type: 'person' }] });
+  assert.deepEqual(site.projectProps['ouch-demo-complete'].keys.typo, 'PAY-16');
+  assert.deepEqual(site.projectProps['ouch-demo-complete'].linkTypes, linkTypes, 'the rest of the marker is kept');
+  assert.equal(site.issues.size, 15);
+  // Nothing else in the demo was touched.
+  assert.deepEqual(site.writes().filter((c) => c.startsWith('PUT /rest/api/3/issue/')).sort(),
+    ['PUT /rest/api/3/issue/PAY-11', 'PUT /rest/api/3/issue/PAY-12', 'PUT /rest/api/3/issue/PAY-16/properties/ouch'].sort());
+
+  site.calls.length = 0;
+  const again = await loadDemo({ payload: {}, context: ctx() }, site.jira);
+  assert.deepEqual(again.upgrade, { retitled: [], described: [], added: [] });
+  assert.equal(again.typoKey, 'PAY-16');
+  assert.deepEqual(site.writes(), [], 'idempotent: the second load writes nothing');
+  assert.equal(site.issues.size, 15);
+});
+
+test('the upgrade keeps the demo numbers: PAY-12 is still 43 warn for a person and 55 stop for an agent', async () => {
+  const { buildGraph, defaultClearance, conduitsFor } = await import('../forge/src/graphSource.js');
+  const { assess } = await import('../engine/index.js');
+  const site = await oldDemo();
+  await loadDemo({ payload: {}, context: ctx() }, site.jira);
+  const { graph, incidents } = await buildGraph(site.jira, 'PAY-12');
+  const conduits = conduitsFor(graph);
+  const h = assess(graph, { epicenters: ['PAY-12'], actor: { kind: 'human' }, maxHops: 4, conduits }, { incidents });
+  const a = assess(graph, { epicenters: ['PAY-12'], actor: { kind: 'agent', clearance: defaultClearance('PAY-12') }, maxHops: 4, conduits }, { incidents });
+  assert.deepEqual([h.score, h.verdict, a.score, a.verdict, a.breach?.node], [43, 'warn', 55, 'stop', 'PAY-11']);
+  const tg = await buildGraph(site.jira, 'PAY-16');
+  const t = assess(tg.graph, { epicenters: ['PAY-16'], actor: { kind: 'agent', clearance: defaultClearance('PAY-16') }, maxHops: 4, conduits: conduitsFor(tg.graph) }, { incidents: tg.incidents });
+  assert.deepEqual([t.score, t.verdict], [0, 'pass'], 'the added typo item is Go for an agent');
+});
+
+test('text someone changed by hand is not overwritten by the upgrade', async () => {
+  const site = await oldDemo();
+  site.issues.get('PAY-11').fields.description = adfOf('Our own notes on the retry decision.');
+  site.issues.get('PAY-12').fields.summary = 'Retry work, renamed by the team';
+  const r = await loadDemo({ payload: {}, context: ctx() }, site.jira);
+  assert.deepEqual(r.upgrade, { retitled: [], described: ['PAY-12'], added: ['PAY-16'] });
+  assert.equal(textOf(site.issues.get('PAY-11').fields.description), 'Our own notes on the retry decision.');
+  assert.equal(site.issues.get('PAY-12').fields.summary, 'Retry work, renamed by the team');
+});
+
+test('an upgrade that stopped after creating the typo item adopts it next time instead of making a second one', async () => {
+  const site = await oldDemo();
+  const flaky = async (path, opts = {}) => {
+    if (opts.method === 'PUT' && path.endsWith('/properties/ouch-demo-complete')) throw new Error('Jira request failed (500)');
+    return site.jira(path, opts);
+  };
+  const failed = await loadDemo({ payload: {}, context: ctx() }, flaky);
+  assert.equal(failed.ok, false);
+  assert.equal(site.issues.size, 15, 'the typo item was created');
+  const r = await loadDemo({ payload: {}, context: ctx() }, site.jira);
+  assert.equal(r.ok, true);
+  assert.equal(r.typoKey, 'PAY-16');
+  assert.deepEqual(r.upgrade, { retitled: [], described: [], added: [] }, 'already retitled; the typo item adopted, not added');
+  assert.equal(site.issues.size, 15);
+  assert.equal(site.projectProps['ouch-demo-complete'].keys.typo, 'PAY-16');
+});
+
+test('a marker-less demo is recognised by its old or new titles, with or without the typo item, and upgraded', async () => {
+  // Old titles, no typo item, no marker (the old seed): adopted and upgraded.
+  const old = await oldDemo({ marker: false });
+  const r = await loadDemo({ payload: {}, context: ctx() }, old.jira);
+  assert.equal(r.ok, true);
+  assert.equal(r.epicenter, 'PAY-12');
+  assert.equal(r.typoKey, 'PAY-16');
+  assert.deepEqual(r.upgrade, { retitled: ['PAY-12'], described: ['PAY-11', 'PAY-12'], added: ['PAY-16'] });
+  assert.equal(old.issues.get('PAY-12').fields.summary, NEW_EPICENTRE);
+  // New titles, typo item present, no marker: adopted as it is.
+  const fresh = fakeJira({ project: 'none' });
+  await loadDemo({ payload: {}, context: ctx() }, fresh.jira);
+  delete fresh.projectProps['ouch-demo-complete'];
+  const r2 = await loadDemo({ payload: {}, context: ctx() }, fresh.jira);
+  assert.deepEqual([r2.ok, r2.epicenter, r2.typoKey, r2.upgrade], [true, 'PAY-12', 'PAY-15', { retitled: [], described: [], added: [] }]);
+  // A stray extra demo item is still not a complete demo.
+  const extra = await oldDemo({ marker: false });
+  extra.issues.set('PAY-99', { key: 'PAY-99', fields: { summary: 'Something else', labels: ['ouch-demo'], issuelinks: [] }, properties: {} });
+  assert.deepEqual(await loadDemo({ payload: {}, context: ctx() }, extra.jira), { ok: false, error: 'Demo data is incomplete. Tick Recreate and load again.' });
+});
+
+test('the upgrade never runs in a PAY project Ouch did not create', async () => {
+  const site = fakeJira({ project: 'foreign' });
+  const r = await loadDemo({ payload: {}, context: ctx() }, site.jira);
+  assert.deepEqual(r, { ok: false, error: NOT_OURS });
+  assert.deepEqual(site.writes(), []);
 });

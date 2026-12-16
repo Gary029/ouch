@@ -181,7 +181,7 @@ test('demo: the second agent’s guarded transition is blocked with the shared i
   const r = await move(f, 'PAY-5', IN_PROGRESS, deps);
   assert.equal(r.result, false);
   assert.equal(r.source, 'collision');
-  assert.equal(r.errorMessage, 'Ouch: this change overlaps PAY-3, PAY-4, PAY-5 and 3 more with the lane held by another AI agent on PAY-2 since 03:00 UTC. Wait until PAY-2 is done, or let a person approve it to share the lane. Approve it in the Ouch panel on PAY-5.');
+  assert.equal(r.errorMessage, 'Ouch held this move: another AI agent has been working on PAY-3, PAY-4, PAY-5 and 3 more through PAY-2 since 03:00 UTC. Wait until PAY-2 is done, or ask a person to approve it in the Ouch panel on PAY-5.');
   assert.equal(/Payments API|Notifications|Checkout/.test(r.errorMessage), false, 'keys only, no summaries');
   assert.equal(reg.store.lanes.filter((l) => l.issueKey === 'PAY-5' && !l.releasedAtMs).length, 1, 'B keeps the lane it had from its assignment');
   assert.ok(r.errorMessage.length <= 400);
@@ -317,14 +317,14 @@ test('budget: counts distinct agent changes per service and high-risk items per 
   const over = overBudget({ rows, issueKey: 'PAY-5', agentId: B.accountId, nodes, settings, label: (id) => (id === 'PAY-3' ? 'PAY-3 Payments API' : id) });
   assert.equal(over.kind, 'service');
   assert.equal(over.service, 'PAY-3');
-  assert.equal(over.message, 'Ouch: daily budget for PAY-3 Payments API reached (2 agent changes today, UTC). Approve it in the Ouch panel on PAY-5.');
+  assert.equal(over.message, 'Ouch held this move: AI agents have already made 2 changes touching PAY-3 Payments API today (UTC), the daily limit. Ask a person to approve it in the Ouch panel on PAY-5.');
   // An item already counted today moves on freely.
   assert.equal(overBudget({ rows, issueKey: 'PAY-4', agentId: B.accountId, nodes, settings }), null);
   // High-risk items per agent: 4 reached (max per item) + 2 more > 5.
   const hr = [usageRow({ issueKey: 'PAY-9', agentId: A.accountId, nodes: [n('PAY-8', 'customer'), n('PAY-7', 'incident'), n('PAY-11', 'decision'), n('PAY-10', 'goal')], atMs: T0 })];
   const agentOver = overBudget({ rows: hr, issueKey: 'PAY-6', agentId: A.accountId, nodes: [n('PAY-8', 'customer'), n('PAY-7', 'incident')], settings: { ...settings, maxServiceChanges: 0 } });
   assert.equal(agentOver.kind, 'agent');
-  assert.match(agentOver.message, /^Ouch: daily budget for this AI agent reached \(4 high-risk items reached today, UTC, and this change adds 2; the cap is 5\)/);
+  assert.match(agentOver.message, /^Ouch held this move: this AI agent's changes already touched 4 high-risk items today \(UTC\), and this one adds 2, over the daily limit of 5\./);
   assert.equal(overBudget({ rows: hr, issueKey: 'PAY-6', agentId: B.accountId, nodes: [n('PAY-8', 'customer')], settings }), null, 'per agent');
   assert.equal(overBudget({ rows: hr, issueKey: 'PAY-6', agentId: A.accountId, nodes: [n('PAY-8', 'customer')], settings: { ...settings, maxHighRisk: 0 } }), null, '0 turns a cap off');
   // The day is the UTC day.
@@ -350,7 +350,7 @@ test('budget: the validator blocks the change over the per-service budget, count
   const second = await move(f, 'PAY-4', IN_PROGRESS, deps());
   assert.equal(second.result, false);
   assert.equal(second.source, 'budget');
-  assert.match(second.errorMessage, /^Ouch: daily budget for PAY-\d+ reached \(1 agent change today, UTC\)\. Approve it in the Ouch panel on PAY-4\.$/);
+  assert.match(second.errorMessage, /^Ouch held this move: AI agents have already made 1 change touching PAY-\d+ today \(UTC\), the daily limit\. Ask a person to approve it in the Ouch panel on PAY-4\.$/);
   assert.equal(budget.rows.length, 1, 'a blocked move is not counted');
   // A person approves: let through and counted (with the radius recorded for the item).
   const verdicts = [];

@@ -152,7 +152,7 @@ test('Needs attention: the latest stop per work item, cleared by a later decisio
   const r = await listActivity(req({ agent: BOT2.accountId }), t.deps(j.jira));
   assert.deepEqual(r.attention.map((x) => x.issueKey), ['PAY-7', 'PAY-9'], 'every agent, whatever the filter; PAY-12 was approved');
   assert.equal(r.attention[0].actor, 'Coding agent');
-  assert.equal(r.attention[0].reason, 'Ouch stopped this: PAY-7 → PAY-3 (an incident outside the agent\'s clearance).', 'the approve hint is left out');
+  assert.equal(r.attention[0].reason, 'Ouch held this move: PAY-7 → PAY-3 (an incident outside the agent\'s clearance).', 'the approve hint is left out');
   assert.equal(r.attention[0].outcome, 'blocked', 'stored values unchanged');
   // A live approval (approvals table) clears it before the agent tries again.
   const deps = { ...t.deps(j.jira), approvedKeys: async (keys) => keys.filter((k) => k === 'PAY-9') };
@@ -168,12 +168,18 @@ test('Needs attention: the latest stop per work item, cleared by a later decisio
 });
 
 test('the refusal names the work item, and the page strips the hint in every stored wording', () => {
-  assert.equal(approveHint('PAY-12'), 'Approve it in the Ouch panel on PAY-12.');
+  assert.equal(approveHint('PAY-12'), 'Ask a person to approve it in the Ouch panel on PAY-12.');
   assert.equal(approveHint('<b>'), APPROVE_HINT);
-  assert.equal(APPROVE_HINT, 'Approve it in the Ouch panel on this work item.');
-  const msg = stopMessage('PAY-12 → PAY-11 (a decision outside the agent\'s clearance)', 'Hand it to the person the Ouch panel names on this work item.', 'PAY-12');
-  assert.equal(msg, 'Ouch stopped this: PAY-12 → PAY-11 (a decision outside the agent\'s clearance). Approve it in the Ouch panel on PAY-12. Hand it to the person the Ouch panel names on this work item.');
-  for (const m of [msg, 'Ouch stopped this: x. A person can approve it in the Ouch panel on this work item.', 'Ouch stopped this: x. Approve it in the Ouch panel on this work item.']) {
+  assert.equal(APPROVE_HINT, 'Ask a person to approve it in the Ouch panel on this work item.');
+  // A person-only handoff repeats the hint and is dropped: two sentences at most.
+  const msg = stopMessage('PAY-12 is linked to a team decision (PAY-11) that\'s outside the agent\'s work', 'Hand it to the person the Ouch panel names on this work item.', 'PAY-12');
+  assert.equal(msg, 'Ouch held this move: PAY-12 is linked to a team decision (PAY-11) that\'s outside the agent\'s work. Ask a person to approve it in the Ouch panel on PAY-12.');
+  // An AI agent that could take the change is folded into the hint.
+  const withAgent = stopMessage('x', 'Hand it to the person the Ouch panel names on this work item, or the AI agent working on PAY-1.', 'PAY-12');
+  assert.equal(withAgent, 'Ouch held this move: x. Ask a person to approve it in the Ouch panel on PAY-12, or hand it to the AI agent working on PAY-1.');
+  for (const m of [msg, withAgent, 'Ouch stopped this: x. A person can approve it in the Ouch panel on this work item.', 'Ouch stopped this: x. Approve it in the Ouch panel on this work item.',
+    'Ouch stopped this: x. Approve it in the Ouch panel on PAY-12. Hand it to the person the Ouch panel names on this work item.',
+    'Ouch held this move: x. Wait until PAY-2 is done, or ask a person to approve it in the Ouch panel on PAY-12.']) {
     const [row] = toRows({ decisions: [{ id: 1, issue_key: 'PAY-12', actor_id: BOT.accountId, decision: 'blocked', message: m, ts: sec(T0) }] });
     assert.doesNotMatch(row.reason, /Approve it|approve it/i, row.reason);
   }

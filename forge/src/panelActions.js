@@ -19,11 +19,26 @@ export const PANEL_MODULE = 'ouch-panel';
 export { OVERRIDE_LABEL };
 // Thrown by @forge/api when the user has not yet granted the app access; Forge turns it into a consent prompt.
 const NEEDS_AUTH = 'NEEDS_AUTHENTICATION_ERR';
-const VERDICT_WORD = { stop: 'stopped', warn: 'check before you ship', pass: 'safe to go' };
+const VERDICT_WORD = { stop: 'Ouch flagged this as risky', warn: 'Ouch suggests a second pair of eyes', pass: 'Ouch found nothing risky' };
 
 const statusOf = (e) => Number(/\((\d{3})\)/.exec(e?.message || '')?.[1]) || null;
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-const tidy = (s) => String(s).replace(/(\d+) hop\(s\)/g, (_, n) => `${n} ${n === '1' ? 'hop' : 'hops'}`);
+// An engine reason in everyday words for a comment people read: no "Outside clearance:" label, no hop counts, and a
+// node's type said once ("the decision "retries max 3" (PAY-11)", not "decision "PAY-11 Decision: retries max 3"").
+const away = (n) => `${n === '1' ? '1 link' : `${n} links`} away`;
+const tidy = (s) => {
+  const t = String(s);
+  const m = /^Outside clearance: reaches (\w+) "(?:([A-Z][A-Z0-9_]{0,9}-\d+) )?([^"]*)" in (\d+) hops?(?:\(s\))?$/.exec(t);
+  if (m) {
+    const name = m[3].replace(new RegExp(`^${m[1]}:\\s*`, 'i'), '');
+    return `It's linked to the ${m[1] === 'decision' ? 'team decision' : m[1]} "${name}"${m[2] ? ` (${m[2]})` : ''}, ${away(m[4])}, which is outside the AI agent's work`;
+  }
+  return t
+    .replace(/^Outside clearance:\s*/, 'Outside the AI agent\'s work: ')
+    .replace(/^Reaches (.+) in (\d+) hops?(?:\(s\))?$/, (_, what, n) => `It can affect ${what} (${away(n)})`)
+    .replace(/\s+in (\d+) hops?(?:\(s\))?/g, (_, n) => ` (${away(n)})`)
+    .replace(/^Same path as (.+?) \(\d+% of its path([^)]*)\)/, (_, inc, rest) => `It follows the same route as ${inc}${rest ? ` (${rest.replace(/^,\s*/, '')})` : ''}`);
+};
 
 // The graph read skips items it cannot fetch, which would hide a consent error; remember one and rethrow it.
 function watchConsent(jira) {
@@ -52,13 +67,13 @@ function panelKey(context) {
 // shared with the handoff block of a stopped verdict.
 export { reviewerOf };
 
-/** One-line ADF comment: "@Name, could you review this before it ships? Ouch: stopped, risk 55/100. <reason>." */
+/** One-line ADF comment: "@Name, could you take a look before this goes ahead? Ouch flagged this as risky. <reason>." */
 export function reviewComment(reviewer, result) {
   const who = reviewer.accountId
     ? { type: 'mention', attrs: { id: reviewer.accountId, text: `@${reviewer.label}` } }
     : { type: 'text', text: reviewer.label };
   const why = result.reasons?.[0] ? ` ${cut(tidy(result.reasons[0]), 200).replace(/\.?$/, '.')}` : '';
-  const text = `, could you review this before it ships? Ouch: ${VERDICT_WORD[result.verdict] ?? result.verdict}, risk ${result.score}/100.${why}`;
+  const text = `, could you take a look before this goes ahead? ${VERDICT_WORD[result.verdict] ?? 'Ouch checked this change'}.${why}`;
   return { version: 1, type: 'doc', content: [{ type: 'paragraph', content: [who, { type: 'text', text }] }] };
 }
 
@@ -74,12 +89,12 @@ export async function askReview({ payload, context } = {}, jira, { settingsFor, 
     const settings = actor.kind === 'human' && settingsFor ? await settingsFor(projectOf(key)) : null;
     const out = await runAssessment(jira, key, { actor, clearance, settings, pausedFor });
     if (seen.error) throw seen.error;
-    if (out.result.verdict === 'pass') return { ok: false, error: 'This change is safe to go, so there is nothing to review.' };
+    if (out.result.verdict === 'pass') return { ok: false, error: 'Ouch found nothing risky here, so there\'s nothing to review.' };
     // The same resolution as the panel's button (teamwork.js resolveReviewer: cache, Teamwork Graph, Jira), so the
     // comment mentions exactly the person the button names.
     const pick = reviewerFor ? await reviewerFor({ graph: out.graph, result: out.result, extras: out.extras, issueKey: key }) : null;
     const reviewer = pick?.person ? { id: pick.person.id, label: pick.person.label, accountId: pick.person.accountId ?? null } : reviewerOf(out);
-    if (!reviewer) return { ok: false, error: 'Ouch found no one nearby to ask. Pick a reviewer in Jira.' };
+    if (!reviewer) return { ok: false, error: 'Ouch couldn\'t find anyone who knows this area. Pick a reviewer in Jira.' };
     await jira(`/rest/api/3/issue/${encodeURIComponent(key)}/comment`, { method: 'POST', body: { body: reviewComment(reviewer, out.result) } });
     return { ok: true, reviewer: reviewer.label, mentioned: !!reviewer.accountId, source: pick?.source ?? 'jira' };
   } catch (e) {
@@ -89,9 +104,9 @@ export async function askReview({ payload, context } = {}, jira, { settingsFor, 
     const s = statusOf(e);
     return {
       ok: false,
-      error: s === 401 || s === 403 ? 'You need permission to comment on this work item to ask for a review.'
+      error: s === 401 || s === 403 ? 'You can\'t comment on this work item, so Ouch can\'t ask for a review for you.'
         : s === 404 ? 'Ouch cannot open this work item, or you cannot see it.'
-          : 'Could not ask for a review. Try again.',
+          : 'Ouch couldn\'t ask for a review just now. Try again.',
     };
   }
 }
@@ -138,7 +153,24 @@ export async function approval({ payload, context } = {}, jira, { approvals, sna
         return row ? snapshotInForce(row, await readChangelog().catch(() => null), agentId) : null;
       };
       const a = await approvalInForce(jira, key, { list, agentIds: [agentId], snapshot, readChangelog, fields: f });
-      return { ok: true, approved: !!a.approval, assignedToAgent: !!agentId };
+      // The assigned agent's name, for the panel's "Approve for <name>" button (Jira's display name for the app user).
+      const agentName = agentId && typeof f.assignee?.displayName === 'string' && f.assignee.displayName.trim() ? f.assignee.displayName.trim().slice(0, 80) : null;
+      // Who approved it, for the panel's "Approved by Gary M" (or "by you"): a best-effort name read as the user.
+      const by = a.approval && typeof a.approval.approvedBy === 'string' ? a.approval.approvedBy : null;
+      const approvedByYou = !!by && !!context?.accountId && by === context.accountId;
+      let approverName = null;
+      if (by && !approvedByYou) {
+        try {
+          const u = await jira(`/rest/api/3/user?accountId=${encodeURIComponent(by)}`);
+          if (u?.accountId === by && typeof u.displayName === 'string' && u.displayName.trim()) approverName = u.displayName.trim().slice(0, 80);
+        } catch (e) {
+          if (e?.name === NEEDS_AUTH) throw e;
+        }
+      }
+      return {
+        ok: true, approved: !!a.approval, assignedToAgent: !!agentId, ...(agentName ? { agentName } : {}),
+        ...(by ? { approvedByYou, ...(approverName ? { approverName } : {}) } : {}),
+      };
     }
     const who = await signedInPerson(jira, context);
     if (who.error) return { ok: false, error: who.error };
@@ -170,7 +202,7 @@ export async function approval({ payload, context } = {}, jira, { approvals, sna
 
 /** How far back the validator's guard marker (validator.GUARD_SEEN) may be to count for this simulated move. */
 export const GUARD_WINDOW_MS = 30 * 1000;
-export const NO_TRANSITION_PERMISSION = 'You need permission to transition this work item to try an AI agent move.';
+export const NO_TRANSITION_PERMISSION = 'You can\'t move this work item, so you can\'t try an AI agent move here.';
 
 /**
  * Whether the signed-in person may transition the item: GET /rest/api/3/mypermissions as the user. Checked before
@@ -266,7 +298,7 @@ export async function tryAgentMove({ payload, context } = {}, jira, { asApp, sel
           await record('allowed', 'Ouch could not tell whether its guard ran on this transition.');
           return {
             ok: true, refused: false, moved: true, to: toName, guardUnknown: true, movedBack: false,
-            message: `The AI agent's move to ${toName} went through, and Ouch could not tell whether its guard ran on this transition, so it left ${key} in ${toName}. Try again in a minute, or move it back by hand.`,
+            message: `The move to ${toName} went through, and Ouch couldn't tell whether its rule ran, so it left ${key} in ${toName}. Try again in a minute, or move it back yourself.`,
           };
         }
         if (guardSeen && seen === null) {
@@ -275,16 +307,16 @@ export async function tryAgentMove({ payload, context } = {}, jira, { asApp, sel
             .catch((e) => { console.warn('move back failed', key, e?.message); return { ok: false, error: 'Could not move it back. Try again.' }; });
           return {
             ok: true, refused: false, moved: true, to: toName, guardMissing: true, movedBack: back.ok, ...(back.ok ? { backTo: back.to } : { backError: back.error }),
-            message: `The Ouch guard is not on this workflow's transition to ${toName} yet, so Jira let the AI agent's move through. ${back.ok ? `Ouch moved ${key} back to ${back.to}.` : `Ouch could not move ${key} back: move it back by hand.`}`,
+            message: `The Ouch rule isn't on this workflow's move to ${toName} yet, so Jira let the AI agent through. ${back.ok ? `Ouch moved ${key} back to ${back.to}.` : `Ouch couldn't move ${key} back, so move it back yourself.`}`,
             steps: guardSteps(projectOf(key)),
           };
         }
         if (seen?.decision === WOULD_BLOCK) {
           const wouldStop = String(seen.message ?? '').slice(0, 600);
           await record('allowed', wouldStop || null);
-          return { ok: true, refused: false, moved: true, to: toName, observed: true, wouldStop, message: `Observe-only: Ouch would have stopped this AI agent's move to ${toName}, and only recorded it. A Jira admin can turn on enforcement on the Ouch: agents page.` };
+          return { ok: true, refused: false, moved: true, to: toName, observed: true, wouldStop, message: `Observe-only: Ouch would have stopped this move to ${toName}, but only noted it. A Jira admin can turn stopping on in Ouch: agents.` };
         }
-        const message = `An AI agent's move to ${toName} went through: Ouch did not stop it.`;
+        const message = `Moved to ${toName}. Ouch let the AI agent through.`;
         await record('allowed', null);
         return { ok: true, refused: false, moved: true, to: toName, message };
       }

@@ -111,7 +111,7 @@ test('snapshot: a 2-hop link removed since the assignment holds the move, though
   const gone = snap.reach.filter((k) => k === 'PAY-10' || k === 'PAY-8'); // the goal, and what PAY-14 reached through it
   assert.ok(gone.includes('PAY-10'));
   assert.equal(r.errorMessage, cutMessage(reachCut(snap, (await snapshotOf(f, 'PAY-6', BOT, 0)).reach), 'PAY-6'));
-  assert.match(r.errorMessage, new RegExp(`^${CUT_REASON}: (PAY-\\d+, )*PAY-10(, PAY-\\d+)*\\. If a person removed it on purpose, a person can approve it in the Ouch panel on PAY-6\\.$`));
+  assert.match(r.errorMessage, new RegExp(`^${CUT_REASON}: (PAY-\\d+, )*PAY-10(, PAY-\\d+)*\\. If someone removed it on purpose, ask a person to approve it in the Ouch panel on PAY-6\\.$`));
   assert.deepEqual([d.decisions[0].decision, d.decisions[0].source], ['blocked', 'tamper']);
   // Without a snapshot the changelog fallback sees nothing here (the cut is not in PAY-6's or its links' history).
   const none = await move(f, deps(), 'PAY-6');
@@ -346,7 +346,7 @@ test('tryAgentMove: an unreadable marker is uncertain: Ouch says so and does not
   assert.equal(r.moved, true);
   assert.equal(r.guardUnknown, true);
   assert.equal(r.movedBack, false);
-  assert.match(r.message, /could not tell whether its guard ran/);
+  assert.match(r.message, /couldn't tell whether its rule ran/);
   assert.deepEqual(calls.filter((m) => m === 'POST'), ['POST'], 'one move, no move back');
   assert.equal(seenArgs[0].transitionTo, '21', 'the marker is looked up for the target status');
 });

@@ -138,6 +138,18 @@ test('demo numbers: PAY-12 is 43 warn / 55 stop on both sites; consumers stop re
   }
 });
 
+test('the typo item is Go for a person and an agent on both sites: no links, nothing guarded in reach', async () => {
+  for (const f of [fakeJira({ linkTypes: RELATES_ONLY }), fakeJira()]) {
+    const k = (await seedDemo(f.jira, {})).keys;
+    assert.equal(k.typo, 'PAY-15');
+    const iss = f.issues.get(k.typo);
+    assert.equal(iss.fields.summary, 'Fix typo in receipt email');
+    assert.deepEqual(iss.fields.issuelinks, []);
+    assert.deepEqual(iss.properties.ouch, { people: [{ id: 'budi', label: 'Budi', type: 'person' }] });
+    assert.deepEqual(await scores(f, k.typo), [0, 'pass', 0, 'pass']);
+  }
+});
+
 test('the Blocks site gives the same human scores as the demo workspace itself (no Jira in between)', async () => {
   const f = fakeJira();
   const k = (await seedDemo(f.jira, {})).keys;

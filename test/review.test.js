@@ -295,7 +295,7 @@ test('tryAgentMove: PAY-12 is refused with the decision path, recorded as a simu
   const { asApp } = appJira(f);
   const rec = [];
   const r = await tryAgentMove({ payload: { action: 'move' }, context: panel('PAY-12') }, asPerson(f), { asApp, selfAccountId: async () => OUCH.accountId, recordSimulated: async (x) => rec.push(x) });
-  assert.deepEqual(r, { ok: true, refused: true, message: 'Ouch stopped this: PAY-12 → PAY-11 (a decision outside the agent\'s clearance). Approve it in the Ouch panel on PAY-12. Hand it to the person the Ouch panel names on this work item.' });
+  assert.deepEqual(r, { ok: true, refused: true, message: 'Ouch held this move: PAY-12 is linked to a team decision (PAY-11) that\'s outside the agent\'s work. Ask a person to approve it in the Ouch panel on PAY-12.' });
   assert.equal(f.issues.get('PAY-12').fields.status.name, 'To Do', 'not moved');
   assert.deepEqual(rec, [{ issueKey: 'PAY-12', transitionTo: '21', actorId: OUCH.accountId, decision: 'blocked', message: r.message, simulatedBy: PERSON.accountId }]);
 });
@@ -311,7 +311,7 @@ test('tryAgentMove: an allowed move goes through, and only an item Ouch moved ca
   assert.equal(r.refused, false);
   assert.equal(r.moved, true);
   assert.equal(r.to, 'In Progress');
-  assert.equal(r.message, 'An AI agent’s move to In Progress went through: Ouch did not stop it.'.replace('’', "'"));
+  assert.equal(r.message, 'Moved to In Progress. Ouch let the AI agent through.');
   assert.equal(f.issues.get('PAY-6').fields.status.name, 'In Progress');
   const back = await tryAgentMove({ payload: { action: 'back' }, context: panel('PAY-6') }, asPerson(f), deps);
   assert.deepEqual(back, { ok: true, movedBack: true, to: 'To Do' });
@@ -386,7 +386,7 @@ test('tryAgentMove: a move that went through with no guard marker says the guard
   const r = await tryAgentMove({ payload: { action: 'move' }, context: panel('PAY-12') }, asPerson(f), deps);
   assert.deepEqual(r, {
     ok: true, refused: false, moved: true, to: 'In Progress', guardMissing: true, movedBack: true, backTo: 'To Do',
-    message: "The Ouch guard is not on this workflow's transition to In Progress yet, so Jira let the AI agent's move through. Ouch moved PAY-12 back to To Do.",
+    message: "The Ouch rule isn't on this workflow's move to In Progress yet, so Jira let the AI agent through. Ouch moved PAY-12 back to To Do.",
     steps: guardSteps('PAY'),
   });
   assert.equal(r.steps.length, 3);
@@ -401,7 +401,7 @@ test('tryAgentMove: with the guard on, the validator’s marker makes an allowed
   const { asApp } = appJira(f, { settingsFor: relaxed(), recordDecision: m.recordDecision });
   const deps = { asApp, selfAccountId: async () => OUCH.accountId, guardSeen: m.guardSeen, now: () => T0 };
   const r = await tryAgentMove({ payload: { action: 'move' }, context: panel('PAY-6') }, asPerson(f), deps);
-  assert.deepEqual(r, { ok: true, refused: false, moved: true, to: 'In Progress', message: "An AI agent's move to In Progress went through: Ouch did not stop it." });
+  assert.deepEqual(r, { ok: true, refused: false, moved: true, to: 'In Progress', message: 'Moved to In Progress. Ouch let the AI agent through.' });
   assert.deepEqual(m.rows.map((x) => [x.issueKey, x.source, x.accountId, x.decision]), [['PAY-6', GUARD_SEEN, null, 'allowed']]);
   // A marker older than the window does not count.
   const later = await tryAgentMove({ payload: { action: 'back' }, context: panel('PAY-6') }, asPerson(f), deps);
@@ -423,8 +423,8 @@ test('tryAgentMove: with the guard on, the validator’s marker makes an allowed
   assert.equal(seen.moved, true);
   assert.equal(seen.observed, true);
   assert.equal(o.rows[0].decision, WOULD_BLOCK);
-  assert.match(seen.wouldStop, /^Ouch stopped this: PAY-12 → PAY-11/);
-  assert.match(seen.message, /^Observe-only: Ouch would have stopped this AI agent's move to In Progress/);
+  assert.match(seen.wouldStop, /^Ouch held this move: PAY-12 is linked to a team decision \(PAY-11\)/);
+  assert.match(seen.message, /^Observe-only: Ouch would have stopped this move to In Progress/);
 });
 
 test('the panel’s agent what-if and the simulated move agree, and summary output is unchanged for people', async () => {

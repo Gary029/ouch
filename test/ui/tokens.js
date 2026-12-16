@@ -9,7 +9,7 @@ export function darkTokens() {
     '--ds-background-success': '#1c3329', '--ds-icon-success': '#2abb7f', '--ds-background-neutral': '#a1bdd914',
     '--ds-background-selected': '#1c2b41', '--ds-text-selected': '#579dff', '--ds-border-selected': '#579dff',
     '--ds-border-focused': '#85b8ff', '--ds-link': '#579dff', '--ds-background-brand-bold': '#579dff', '--ds-text-inverse': '#1d2125',
-    '--ds-background-disabled': '#bcd6f00a', '--ds-text-disabled': '#bfdbf847',
+    '--ds-background-disabled': '#bcd6f00a', '--ds-background-danger-bold': '#f87168', '--ds-background-warning-bold': '#f5cd47', '--ds-background-success-bold': '#4bce97', '--ds-text-warning-inverse': '#1d2125', '--ds-text-disabled': '#bfdbf847',
   '--ds-icon-warning': '#fea362', '--ds-background-input': '#22272b', '--ds-border-input': '#738496', '--ds-background-neutral-hovered': '#a6c5e229',
   }).forEach(([k, v]) => s.setProperty(k, v));
   document.documentElement.style.colorScheme = 'dark';

@@ -6,7 +6,7 @@ import { badgeOf } from '../../../src/verdictProperty.js';
 view.theme?.enable?.().catch?.(() => {});
 const out = document.getElementById('out');
 const WORD = { go: 'Go', check: 'Check', stop: 'Stop' };
-const PANEL = 'Open the Ouch panel on this work item (Apps, Ouch) for the reasons, the blast radius and who to hand it to.';
+const PANEL = 'Open the Ouch panel on this work item (Apps, Ouch) to see why, what it’s linked to and who to ask.';
 
 function line(text, cls) {
   const p = document.createElement('p');
@@ -23,17 +23,17 @@ async function main() {
   const badge = badgeOf(value);
   out.replaceChildren();
   if (!badge) {
-    out.append(line('Ouch has not checked this work item yet.'), line(PANEL, 'muted'));
+    out.append(line('Ouch hasn’t checked this work item yet.'), line(PANEL, 'muted'));
     return;
   }
   const head = line(`Ouch: ${badge.label}`, `v ${badge.verdict}`);
   out.append(head);
-  if (value.verdict) out.append(line(`For a person: ${WORD[value.verdict]}${value.score != null ? ` (score ${value.score})` : ''}`));
-  if (value.agentVerdict) out.append(line(`For the assigned AI agent: ${WORD[value.agentVerdict]}${value.agentScore != null ? ` (score ${value.agentScore})` : ''}${value.breach ? ', outside its clearance' : ''}`));
-  if (value.decision === 'approved') out.append(line('A person approved the agent\'s change in the Ouch panel.'));
-  if (value.decision === 'paused') out.append(line('The assigned AI agent is paused.'));
+  if (value.verdict) out.append(line(`For a person: ${WORD[value.verdict]}`));
+  if (value.agentVerdict) out.append(line(`For the assigned AI agent: ${WORD[value.agentVerdict]}${value.breach ? ', outside its work' : ''}`));
+  if (value.decision === 'approved') out.append(line('A person approved the agent’s change.'));
+  if (value.decision === 'paused') out.append(line('An admin paused the assigned AI agent.'));
   if (value.updatedAt) out.append(line(`Checked ${new Date(value.updatedAt).toLocaleString()}`, 'muted'));
   out.append(line(PANEL, 'muted'));
 }
 
-main().catch(() => { out.replaceChildren(line('Could not read Ouch\'s verdict.'), line(PANEL, 'muted')); });
+main().catch(() => { out.replaceChildren(line('Ouch couldn’t read its check for this work item.'), line(PANEL, 'muted')); });

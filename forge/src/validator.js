@@ -120,27 +120,39 @@ export function parseJiraTime(s) {
 }
 
 /** How a person lets a held agent change through, naming the work item (activity.js HINT_RE and budget.js match it). */
-export const approveHint = (key) => `Approve it in the Ouch panel on ${KEY_RE.test(String(key ?? '')) ? key : 'this work item'}.`;
+export const approveHint = (key) => `Ask a person to approve it in the Ouch panel on ${KEY_RE.test(String(key ?? '')) ? key : 'this work item'}.`;
 /** The hint without a key. */
 export const APPROVE_HINT = approveHint(null);
-/** extra: an optional sentence after the hint (the handoff); the hint is never cut for it. key: the work item. */
+// handoff.js handoffSentence({ names: false }) for a person only: the approve hint already says to ask a person, so
+// the sentence would only repeat it. An AI agent that could take the change is folded into the hint instead.
+const GENERIC_HANDOFF = /^Hand it to the person the Ouch panel names on this work item\.?$/;
+const AGENT_HANDOFF = /^Hand it to (?:the person the Ouch panel names on this work item, or )?(the AI agent working on [A-Z][A-Z0-9_]{0,9}-\d{1,9})\.?$/;
+/**
+ * The workflow validator's refusal: "Ouch held this move: <why>. Ask a person to approve it in the Ouch panel on KEY."
+ * Two sentences at most. extra: the handoff sentence; a person-only handoff repeats the hint and is dropped, an AI
+ * agent that could take it becomes ", or hand it to the AI agent working on PAY-1" on the hint. Any other extra is
+ * added as is. The hint is never cut for the reason. key: the work item.
+ */
 export const stopMessage = (why, extra = '', key = null) => {
-  const hint = approveHint(key);
-  const head = cut(`Ouch stopped this: ${why}.`, MAX_MESSAGE - hint.length - 1);
-  return cut(`${head} ${hint}${extra ? ` ${extra}` : ''}`, MAX_MESSAGE);
+  const ex = String(extra ?? '').trim();
+  const agent = AGENT_HANDOFF.exec(ex);
+  const hint = agent ? approveHint(key).replace(/\.$/, `, or hand it to ${agent[1]}.`) : approveHint(key);
+  const rest = ex && !agent && !GENERIC_HANDOFF.test(ex) ? ` ${ex}` : '';
+  const head = cut(`Ouch held this move: ${why}.`, MAX_MESSAGE - hint.length - 1);
+  return cut(`${head} ${hint}${rest}`, MAX_MESSAGE);
 };
-export const pausedMessage = () => `${PAUSED_MESSAGE}. A Jira admin can resume it on the Ouch: agents page (Jira settings, Apps).`;
-export const pauseUnreadableMessage = () => 'Ouch couldn\'t read whether this AI agent is paused, so its move is held. Try again shortly; a Jira admin can check the Ouch: agents page (Jira settings, Apps).';
-export const unsureMessage = (why, key = null) => cut(`Ouch couldn't check this change (${why}), so an AI agent's work item is held. ${approveHint(key)}`, MAX_MESSAGE);
+export const pausedMessage = () => `${PAUSED_MESSAGE}. A Jira admin can turn it back on from Jira settings, Apps, Ouch: agents.`;
+export const pauseUnreadableMessage = () => 'Ouch couldn\'t tell whether an admin paused this AI agent, so it held the move. Try again in a minute, or ask a Jira admin to check Ouch: agents.';
+export const unsureMessage = (why, key = null) => cut(`Ouch couldn't check this change (${why}), so it held the AI agent's move. ${approveHint(key)}`, MAX_MESSAGE);
 /** Protected item keys in a message: at most 5, then "and N more". */
 export const cutKeysText = (keys) => (keys.length > 5 ? `${keys.slice(0, 5).join(', ')} and ${keys.length - 5} more` : keys.join(', '));
 /** The snapshot rule's hold: protected items the item reached at assignment that are no longer in reach (keys only). */
 export const CUT_REASON = 'Something this item reached when the agent was assigned is no longer linked';
-export const cutMessage = (keys, key = null) => cut(`${CUT_REASON}: ${cutKeysText(keys)}. If a person removed it on purpose, a person can approve it in the Ouch panel on ${KEY_RE.test(String(key ?? '')) ? key : 'this work item'}.`, MAX_MESSAGE);
+export const cutMessage = (keys, key = null) => cut(`${CUT_REASON}: ${cutKeysText(keys)}. If someone removed it on purpose, ${approveHint(key).replace(/^A/, 'a')}`, MAX_MESSAGE);
 /** The snapshot rule could not decide: the graph read was partial or capped and a missing item could not be re-checked. */
-export const graphUnsureMessage = (key = null) => cut(`Ouch couldn't read the whole graph around ${KEY_RE.test(String(key ?? '')) ? key : 'this work item'}, so it cannot tell whether everything it reached when the agent was assigned is still linked. Try again shortly. ${approveHint(key)}`, MAX_MESSAGE);
+export const graphUnsureMessage = (key = null) => cut(`Ouch couldn't read everything linked to ${KEY_RE.test(String(key ?? '')) ? key : 'this work item'}, so it can't tell whether something was unlinked since the agent was assigned. Try again in a minute, or ${approveHint(key).replace(/^A/, 'a')}`, MAX_MESSAGE);
 /** The reason of a tampering hold. what: e.g. "link PAY-12 – PAY-11 removed" (keys only). */
-export const TAMPER_REASON = 'a link or label was removed since the agent was assigned';
+export const TAMPER_REASON = 'someone removed a link or label since the agent was assigned';
 export const tamperMessage = (what, key = null) => stopMessage(`${TAMPER_REASON}${what ? ` (${what})` : ''}`, '', key);
 
 const words = (v) => String(v ?? '').split(/\s+/).filter(Boolean);
@@ -185,18 +197,28 @@ export const removalText = (r) => (r.kind === 'link' ? `link ${r.item}${r.other 
  */
 export function stopReason(graph, result, { clearance = null } = {}) {
   const name = (id) => (KEY_RE.test(id) ? id : graph.node(id)?.type === 'agent' ? 'an agent' : graph.node(id)?.type === 'team' ? 'a team' : 'a person');
-  const pathText = (path) => (path?.length ? path.map(name).join(' → ') : '');
+  // "PAY-12 is linked to a team decision (PAY-11)", "PAY-7 is linked through PAY-3 to a customer (PAY-1)": keys only.
+  const linked = (path, type) => {
+    if (!path?.length) return null;
+    const [from, ...rest] = path.map(name);
+    const to = rest.pop();
+    if (to == null) return null;
+    // A decision work item is the team's decision; "rule" is kept for the Ouch rule on the workflow.
+    const word = type === 'decision' ? 'team decision' : type || 'protected item';
+    return `${from} is linked${rest.length ? ` through ${rest.join(', ')}` : ''} to ${a(word)} (${to})`;
+  };
   const b = result.breach;
   if (b) {
-    if (b.kind === 'denied-type') return `${pathText(b.path)} (${a(graph.node(b.node)?.type || 'protected item')} outside the agent's clearance)`;
+    if (b.kind === 'denied-type') return `${linked(b.path, graph.node(b.node)?.type) ?? 'this work item is linked to a protected item'} that's outside the agent's work`;
     const item = KEY_RE.test(b.node) ? b.node : 'this work item';
-    const why = clearance?.delegation?.error ? 'the delegation chain was rejected'
-      : /^no assignment/.test(String(b.reason)) || !(clearance?.anchors?.length ?? 1) ? 'the AI agent holds no open assigned work'
-        : 'not within reach of its assigned work';
-    return `${item} is outside the AI agent's clearance (${why})`;
+    const why = clearance?.delegation?.error ? 'Ouch couldn\'t confirm who it works for'
+      : /^no assignment/.test(String(b.reason)) || !(clearance?.anchors?.length ?? 1) ? 'no open work is assigned to it'
+        : 'it\'s too far from the work it was given';
+    return `${item} isn't part of the AI agent's work (${why})`;
   }
   const top = (result.hits || []).filter((h) => ['customer', 'incident', 'decision', 'goal'].includes(h.type)).sort((x, y) => x.hops - y.hops || y.contribution - x.contribution)[0];
-  return top ? `risk ${result.score}/100, ${pathText(top.path)} (${a(top.type)})` : `risk ${result.score}/100`;
+  const path = top ? linked(top.path, top.type) : null;
+  return path ? `it's high risk (${result.score}/100): ${path}` : `it's high risk (${result.score}/100)`;
 }
 
 /**

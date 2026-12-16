@@ -263,7 +263,7 @@ test('approval, then reassignment (person and back to the agent): the approval i
   assert.match(r.errorMessage, /before the work item was last reassigned/);
   // and the panel's status agrees
   const st = await approval({ payload: { action: 'status' }, context: panel('PAY-12') }, f.jira, { approvals });
-  assert.deepEqual(st, { ok: true, approved: false, assignedToAgent: true });
+  assert.deepEqual(st, { ok: true, approved: false, assignedToAgent: true, agentName: 'Coding agent' });
 });
 
 test('an any-agent approval on an unassigned item is void once an agent is assigned', async () => {

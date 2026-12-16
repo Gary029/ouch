@@ -15,7 +15,7 @@ import { budgetFields } from './settings.js';
 // How a person lets a held agent change through (the same words as validator.approveHint; no import, so budget.js
 // stays free of the validator's dependencies).
 const KEY_RE = /^[A-Z][A-Z0-9_]{0,9}-\d{1,9}$/;
-const approve = (key) => `Approve it in the Ouch panel on ${KEY_RE.test(String(key ?? '')) ? key : 'this work item'}.`;
+const approve = (key) => `Ask a person to approve it in the Ouch panel on ${KEY_RE.test(String(key ?? '')) ? key : 'this work item'}.`;
 
 const HIGH = new Set(HIGH_RISK);
 
@@ -49,7 +49,7 @@ export function overBudget({ rows = [], issueKey, agentId, nodes = [], settings,
       if (items.size >= maxServiceChanges) {
         return {
           kind: 'service', service: s, used: items.size, limit: maxServiceChanges,
-          message: `Ouch: daily budget for ${label(s)} reached (${plural(items.size, 'agent change')} today, UTC). ${approve(issueKey)}`,
+          message: `Ouch held this move: AI agents have already made ${plural(items.size, 'change')} touching ${label(s)} today (UTC), the daily limit. ${approve(issueKey)}`,
         };
       }
     }
@@ -64,7 +64,7 @@ export function overBudget({ rows = [], issueKey, agentId, nodes = [], settings,
     if (used + mine.highRisk > maxHighRisk) {
       return {
         kind: 'agent', used, adding: mine.highRisk, limit: maxHighRisk,
-        message: `Ouch: daily budget for this AI agent reached (${plural(used, 'high-risk item')} reached today, UTC, and this change adds ${mine.highRisk}; the cap is ${maxHighRisk}). ${approve(issueKey)}`,
+        message: `Ouch held this move: this AI agent's changes already touched ${plural(used, 'high-risk item')} today (UTC), and this one adds ${mine.highRisk}, over the daily limit of ${maxHighRisk}. ${approve(issueKey)}`,
       };
     }
   }

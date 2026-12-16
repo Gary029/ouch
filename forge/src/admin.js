@@ -11,7 +11,7 @@ const num = (k) => Number(String(k).split('-')[1]);
 
 function range(keys, created) {
   const sorted = Object.values(keys || {}).sort((a, b) => num(a) - num(b));
-  return { created, first: sorted[0] ?? null, last: sorted[sorted.length - 1] ?? null, epicenter: keys?.pay301 ?? null };
+  return { created, first: sorted[0] ?? null, last: sorted[sorted.length - 1] ?? null, epicenter: keys?.pay301 ?? null, typoKey: keys?.typo ?? null };
 }
 
 /**
@@ -33,6 +33,9 @@ async function addGuard(jira, { appContext, rawJira, wait } = {}) {
 // jira is a request function that runs as the signed-in user, so Jira's own permission checks apply.
 // deps (optional): appContext (getAppContext), rawJira(path, opts) -> { status, body } as the user, wait(ms).
 // A loaded demo answers with guard: the result of adding the Ouch guard to the PAY workflow (addGuard).
+// epicenter is the demo item (PAY-12 on a first load), typoKey the ordinary item an agent may move freely.
+// An existing demo (no Recreate) is upgraded in place to the current demo story; upgrade reports what changed:
+// { retitled: [key], described: [key], added: [key] } (all empty when it was already current).
 export async function loadDemo({ payload, context } = {}, jira, deps = {}) {
   if (context?.moduleKey !== ADMIN_MODULE) return { ok: false, error: 'Demo data can only be loaded from the Ouch admin page.' };
   const lead = context.accountId;
@@ -41,7 +44,7 @@ export async function loadDemo({ payload, context } = {}, jira, deps = {}) {
     const out = await seedDemo(jira, { projectKey: DEMO_PROJECT, reset: payload?.reset === true, lead });
     if (out.incomplete) return { ok: false, error: 'Demo data is incomplete. Tick Recreate and load again.' };
     const guard = await addGuard(jira, deps);
-    if (!out.created) return { ok: true, project: out.project, existing: out.existing, ...range(out.keys, 0), guard };
+    if (!out.created) return { ok: true, project: out.project, existing: out.existing, ...range(out.keys, 0), upgrade: out.upgrade ?? null, guard };
     return { ok: true, project: out.project, ...range(out.keys, out.created), guard };
   } catch (e) {
     if (e?.name === NEEDS_AUTH) throw e;

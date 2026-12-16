@@ -1,4 +1,4 @@
-import { invoke, view, router } from '@forge/bridge';
+import { invoke, view, router, requestJira } from '@forge/bridge';
 import { toCsv, displayWhat } from '../../../src/activityView.js';
 import { SCOPE_PRESETS, scopeOf } from '../../../src/settings.js';
 
@@ -12,11 +12,41 @@ const el = (tag, props = {}, ...kids) => {
   return n;
 };
 const fmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const hm = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
+const dayFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const when = (ms) => (Number.isFinite(ms) ? el('time', { dateTime: new Date(ms).toISOString(), textContent: fmt.format(ms) }) : '');
+/** Only the time in a log row; the full date is in its tooltip and the day header above it. */
+const whenTime = (ms) => (Number.isFinite(ms) ? el('time', { dateTime: new Date(ms).toISOString(), textContent: hm.format(ms), title: fmt.format(ms) }) : '');
+const dayKey = (ms) => (Number.isFinite(ms) ? new Date(ms).toDateString() : '');
+function dayLabel(ms) {
+  if (!Number.isFinite(ms)) return 'Unknown date';
+  const d = new Date(ms).toDateString();
+  const now = new Date();
+  if (d === now.toDateString()) return 'Today';
+  if (d === new Date(now.getTime() - 864e5).toDateString()) return 'Yesterday';
+  return dayFmt.format(ms);
+}
 const say = (node, text, kind = '') => { node.className = `msg ${kind}`; node.textContent = text; };
 const profile = (id, label) => (id
-  ? el('button', { type: 'button', className: 'link profile', textContent: label, title: `Open the Atlassian profile of ${id}`, onclick: () => router.open(`/jira/people/${encodeURIComponent(id)}`) })
+  ? el('button', { type: 'button', className: 'link profile', textContent: label, title: `Open ${label}’s profile`, onclick: () => router.open(`/jira/people/${encodeURIComponent(id)}`) })
   : document.createTextNode(label));
+// People's display names (approvers, admins, testers), read as the admin from Jira; "a person" when unknown.
+const peopleNames = new Map();
+async function namesFor(ids) {
+  const want = [...new Set(ids.filter((id) => id && ACCOUNT_OK.test(id) && !peopleNames.has(id)))].slice(0, 20);
+  await Promise.all(want.map(async (id) => {
+    try {
+      const res = await requestJira(`/rest/api/3/user?accountId=${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
+      const u = res?.ok ? await res.json() : null;
+      peopleNames.set(id, u?.accountId === id && typeof u.displayName === 'string' && u.displayName.trim() ? u.displayName.trim().slice(0, 80) : null);
+    } catch {
+      peopleNames.set(id, null);
+    }
+  }));
+}
+const personName = (id) => (id && peopleNames.get(id)) || 'a person';
+/** "Rina S" as a link to their profile, or plain "a person". */
+const personLink = (id) => (id && peopleNames.get(id) ? profile(id, peopleNames.get(id)) : document.createTextNode('a person'));
 // A work item key opens the work item (its Ouch panel is where a person approves); anything else stays text.
 const KEY_RE = /^[A-Z][A-Z0-9_]{0,9}-\d{1,9}$/;
 const openItem = (key) => router.navigate?.(`/browse/${encodeURIComponent(key)}`)?.catch?.(() => {});
@@ -56,11 +86,16 @@ const query = (extra = {}) => ({ days: Number($('days').value), agent: $('agent'
 
 // ---------- activity ----------
 
-function outcomeClass(r) {
-  if (r.kind === 'lane') return r.outcome === 'collision' ? 'collision' : 'ev';
-  if (r.outcome === 'would-block') return 'wouldblock'; // observe only: recorded, not stopped
-  return ['stop', 'warn', 'pass', 'blocked', 'allowed', 'overridden', 'paused'].includes(r.outcome) ? r.outcome : '';
-}
+// The outcome of a row as a sentence-case lozenge; only the exceptions get colour (ADS: removed, moved, success).
+// Go, Check and Stop stay the verdict words; a workflow move is Stopped, Went through, Approved or Would stop.
+const OUTCOME = {
+  validator: { blocked: ['Stopped', 'removed'], overridden: ['Approved', 'success'], allowed: ['Went through', ''], 'would-block': ['Would stop', 'moved'] },
+  check: { stop: ['Stop', 'removed'], warn: ['Check', 'moved'], pass: ['Go', ''] },
+  lane: { collision: ['Overlap', 'moved'] },
+  pause: { paused: ['Paused', 'removed'], resumed: ['Resumed', ''] },
+};
+const outcomeOf = (r) => OUTCOME[r.kind]?.[r.outcome] ?? null;
+const lozenge = ([text, tone]) => el('span', { className: `loz${tone ? ` ${tone}` : ''}`, textContent: text });
 
 // A check made for another agent: the delegation chain on its own line ("PAY-13 Coding agent acting for PAY-2 …").
 function splitChain(r) {
@@ -70,30 +105,63 @@ function splitChain(r) {
   return i > 0 && what.endsWith(')') ? { what: what.slice(0, i), chain: what.slice(i + 2, -1) } : { what, chain: '' };
 }
 
-// "in 1 hop(s)" -> "in 1 hop" (the engine's text is kept as stored; this is display only).
-const tidy = (s) => String(s ?? '').replace(/(\d+) hop\(s\)/g, (_, n) => `${n} ${n === '1' ? 'hop' : 'hops'}`);
+// A stored reason in everyday words (display only; the stored text and the CSV keep it as it is).
+const tidy = (s) => String(s ?? '')
+  .replace(/^Ouch (?:stopped this|held this move): /, '')
+  .replace(/^Outside clearance: reaches (\w+) "(?:([A-Z][A-Z0-9_]{0,9}-\d+) )?([^"]*)"/, (_, type, key, name) => `Linked to the ${type === 'decision' ? 'team decision' : type} “${name.replace(new RegExp(`^${type}:\\s*`, 'i'), '')}”${key ? ` (${key})` : ''}`)
+  .replace(/^Outside clearance: /, 'Outside the agent’s work: ')
+  .replace(/ in (\d+) hops?(?:\(s\))?/g, (_, n) => `, ${n === '1' ? '1 link' : `${n} links`} away`)
+  .replace(/^Released: /, '')
+  .replace(/outside the agent's clearance/g, 'outside the agent’s work')
+  .replace(/\blane\b/g, 'work');
+
+/** What happened, in a short plain phrase next to the lozenge. */
+function plainWhat(r, what) {
+  if (r.kind === 'check') return what.replace(/: (pass|warn|stop|Go|Check|Stop)$/, '').replace(/^Checked through /, 'Checked via ');
+  if (r.kind === 'validator') {
+    if (r.simulated) return [document.createTextNode('Test move by '), personLink(r.by)];
+    if (r.outcome === 'overridden') return [document.createTextNode('by '), personLink(r.approvedBy)];
+    return r.outcome === 'would-block' ? 'Agent move (observe only)' : 'Agent move';
+  }
+  if (r.kind === 'lane') return r.outcome === 'collision' ? what.replace(/^Collision with /, 'With ') : r.outcome === 'lane opened' ? 'Agent started on this item' : 'Agent finished with this item';
+  if (r.kind === 'pause') return [document.createTextNode('by '), personLink(r.by)];
+  return what;
+}
 
 function rowFor(r) {
   const parts = splitChain({ ...r, what: displayWhat(r) });
-  const what = el('td', { className: 'what' }, el('span', { className: outcomeClass(r), textContent: parts.what }));
-  if (parts.chain) what.append(el('span', { className: 'chain', textContent: `Delegated: ${parts.chain}` }));
-  if (r.approvedBy) what.append(document.createTextNode(' '), profile(r.approvedBy, '(approver profile)'));
-  if (r.by && r.kind === 'pause') what.append(document.createTextNode(' '), profile(r.by, '(admin profile)'));
-  if (r.by && r.kind === 'validator' && / tried by /.test(parts.what)) what.append(document.createTextNode(' '), profile(r.by, '(tester profile)'));
-  return el('tr', {},
-    el('td', { className: 'when' }, when(r.atMs)),
+  const out = outcomeOf(r);
+  const text = plainWhat(r, parts.what);
+  const what = el('td', { className: 'what' }, out ? lozenge(out) : null, el('span', { className: `wtext${r.kind === 'lane' && r.outcome !== 'collision' ? ' ev' : ''}` }, ...[].concat(text)));
+  if (parts.chain) what.append(el('span', { className: 'chain', textContent: `Working for: ${parts.chain.replace(/ acting for /g, ', working for ')}` }));
+  return el('tr', { className: 'logrow' },
+    el('td', { className: 'when' }, whenTime(r.atMs)),
     el('td', { className: 'key' }, itemLink(r.issueKey || '')),
     el('td', { className: 'actor' }, whoButton(r.actorId, r.actor)),
     what,
     el('td', { className: 'num', textContent: r.score ?? '' }),
     el('td', { className: 'reason', textContent: tidy(r.reason) }));
 }
+/** The rows with a day header ("Today", "Yesterday", "16 Dec") before each new day. */
+function rowsByDay(rows) {
+  const out = [];
+  let day = null;
+  for (const r of rows) {
+    const k = dayKey(r.atMs);
+    if (k !== day) {
+      day = k;
+      out.push(el('tr', { className: 'day' }, el('th', { scope: 'colgroup', colSpan: 6, textContent: dayLabel(r.atMs) })));
+    }
+    out.push(rowFor(r));
+  }
+  return out;
+}
 
 // A person's login seen through Rovo or MCP (activity.js rovoMcpPeople): not an AI agent. Its pause only makes
 // Ouch's Rovo/MCP checks for that login return stop; the person's own Jira moves are never blocked.
-const PERSON_PAUSE = 'Pause Rovo/MCP checks for this person';
-const PERSON_RESUME = 'Resume Rovo/MCP checks for this person';
-const PERSON_TIP = 'Ouch\u2019s Rovo and MCP checks for this person\u2019s login answer stop until resumed, so an AI client using the login is told to make no changes. The person\u2019s own Jira moves are never blocked.';
+const PERSON_PAUSE = 'Pause checks';
+const PERSON_RESUME = 'Resume checks';
+const PERSON_TIP = 'Only Rovo and MCP checks for this login: until you resume them, Ouch tells an AI client using this login to make no changes. The person\u2019s own Jira moves are never blocked.';
 const agentLabel = (a) => (a.person ? a.label || (a.name ? `${a.name} (through Rovo or MCP)` : 'A person through Rovo or MCP') : a.name || 'AI agent');
 
 function fillAgents(agents, chosen) {
@@ -106,11 +174,12 @@ function fillAgents(agents, chosen) {
   const body = $('agentRows');
   body.replaceChildren(...agents.map((a) => el('tr', {},
     el('td', { title: a.accountId }, whoButton(a.accountId, agentLabel(a))),
-    el('td', {}, el('span', { className: `chip ${a.paused ? 'paused' : 'active'}`, textContent: a.paused ? 'Paused' : 'Active' })),
+    el('td', {}, el('span', { className: `chip loz ${a.paused ? 'paused removed' : 'active'}`, textContent: a.paused ? 'Paused' : 'Active' })),
     el('td', {}, (() => {
       const text = a.person ? (a.paused ? PERSON_RESUME : PERSON_PAUSE) : a.paused ? 'Resume' : 'Pause';
       const b = el('button', { type: 'button', textContent: text, disabled: state.pausing, onclick: () => pause(a.accountId, !a.paused, a.person ? a.name || 'this person' : a.name, a.person) });
       if (a.person) b.title = PERSON_TIP;
+      else if (!a.paused) b.title = 'Ouch stops this agent on every guarded move until you resume it.';
       b.dataset.account = a.accountId;
       return b;
     })()))));
@@ -136,11 +205,11 @@ function attentionItem(r) {
     el('div', { className: 'main' },
       el('span', { className: 'line' },
         key ? itemLink(key) : document.createTextNode(r.issueKey || 'A work item'),
-        el('span', { className: 'blocked', textContent: r.simulated ? 'Stopped (simulated)' : 'Stopped' }),
+        lozenge([r.simulated ? 'Stopped (test move)' : 'Stopped', 'removed']),
         whoButton(r.actorId, r.actor),
         el('span', { className: 'sub' }, when(r.atMs))),
       r.reason ? el('span', { className: 'why', textContent: tidy(r.reason) }) : null),
-    key ? el('button', { type: 'button', textContent: `Approve on ${key}`, title: `Open ${key}: Approve is in its Ouch panel`, onclick: () => openItem(key) }) : null);
+    key ? el('button', { type: 'button', textContent: `Approve on ${key}`, title: `Open ${key}: you approve it in its Ouch panel`, onclick: () => openItem(key) }) : null);
 }
 
 function fillAttention(list) {
@@ -185,11 +254,15 @@ async function load() {
     }
     const v = activityReply(r);
     state.page = v.page;
-    $('summary').textContent = v.summary;
-    $('rows').replaceChildren(...v.rows.map(rowFor));
+    // Names for the people in these rows (who approved, paused or tried a move); unknown ones read "a person".
+    await namesFor(v.rows.flatMap((x) => [x.approvedBy, x.by]));
+    if (mine !== state.loadSeq) return;
+    $('summary').textContent = v.summary.replace(/agent checks?/, (m) => m.replace('agent ', '')).replace(/(\d+) lane collisions?/, (_, n) => `${n} ${n === '1' ? 'overlap' : 'overlaps'} between agents`).replace(/approved by a person/, 'approved');
+    $('rows').replaceChildren(...rowsByDay(v.rows));
     $('table').hidden = v.rows.length === 0;
+    $('rows').setAttribute('aria-live', 'off');
     $('empty').hidden = v.rows.length !== 0;
-    $('caption').textContent = `Ouch decisions, newest first. ${v.total} in all${v.pages > 1 ? `, page ${v.page} of ${v.pages}` : ''}.${v.truncated ? ' Only the most recent records of this period are read; choose a shorter period to see all.' : ''}`;
+    $('caption').textContent = `Newest first, ${v.total} in all${v.pages > 1 ? `, page ${v.page} of ${v.pages}` : ''}.${v.truncated ? ' Only the most recent ones are shown: pick a shorter period to see them all.' : ''}`;
     $('pager').hidden = v.pages <= 1;
     $('pageText').textContent = `Page ${v.page} of ${v.pages}`;
     $('prev').disabled = v.page <= 1;
@@ -266,7 +339,7 @@ async function pause(accountId, paused, name, person = false) {
       say(msg, errOf(r, 'Could not change the agent.'), 'err');
       return r;
     }
-    say(msg, r.changed ? `${paused ? 'Paused' : 'Resumed'} ${who}.` : `${who[0].toUpperCase()}${who.slice(1)} ${person ? 'were' : 'was'} already ${paused ? 'paused' : 'active'}.`, 'ok');
+    say(msg, r.changed ? `${paused ? 'Paused' : 'Resumed'} ${who}.` : `${who[0].toUpperCase()}${who.slice(1)} ${person ? 'were' : 'was'} already ${paused ? 'paused' : 'on'}.`, 'ok');
   } finally {
     setPausing(false);
   }

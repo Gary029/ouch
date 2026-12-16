@@ -34,6 +34,7 @@ Each seed is a new simulated org with 40 changes and 8 incidents, evaluated blin
 | Scores capped at 100 (of 40) | - | 39.0 (sd 1.4, 34.0-40.0) | 0.0 (sd 0.0, 0.0-0.0) | 0.0 (sd 0.0, 0.0-0.0) | same as v2 |
 | Agent changes outside their assignment stopped, all seeds | - | 120 of 120 | 119 of 120 | 119 of 120 | same as v2 |
 | In-scope agent changes stopped, all seeds | - | 383 of 386 | 159 of 386 | 148 of 386 | same as v2 |
+| Agent moves held by the workflow guard (stop or any breach), outside / inside the assignment, all seeds | - | 120 of 120 / 383 of 386 | 120 of 120 / 159 of 386 | 120 of 120 / 148 of 386 | same as v2 |
 
 For scale, the hidden model's true incident probability (which Ouch cannot see) ranks the same changes with
 mean AUC 0.718 (sd 0.109, 0.523-0.916): much of each draw is luck, so no score can rank well on every seed.
@@ -180,6 +181,7 @@ frozen engine did at its first evaluation:
 | Score AUC (threshold-free ranking) | 0.787 | 0.709 |
 | Mean score: incident vs safe changes | 70.6 vs 43.8 | 63.1 vs 50.2 |
 | Agent changes outside their assignment stopped | 3 of 3 | 3 of 3 |
+| Agent moves the workflow guard holds (stop or any breach): outside / inside assignment | 3 of 3 / 2 of 10 | 3 of 3 / 4 of 8 |
 | Agent clearance breaches flagged, all agent changes | 4 of 13 (4 stopped) | 7 of 11 (7 stopped) |
 | ...breaches on in-scope agent changes | 1 of 10 | 4 of 8 |
 | Scores capped at 100 | 0 of 40 | 0 of 40 |
@@ -258,6 +260,7 @@ were flipped (after the flip the demo human change from PR #418 scores higher, s
 | Score AUC (threshold-free ranking) | 0.787 | 0.725 |
 | Mean score: incident vs safe changes | 68.6 vs 38.7 | 57.5 vs 44.7 |
 | Agent changes outside their assignment stopped | 3 of 3 | 3 of 3 |
+| Agent moves the workflow guard holds (stop or any breach): outside / inside assignment | 3 of 3 / 2 of 10 | 3 of 3 / 4 of 8 |
 | Agent clearance breaches flagged, all agent changes | 4 of 13 (4 stopped) | 7 of 11 (7 stopped) |
 | ...breaches on in-scope agent changes | 1 of 10 | 4 of 8 |
 | Scores capped at 100 | 0 of 40 | 0 of 40 |
@@ -272,6 +275,10 @@ were flipped (after the flip the demo human change from PR #418 scores higher, s
   (AUC 0.787, precision 31.8%) are optimistic because SCALE and the design were chosen there.
 - **A warn is "look at this", not a prediction.** v2 warns on 20.3 of 32 safe changes on average. A stop is
   rarer (6.8 false stops of 32 on average, v1: 31.6).
+- **How often an agent needs a person** is in [docs/stop-rate.md](stop-rate.md): with the default clearance the workflow guard
+  holds 159 of 386 in-scope agent changes on the 40 fresh seeds (41.2 per 100; approve-every-move is 100)
+  and 120 of 120 outside the assignment. "Held" counts a breach scored only as a warn, which the guard refuses too,
+  so it can be higher than "stopped".
 - **The agent guard stops about half of in-scope agent work on the held-out seed** (4 of 8 in-scope agent
   changes stopped; 4 breached the guard because a decision, customer, incident or goal sits within 2 hops).
   That is the policy as designed (an agent should not change things that close to a customer or a decision alone),

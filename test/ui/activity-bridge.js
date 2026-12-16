@@ -88,3 +88,12 @@ export async function invoke(name, payload = {}) {
 }
 export const view = { theme: { enable: async () => {} } };
 export const router = { open: async (to) => { window.__ouchOpened = to; }, navigate: async (to) => { window.__ouchNavigated = to; } };
+// The page reads people's display names (approvers, admins, testers) as the signed-in admin.
+const people = { [ADMIN]: 'Rina S', [GARY]: 'Gary M' };
+export async function requestJira(path) {
+  await new Promise((r) => setTimeout(r, 10));
+  const m = /^\/rest\/api\/3\/user\?accountId=(.+)$/.exec(path);
+  const id = m ? decodeURIComponent(m[1]) : null;
+  if (!id || !people[id]) return { ok: false, status: 404, json: async () => ({}) };
+  return { ok: true, status: 200, json: async () => ({ accountId: id, displayName: people[id] }) };
+}

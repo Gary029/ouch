@@ -165,13 +165,13 @@ export const GUARD_STEPS = [
 let movedByOuch = false;
 function agentMove(action) {
   if (CASE === 'agentmoveerror') return { ok: false, error: 'Ouch is not allowed to move this work item.' };
-  if (CASE === 'agentmovenoperm') return { ok: false, error: 'You need permission to transition this work item to try an AI agent move.' };
+  if (CASE === 'agentmovenoperm') return { ok: false, error: 'You can\'t move this work item, so you can\'t try an AI agent move here.' };
   if ((CASE === 'guardmissing' || CASE === 'guardmissingstuck') && action === 'move') {
     const stuck = CASE === 'guardmissingstuck';
     movedByOuch = stuck;
     return {
       ok: true, refused: false, moved: true, to: 'In Progress', guardMissing: true, movedBack: !stuck, ...(stuck ? { backError: 'This work item has no transition back to where it was.' } : { backTo: 'To Do' }),
-      message: `The Ouch guard is not on this workflow's transition to In Progress yet, so Jira let the AI agent's move through. ${stuck ? 'Ouch could not move PAY-301 back: move it back by hand.' : 'Ouch moved PAY-301 back to To Do.'}`,
+      message: `The Ouch rule isn't on this workflow's move to In Progress yet, so Jira let the AI agent through. ${stuck ? 'Ouch couldn\'t move PAY-301 back, so move it back yourself.' : 'Ouch moved PAY-301 back to To Do.'}`,
       steps: GUARD_STEPS,
     };
   }
@@ -183,9 +183,9 @@ function agentMove(action) {
   }
   if (CASE === 'agentmoveallowed') {
     movedByOuch = true;
-    return { ok: true, refused: false, moved: true, to: 'In Progress', message: "An AI agent's move to In Progress went through: Ouch did not stop it." };
+    return { ok: true, refused: false, moved: true, to: 'In Progress', message: 'Moved to In Progress. Ouch let the AI agent through.' };
   }
-  return { ok: true, refused: true, message: "Ouch stopped this: PAY-12 → PAY-11 (a decision outside the agent's clearance). A person can approve it in the Ouch panel on this work item." };
+  return { ok: true, refused: true, message: "Ouch held this move: PAY-12 is linked to a team decision (PAY-11) that's outside the agent's work. Ask a person to approve it in the Ouch panel on PAY-12." };
 }
 const calls = (window.__ouchCalls = []);
 async function action(name, payload) {
@@ -193,7 +193,7 @@ async function action(name, payload) {
   if (name === 'tryAgentMove') return agentMove(payload.action);
   if (name === 'agentPause') return pause(payload.action);
   if (name === 'askReview') return { ok: true, reviewer: 'Dewi Lestari', mentioned: true };
-  if (payload.action === 'status') return { ok: true, approved, assignedToAgent: CASE === 'assigned' || PAUSE_CASES.has(CASE) };
+  if (payload.action === 'status') { const on = CASE === 'assigned' || PAUSE_CASES.has(CASE); return { ok: true, approved, assignedToAgent: on, ...(on ? { agentName: 'Coding agent' } : {}), ...(approved ? { approvedByYou: true } : {}) }; }
   if (CASE === 'appcaller') return { ok: false, error: 'An AI agent cannot approve its own changes. A person has to approve this work item.' };
   if (CASE === 'noperm') return { ok: false, error: 'You need permission to edit this work item to approve it.' };
   approved = payload.action === 'approve';
