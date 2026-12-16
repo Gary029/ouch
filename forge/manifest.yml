@@ -1,5 +1,5 @@
 app:
-  id: ari:cloud:ecosystem::app/REPLACE_AFTER_REGISTER
+  id: ari:cloud:ecosystem::app/66484f8c-7ce8-42ad-945a-13ac07de1eed
   runtime:
     name: nodejs22.x
 
@@ -18,9 +18,8 @@ modules:
       function: act-check
       actionVerb: GET
       description: >-
-        Before changing a Jira work item, a Confluence decision or code linked to it, check who and what
-        the change will hit. Returns a risk score, a verdict (pass, warn or stop), the reasons with the
-        graph path behind each one, and the human to hand risky changes to.
+        Before changing a Jira work item or what it links to, check who and what the change will hit.
+        Returns a risk score, a verdict (pass, warn, stop), reasons with graph paths, and who to hand it to.
       inputs:
         issueKey:
           title: Work item key
@@ -75,6 +74,18 @@ modules:
         - check-change
         - context-pack
         - explain-path
+      skills:
+        - safe-change
+
+  rovo:skill:
+    - key: safe-change
+      source:
+        dir: skills/safe-change
+      dependencies:
+        tools:
+          - check-change
+          - context-pack
+          - explain-path
 
   rovo:mcp:
     - key: ouch-mcp
@@ -126,10 +137,8 @@ modules:
       timeoutSeconds: 300
     - key: probe
       handler: index.probe
-      timeoutSeconds: 120
     - key: seed
       handler: index.seed
-      timeoutSeconds: 300
 
 resources:
   - key: panel
@@ -141,14 +150,10 @@ permissions:
   scopes:
     - read:jira-work
     - write:jira-work
-    - read:jira-user
     - manage:jira-project
-    - read:confluence-content.all
-    - write:confluence-content
-    - read:confluence-space.summary
+    - manage:jira-configuration
     - storage:app
     - read:graph:issue:jira
-    - read:graph:page:confluence
     - read:graph:user:atlassian
     - read:graph:team:atlassian
   content:

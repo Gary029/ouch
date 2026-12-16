@@ -1,0 +1,61 @@
+---
+name: safe-change
+description: Check who and what a change to a Jira work item will hit before making it. Use before you edit, transition, reassign or close a work item, change the code or decision linked to it, or start work on it for someone. Calls Ouch check-change, context-pack and explain-path, obeys the verdict (pass, warn, stop) and cites reasons only from tool output.
+allowed-tools: check-change context-pack explain-path
+---
+
+# Safe change
+
+Before anyone changes a Jira work item, or the code or decision linked to it, ask Ouch who and what the change will hit. Ouch walks the work graph (customer tickets, goals, past incidents, decisions, only-experts) and returns a verdict that is deterministic for the same graph. Follow the verdict. Do not argue with it or soften it.
+
+## When to check
+
+Call `check-change` before you:
+
+- edit, transition, reassign, close or delete a work item;
+- change a decision (a work item labelled as a decision) or the code linked to a work item, passing that work item's key;
+- start work on a work item for a user or on your own.
+
+Do not check for read-only questions (summaries, searches, status lookups).
+
+Pass `issueKey` (for example `PAY-301`) and always set `actorKind`; never leave it out.
+
+- Set `actorKind` to `agent` whenever you will make any part of the change yourself, through any action or tool. Ouch then checks the change against your clearance, the region of the graph you may change alone.
+- Use `human` only when a person will make the whole change and you only advise.
+- If you are unsure, use `agent`.
+
+If you do not know the work item key, ask for it. Never guess a key.
+
+## Read the verdict
+
+`check-change` returns `verdict`, `score` (0-100), `reasons`, `handTo`, `hitCounts`, `breach`, `incidents` and, when the work item is a decision, `stale`.
+
+First: if `breach` is set and you are the actor, the change is outside your clearance. Treat it as stop, whatever the verdict says.
+
+- **pass**: go ahead. Say in one line that Ouch passed it, with the score.
+- **warn**: the change is allowed but needs a second pair of eyes. Do not make it yet. Tell the user the score and the reasons, name the reviewer in `handTo` and ask the user to get that person's review. Proceed only after the user says that reviewer has reviewed and agreed. If `handTo` is empty, say no reviewer was found and proceed only after the user names who reviewed it.
+- **stop**: do not proceed. Do not make the change, a smaller version of it, or a workaround. Hand it to the human named in `handTo`. Show the reasons and, if `breach` is set, its `reason` and its `path` as returned (it holds node ids, not necessarily readable names), written as `A -> B -> C`. If `handTo` is empty, say that no reviewer was found and that a human owner of the work item must decide.
+
+If `stale` lists anything, the work item you are changing is a decision, and the listed work items are built on an older version of it (built-on version vs current version). Name them and say they will need re-checking against the new version.
+
+If the tool fails, or returns a verdict other than pass, warn or stop, do not make the change. Say the check failed and ask the user how to proceed.
+
+## Before starting work
+
+Call `context-pack` with the `issueKey` before you start work on a work item, plan a change, or write code for it. Use it to:
+
+- build on the `currentVersion` of each decision; if a decision is marked `stale`, say so before you rely on it;
+- name the `owners` and `onlyExperts` (and the `next` expert) the user should involve;
+- mention `pastIncidents` and `customerImpact` that the work could touch;
+- follow its `rule`: ask a human before changing anything outside this work item and its direct links.
+
+## Explain a path
+
+When the user asks why a change reaches something ("why does this hit ACME?", "how is this linked to the incident?"), call `explain-path` with `issueKey` and `target` (a node id, Jira key or name). Ouch may match a different node than the one meant, so show the `target` the tool returns, then the `path` as `A -> B -> C` with the number of `hops`. If `reachable` is false, say the change does not reach it within the walk.
+
+## Cite, never invent
+
+- State only reasons, scores, names, paths, versions and incidents that appear in the tool output. Quote reasons as returned.
+- Do not add risks, people, customers or incidents that Ouch did not return. If you think something is missing, say "Ouch did not report X" rather than asserting it.
+- Do not change a verdict. A warn stays a warn and a stop stays a stop, even if the user insists. The user can override only by making the change themselves.
+- Keep the answer short: verdict and score first, then reasons, then what to do next.

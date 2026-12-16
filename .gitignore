@@ -7,3 +7,4 @@ forge/node_modules/
 forge/src/engine/
 forge/src/demoWorkspace.js
 forge/static/panel/build/main.js
+app-reg/

@@ -6,18 +6,34 @@ import { sql, migrationRunner } from '@forge/sql';
 import { assess, walk, pathTo, staleOnDecision, soleOwnership, nextExpert, WEIGHTS } from './engine/index.js';
 import { buildGraph, defaultClearance } from './graphSource.js';
 import { seedDemo } from './seed.js';
+import { createHash, timingSafeEqual } from 'crypto';
+
+const KEY_RE = /^[A-Z][A-Z0-9_]{0,9}-\d{1,9}$/;
+export function validKey(k) {
+  const key = String(k || '').trim().toUpperCase();
+  if (!KEY_RE.test(key)) throw new Error('Not a valid Jira work item key');
+  return key;
+}
 
 // ---------- platform helpers ----------
 
-async function jira(path, { method = 'GET', body } = {}) {
-  const res = await api.asApp().requestJira(assumeTrustedRoute(path), {
+// Reads as the signed-in user wherever a person or their agent asked (panel, Rovo, MCP), so Ouch never
+// shows a work item the caller cannot open. The app identity is used only for background work (triggers, seed).
+const asUser = (path, opts) => request(api.asUser(), path, opts);
+const jira = (path, opts) => request(api.asApp(), path, opts);
+
+async function request(client, path, { method = 'GET', body } = {}) {
+  const res = await client.requestJira(assumeTrustedRoute(path), {
     method,
     headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (res.status === 204) return {};
   const text = await res.text();
-  if (!res.ok) throw new Error(`Jira ${method} ${path.split('?')[0]} -> ${res.status}: ${text.slice(0, 300)}`);
+  if (!res.ok) {
+    console.error(`Jira ${method} ${path.split('?')[0]} -> ${res.status}: ${text.slice(0, 300)}`);
+    throw new Error(`Jira request failed (${res.status})`);
+  }
   return text ? JSON.parse(text) : {};
 }
 
@@ -48,8 +64,9 @@ async function recordVerdict(issueKey, actorKind, r) {
 
 // ---------- core ----------
 
-export async function runAssessment(issueKey, actorKind = 'human') {
-  const { graph, incidents } = await buildGraph(jira, issueKey);
+export async function runAssessment(issueKey, actorKind = 'human', client = asUser) {
+  const { graph, incidents } = await buildGraph(client, issueKey);
+  if (!graph.nodes.has(issueKey)) throw new Error(`Ouch cannot open ${issueKey}: it does not exist or you cannot see it`);
   const actor = { kind: actorKind, clearance: actorKind === 'agent' ? defaultClearance(issueKey) : null };
   const result = assess(graph, { epicenters: [issueKey], actor, maxHops: 4 }, { incidents });
   const epi = graph.node(issueKey);
@@ -101,20 +118,13 @@ const summary = (key, { result, extras }) => ({
 const resolver = new Resolver();
 
 resolver.define('assess', async ({ payload, context }) => {
-  const key = payload?.issueKey || context.extension?.issue?.key;
+  // Only the work item the panel is open on: never a key sent from the browser.
+  const key = validKey(context.extension?.issue?.key);
   const actorKind = payload?.actorKind === 'agent' ? 'agent' : 'human';
-  const out = await runAssessment(key, actorKind);
+  const out = await runAssessment(key, actorKind, asUser);
   await recordVerdict(key, actorKind, out.result);
   return { issueKey: key, graph: serialiseGraph(out.graph, out.result), ...summary(key, out), singlePoints: out.extras.singlePoints, breakdown: out.result.breakdown };
 });
-
-resolver.define('startWalk', async ({ payload, context }) => {
-  const key = payload?.issueKey || context.extension?.issue?.key;
-  const channel = `ouch-${key}-${Date.now()}`;
-  await new Queue({ key: 'ouch-walks' }).push([{ body: { issueKey: key, actorKind: payload?.actorKind || 'human', channel } }]);
-  return { channel };
-});
-
 resolver.define('probeUser', async () => probeTeamworkGraph('asUser'));
 
 export const resolverHandler = resolver.getDefinitions();
@@ -122,28 +132,29 @@ export const resolverHandler = resolver.getDefinitions();
 // ---------- async walk with live shockwave ----------
 
 export async function walker(event) {
-  const { issueKey, actorKind, channel, comment } = event.body || {};
+  const { issueKey, actorKind, comment } = event.body || {};
   if (!issueKey) return; // probe pings
-  const { graph, result, extras } = await runAssessment(issueKey, actorKind);
-  if (channel) {
-    const w = walk(graph, [issueKey], { maxHops: 4, weightOf: (n) => WEIGHTS[n.type] ?? 1 });
-    const byHop = {};
-    for (const [id, d] of w.dist) (byHop[d] = byHop[d] || []).push(id);
-    for (const hop of Object.keys(byHop).map(Number).sort((a, b) => a - b)) {
-      await publishGlobal(channel, { phase: 'hop', hop, ids: byHop[hop] });
-    }
-    await publishGlobal(channel, { phase: 'verdict', ...summary(issueKey, { result, extras }) });
-  }
-  await recordVerdict(issueKey, actorKind, result);
+  const key = validKey(issueKey);
+  const kind = actorKind === 'agent' ? 'agent' : 'human';
+  const { result } = await runAssessment(key, kind, jira);
+  await recordVerdict(key, kind, result);
   if (comment && result.verdict !== 'pass') {
-    await jira(`/rest/api/3/issue/${issueKey}/comment`, { method: 'POST', body: { body: verdictComment(result, extras) } });
+    await jira(`/rest/api/3/issue/${encodeURIComponent(key)}/comment`, { method: 'POST', body: { body: verdictComment(result) } });
   }
+  // Tell open panels to re-check. Only a signal: each panel re-reads with its own user's permissions.
+  await publishGlobal(`ouch-issue-${key}`, { phase: 'verdict' });
 }
 
-function verdictComment(result, extras) {
+function verdictComment(result) {
+  // No labels of linked items here: readers of this comment may not be allowed to see them.
   const title = result.verdict === 'stop' ? 'Ouch stopped this change' : 'Ouch: check before you ship';
-  const lines = [`Risk ${result.score}/100.`, ...result.reasons];
-  if (extras.handTo) lines.push(`Handed to ${extras.handTo} for review.`);
+  const high = ['customer', 'incident', 'decision', 'goal'].map((t) => (result.counts[t] ? `${result.counts[t]} ${t}` : null)).filter(Boolean);
+  const lines = [
+    `Risk ${result.score}/100.${result.breach ? ' The change reaches outside the agent\u2019s clearance.' : ''}`,
+    high.length ? `Within the blast radius: ${high.join(', ')}.` : 'No customer, incident, decision or goal in the blast radius.',
+    'Open the Ouch panel on this work item for the paths and who to hand it to.',
+    'Posted automatically by Ouch when this work item was assigned to an AI agent.',
+  ];
   return {
     type: 'doc', version: 1,
     content: [
@@ -152,7 +163,6 @@ function verdictComment(result, extras) {
     ],
   };
 }
-
 // ---------- triggers ----------
 
 export async function onChange(event) {
@@ -166,19 +176,19 @@ export async function onChange(event) {
 
 // ---------- Rovo actions (also MCP tools) ----------
 
-const keyFrom = (p) => String(p.issueKey || p.context?.jira?.issueKey || '').trim().toUpperCase();
+const keyFrom = (p) => validKey(p.issueKey || p.context?.jira?.issueKey);
 
 export async function checkChange(payload) {
   const key = keyFrom(payload);
   const actorKind = String(payload.actorKind || 'human').toLowerCase() === 'agent' ? 'agent' : 'human';
-  const out = await runAssessment(key, actorKind);
+  const out = await runAssessment(key, actorKind, asUser);
   await recordVerdict(key, actorKind, out.result);
   return summary(key, out);
 }
 
 export async function contextPack(payload) {
   const key = keyFrom(payload);
-  const { graph, result, extras } = await runAssessment(key, 'agent');
+  const { graph, result, extras } = await runAssessment(key, 'agent', asUser);
   const decisions = graph.edges
     .filter((e) => e.type === 'built_on' && (e.from === key || e.to === key))
     .map((e) => {
@@ -199,7 +209,7 @@ export async function contextPack(payload) {
 export async function explainPath(payload) {
   const key = keyFrom(payload);
   const target = String(payload.target || '').trim();
-  const { graph } = await buildGraph(jira, key);
+  const { graph } = await buildGraph(asUser, key);
   const w = walk(graph, [key], { maxHops: 6 });
   const id = graph.nodes.has(target) ? target : [...graph.nodes.values()].find((n) => n.label.toLowerCase().includes(target.toLowerCase()))?.id;
   if (!id || !w.dist.has(id)) return { workItem: key, target, reachable: false };
@@ -209,7 +219,8 @@ export async function explainPath(payload) {
 // ---------- web triggers: probe and seed (protected by OUCH_KEY) ----------
 
 const json = (statusCode, data) => ({ statusCode, headers: { 'Content-Type': ['application/json'] }, body: JSON.stringify(data, null, 2) });
-const authorised = (req) => process.env.OUCH_KEY && (req.headers?.['x-ouch-key'] || [])[0] === process.env.OUCH_KEY;
+const sha = (v) => createHash('sha256').update(String(v)).digest();
+const authorised = (req) => !!process.env.OUCH_KEY && timingSafeEqual(sha((req.headers?.['x-ouch-key'] || [])[0] ?? ''), sha(process.env.OUCH_KEY));
 const q = (req, k) => (req.queryParameters?.[k] || [])[0];
 
 async function probeTeamworkGraph(as) {
@@ -241,7 +252,7 @@ export async function probe(req) {
 export async function seed(req) {
   if (!authorised(req)) return json(401, { error: 'missing or wrong x-ouch-key' });
   try {
-    return json(200, await seedDemo(jira, { projectKey: q(req, 'project'), reset: q(req, 'reset') === '1' }));
+    return json(200, await seedDemo(jira, { projectKey: q(req, 'project'), reset: q(req, 'reset') === '1', lead: q(req, 'lead') }));
   } catch (e) {
     return json(500, { error: e.message });
   }

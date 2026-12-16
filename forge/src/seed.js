@@ -4,8 +4,8 @@ import demo from './demoWorkspace.js';
 
 const ACTORS = new Set(['person', 'agent', 'team']);
 
-export async function seedDemo(jira, { projectKey, reset = false } = {}) {
-  const project = await pickProject(jira, projectKey);
+export async function seedDemo(jira, { projectKey, reset = false, lead } = {}) {
+  const project = await pickProject(jira, projectKey, lead);
   const existing = await jira(`/rest/api/3/search/jql`, {
     method: 'POST',
     body: { jql: `project = "${project.key}" AND labels = ouch-demo`, fields: ['summary', 'labels'], maxResults: 100 },
@@ -70,8 +70,23 @@ function addPerson(p, actor) {
   if (!p.people.some((x) => x.id === actor.id)) p.people.push({ id: actor.id, label: actor.label, type: actor.type });
 }
 
-async function pickProject(jira, wanted) {
-  if (wanted) return jira(`/rest/api/3/project/${encodeURIComponent(wanted)}`);
+async function pickProject(jira, wanted, lead) {
+  if (wanted) {
+    try {
+      return await jira(`/rest/api/3/project/${encodeURIComponent(wanted)}`);
+    } catch (e) {
+      if (!lead || !/404/.test(e.message)) throw e;
+      await jira(`/rest/api/3/project`, {
+        method: 'POST',
+        body: {
+          key: wanted, name: 'Payments (Ouch demo)', projectTypeKey: 'software',
+          projectTemplateKey: 'com.pyxis.greenhopper.jira:gh-simplified-kanban-classic', leadAccountId: lead,
+          description: 'Fictional demo data for Ouch.',
+        },
+      });
+      return jira(`/rest/api/3/project/${encodeURIComponent(wanted)}`);
+    }
+  }
   const list = await jira(`/rest/api/3/project/search?maxResults=50&typeKey=software`);
   const first = (list.values || [])[0] || ((await jira(`/rest/api/3/project/search?maxResults=50`)).values || [])[0];
   if (!first) throw new Error('no Jira project found to seed into');

@@ -1,0 +1,116 @@
+name: deploy
+
+# CD for the Ouch Forge app.
+# - Every push to main runs the tests, then deploys to the Forge "development" environment.
+# - "Run workflow" (workflow_dispatch) lets the owner pick development, staging or production.
+# - Pull requests never deploy (they are covered by ci.yml).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Forge environment to deploy to
+        type: choice
+        options:
+          - development
+          - staging
+          - production
+        default: development
+
+# Least privilege: the workflow only needs to read the repository.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          # The root package has no lockfile; the Forge app's lockfile is the cache key.
+          cache-dependency-path: forge/package-lock.json
+
+      # The root "pretest" script syncs engine/ and the demo workspace into forge/src first.
+      - run: npm test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # One deploy per Forge environment at a time; a newer run waits instead of cancelling
+    # a deploy that is already halfway through.
+    concurrency:
+      group: forge-deploy-${{ inputs.environment || 'development' }}
+      cancel-in-progress: false
+    env:
+      # Pushes to main have no inputs, so they fall back to development.
+      FORGE_ENVIRONMENT: ${{ inputs.environment || 'development' }}
+    steps:
+      - name: Check Forge credentials
+        id: creds
+        env:
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+        run: |
+          # Only test whether the secrets are present; never print them.
+          if [ -n "$FORGE_EMAIL" ] && [ -n "$FORGE_API_TOKEN" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+            echo "Forge credentials found; deploying to '$FORGE_ENVIRONMENT'."
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Forge deploy skipped::FORGE_EMAIL and/or FORGE_API_TOKEN repository secrets are not set (expected on forks). See docs/CICD.md to enable deploys."
+            if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+              echo "::error title=Forge deploy not possible::FORGE_EMAIL / FORGE_API_TOKEN are not set; a manual deploy was requested."
+              exit 1
+            fi
+          fi
+
+      - if: steps.creds.outputs.ok == 'true'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - if: steps.creds.outputs.ok == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: forge/package-lock.json
+
+      - name: Install Forge app dependencies
+        if: steps.creds.outputs.ok == 'true'
+        working-directory: forge
+        # Dependency install scripts never run in the job that holds the deploy token.
+        run: npm ci --ignore-scripts
+
+      - name: Build (sync engine + bundle panel UI)
+        if: steps.creds.outputs.ok == 'true'
+        working-directory: forge
+        run: npm run build
+
+      # Pinned to 14.2.0: it supports Node >=20.18.1. Forge CLI 15+ needs Node >=22.23.4,
+      # which the runner's Node 22 may not meet, so the pin keeps deploys reproducible.
+      - name: Install Forge CLI
+        if: steps.creds.outputs.ok == 'true'
+        run: npm install --global @forge/cli@14.2.0
+
+      - name: Disable Forge CLI analytics
+        if: steps.creds.outputs.ok == 'true'
+        run: forge settings set usage-analytics false
+
+      - name: Deploy to Forge
+        if: steps.creds.outputs.ok == 'true'
+        working-directory: forge
+        env:
+          # The Forge CLI reads these for non-interactive authentication.
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+        run: forge deploy --environment "$FORGE_ENVIRONMENT" --non-interactive
