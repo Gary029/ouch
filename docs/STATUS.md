@@ -1,25 +1,25 @@
 # Ouch build status
 
-Deadline: 23 Dec 2026 03:00 GMT+7 (22 Dec 12:00 PT). Updated 16 Dec 2026.
+Deadline: 23 Dec 2026 03:00 GMT+7 (22 Dec 12:00 PT). Updated 17 Dec 2026.
 
-## Done
+## Current state
 
-- Engine v2: typed, directed walk; incident paths anchored on the change; agent clearance. Hub cap (v3) evaluated, shipped as a per-project setting, off by default.
-- Forge app: issue panel (3D, 2D fallback), Rovo agent and skill, MCP server (always checked as an agent), assignment trigger, workflow validator that refuses an agent's transition, demo data page, agent activity page with pause and clearance settings.
-- Clearance anchored on real Jira assignments; `taskKey` counts only if assigned to the caller.
-- Approval by a person in the panel, recorded with who, when and which agent (security fix in progress; docs written to the new behaviour).
-- Multi-agent: collision radar with lanes, daily blast budget, delegation that only narrows, handoff.
-- Directional links (Blocks, depends on, Problem/Incident); Teamwork Graph handoff behind a 2 s Jira fallback.
-- Evidence: synthetic replay (40 fresh seeds) and the MariaDB real-Jira study, negatives included.
-- Tests: 175 Node tests pass (`npm test`); browser suite 307 panel checks plus 17 activity-page checks.
-- Docs: README, PITCH, VIDEO-SCRIPT rewritten for the current app.
+- **App:** version 6.7.0 deployed to development, eligible for Runs on Atlassian. Features frozen.
+- **Demo:** Load demo data creates PAY (15 work items) and adds the Ouch rule to the PAY workflow automatically (the three manual steps remain as a fallback). PAY-12 "Raise payment retries to 10" is linked to the team decision PAY-11 "retries max 3" (written after INC-212). The typo item PAY-15 goes straight through.
+- **Panel wording:** *Worth a second look* (person), *Needs a person's OK first* (agent), *Try it as an agent*, *Approve for &lt;agent&gt;*. Approvals are honoured by the validator, Rovo and MCP alike (`decision.mayProceed`).
+- **Admin and leads:** Ouch: agents page (activity, pause, observe-only), JQL `ouchAgentVerdict = "stop"`, `ouchVerdict = "check"`, `ouchScore > 40`, issue badge.
+- **Tests:** 368 unit tests pass (`npm test`, re-run 17 Dec); 591 panel UI checks and 204 negative UI checks.
+- **Evidence:** [stop-rate.md](stop-rate.md) (41 of 100 in-task holds in replay, 47 of 100 on MariaDB, 120 of 120 out-of-task), [replay-results.md](replay-results.md) (AUC 0.553), [realworld-results.md](realworld-results.md).
+- **Docs:** README (judge-first, short), [DEVPOST.md](DEVPOST.md) (every field), [PITCH.md](PITCH.md). The film script is `C:\Users\marve\ouch-video\film2\SCRIPT.md`; [VIDEO-SCRIPT.md](VIDEO-SCRIPT.md) points to it.
 
-## Left
+## Remaining steps
 
-- [ ] Confirm the exact refusal, comment and approval strings after the security fix lands; update README, PITCH and VIDEO-SCRIPT where marked.
-- [x] Deployed 6.0.0, upgraded the install, `forge eligibility` reports it eligible.
-- [ ] Live checks: a Rovo agent's own transition is refused by the validator; Rovo chat; MCP from Claude Code; Teamwork Graph handoff.
-- [ ] Replace docs/img/panel.png with a current screenshot.
-- [ ] Record the video (docs/VIDEO-SCRIPT.md), upload, replace VIDEO_URL_TODO.
-- [ ] Distribution install link for judges, replace INSTALL_LINK_TODO.
-- [ ] Devpost submission from docs/PITCH.md, with the testing instructions.
+- [ ] Commit the working tree (docs and any open app changes) and push, once the user says so.
+- [ ] Live checks on the dev or demo site, after the final deploy: Try it as an agent on PAY-12 (held) and PAY-15 (goes through); approval then the move goes through; Rovo chat answer before and after approval; MCP from Claude Code; Teamwork Graph reviewer line; `ouchAgentVerdict = "stop"` returns PAY-12.
+- [ ] A real agent on its own account is held by the validator (record `accountType` in the logs). If it can't be shown, keep the video's tag "Ouch's own app account, moving as an agent".
+- [ ] Rehearse the README's 5-minute path on a brand-new Forge demo site (`forge site provision`, install from the distribution link).
+- [ ] Render and upload the film (public YouTube, captions from narration.json); replace `VIDEO_URL_TODO` in README, PITCH and DEVPOST.
+- [ ] Distribution install link for judges; replace `INSTALL_LINK_TODO`.
+- [ ] Replace `docs/img/panel.png` and capture the 6 gallery images ([DEVPOST.md](DEVPOST.md#gallery-plan-6-images-1500--1000-png-under-5-mb-light-theme-demo-data-only)).
+- [ ] Marketplace: submit the listing copy under a separate app ID ([marketplace/STEPS-FOR-USER.md](marketplace/STEPS-FOR-USER.md)); fill `MARKETPLACE_LINK_TODO` or drop that bonus.
+- [ ] Paste [DEVPOST.md](DEVPOST.md) into Devpost, click every link from a logged-out browser, submit with a buffer before the deadline.
