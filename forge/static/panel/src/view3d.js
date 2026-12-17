@@ -1,14 +1,18 @@
-// 3D impact view: the work item at the centre, each link step on its own shell. When the view opens, one short
-// blue pulse (about 0.6 s, once) travels out along the links and lights each node as it arrives. Then the story path
-// is drawn: for an AI agent outside its assigned work the breach path, else the path the panel names (opts.path, for
-// example to the nearest decision a Check names), as one thick token-coloured line with a thin flat ring on the
-// node that matters.
+// 3D impact view: the work item at the centre, each link step on its own shell. When the view opens (and on a view
+// switch or Replay) one soft shockwave plays once, about 2 s: a thin translucent shell in the brand blue grows out
+// from the work item one link step at a time (about 350 ms a step, eased out), and each node it reaches lifts a
+// little (at most 8%) while its incoming edge lights in the wave colour. The story path is the breach path for an
+// AI agent outside its assigned work, else the path the panel names (opts.path, for example to the nearest
+// decision a Check names). In the AI agent Stop view the wave stops at the node that matters: that node takes a
+// short red ripple (two thin rings, about 700 ms), the path stays red and everything beyond fades. In the person
+// view the wave passes through and the node takes an amber ripple; a Go item gets the blue wave alone.
 // Calm on purpose (docs/research/ui-slop-audit.md, section 3): matte nodes in Atlassian design tokens under one soft
 // light, no glow or rim light, no floor or shadows, no unexplained rings. Only the origin, the path and the named
 // nodes are drawn in full; every other node is a small faint dot. The camera frames the origin, the reached nodes and
 // the path, so a stray far node never shrinks the story. Labels are HTML and keep clear of each other and the key
 // nodes; a label pushed away from its node gets a thin leader line. Colours follow Jira's light and dark themes.
-// Cost: a handful of draw calls whatever the graph size (nodes and edges are one draw call each).
+// Cost: a handful of draw calls whatever the graph size (nodes and edges are one draw call each; the wave adds a
+// shell, a floor ring and two ripple rings that share one geometry). Reduced motion: no wave, the final state.
 import * as THREE from 'three';
 
 const HIGH = new Set(['customer', 'incident', 'decision', 'goal']);
@@ -17,8 +21,17 @@ const LABEL_H = 18;
 const MARGIN = 0.86; // the fitted story fills at most this share of the frame
 const NARROW = 420; // Jira's issue view with its right sidebar renders the panel about 340px wide
 const TAN = Math.tan((45 / 2) * (Math.PI / 180));
-const PULSE_MS = 600; // the whole pulse, origin to the outer shell: one short authored moment
-const SEG = 10; // sub-segments per edge, so the pulse can travel along it
+// The shockwave timeline (ms): a short lead, one eased step per link, then the ripple on the node that matters.
+const LEAD_MS = 120;
+const HOP_MS = 350;
+const RIPPLE_MS = 700; // two rings: the second starts RING_GAP later, each lasts RIPPLE_MS - RING_GAP
+const RING_GAP = 180;
+const TAIL_MS = 350; // the shell fades out after the last step (person and Go views)
+const HIT_MS = 260; // the shell fades out where an AI agent is stopped
+const BEYOND_MS = 750; // in the Stop view, nodes past the stop fade over this
+const POP_MS = 320; // a reached node lifts and settles
+const POP = 0.08; // at most 8% larger
+const SEG = 10; // sub-segments per edge, so the wave can travel along it
 const FLAT = 0.75; // shells are flattened vertically
 
 export function webglAvailable() {
@@ -79,6 +92,18 @@ function palette(el) {
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const easeOut = (x) => 1 - (1 - clamp(x, 0, 1)) ** 3;
+
+// The wave shell: a thin translucent sphere, denser at its rim so it reads as a shell rather than a disc. Normal
+// blending (no additive glow), no depth writes, so nodes and labels stay readable through it.
+const shellMaterial = () => new THREE.ShaderMaterial({
+  uniforms: { uColor: { value: new THREE.Vector3() }, uOpacity: { value: 0 } },
+  vertexShader: `varying vec3 vN; varying vec3 vV;
+    void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `uniform vec3 uColor; uniform float uOpacity; varying vec3 vN; varying vec3 vV;
+    void main() { float f = 1.0 - abs(dot(normalize(vN), normalize(vV))); gl_FragColor = vec4(uColor, uOpacity * (0.08 + 0.92 * f * f * f)); }`,
+  transparent: true,
+  depthWrite: false,
+});
 
 /** Hop distances from one node over the (undirected) edges. */
 function hopsFrom(start, edges) {
@@ -353,20 +378,121 @@ export function mount3d(host, labelsHost) {
     aim.copy(lo).add(hi).multiplyScalar(0.5);
 
     const reachedMax = Math.max(0, ...nodes.map((n) => hopOf(n) ?? 0));
+    const wave = plan(data, opts, { target, hopOf, nodes, path, reachedMax, P, tone, SHELL });
+    stage.dataset.ripple = wave.ripple;
+    stage.dataset.wave = reduce ? 'off' : 'on';
     const hover = document.createElement('div');
     hover.className = 'lbl';
     hover.style.opacity = '0';
     state = {
       data, opts, P, hopOf, hopById, pos, SHELL, maxHop, reachedMax, order, radius, nodeMesh, lines, edges, lane, fitPts, tone, named: new Set(),
       path, target, ring: null, labels: [], hoverEl: hover, hover: null, focus: null, lift: new Float32Array(order.length), t0: performance.now(), lit: new Set(), pop: new Map(), stopped: false, settled: false,
+      wave, dim: -1, freeze: null,
     };
     fitKey = '';
     fit(true);
     makeLabels();
     if (reduce) settle();
-    else paintEdges(0, 0);
+    else paintEdges(0, 0), applyDim(0);
     cancelAnimationFrame(raf);
     loop();
+  }
+
+  /**
+   * The shockwave for this view. In the AI agent Stop view it stops at the node that matters (limit = that node's
+   * link step) and the nodes past it fade; otherwise it runs out to the farthest reached node. The node that matters
+   * takes a ripple in the story tone (red for Stop, amber for a Check); a Go item has none.
+   */
+  function plan(data, opts, { target, hopOf, nodes, path, reachedMax, P, tone, SHELL }) {
+    const tNode = target != null ? nodes.find((n) => n.id === target) : null;
+    const targetHop = tNode ? hopOf(tNode) ?? path.length - 1 : null;
+    const stop = !!tNode && opts.actor === 'agent' && data.verdict === 'stop';
+    const limit = stop ? targetHop : reachedMax;
+    const arrive = LEAD_MS + limit * HOP_MS;
+    const rippleAt = tNode ? LEAD_MS + targetHop * HOP_MS : null;
+    const dimAt = stop ? rippleAt + 600 : null;
+    const end = Math.max(stop ? arrive + HIT_MS : arrive + TAIL_MS, rippleAt != null ? rippleAt + RIPPLE_MS : 0, stop ? dimAt + BEYOND_MS : 0);
+    const W = { stop, limit, targetHop, arrive, rippleAt, dimAt, end, ripple: tNode ? (data.verdict === 'stop' ? 'red' : 'amber') : 'none' };
+    W.frontAt = (ms) => {
+      const x = (ms - LEAD_MS) / HOP_MS;
+      if (x <= 0) return 0;
+      const k = Math.floor(x);
+      return Math.min(limit, k + easeOut(x - k));
+    };
+    W.arriveAt = (hop) => LEAD_MS + Math.max(0, hop - 0.03) * HOP_MS;
+    // The shell (fresnel sphere, flattened like the link shells) and a thin ring where it meets the floor plane.
+    const blue = P.blue.clone().getRGB({}, THREE.SRGBColorSpace);
+    const shell = new THREE.Mesh(unitSphere, shellMaterial());
+    shell.material.uniforms.uColor.value.set(blue.r, blue.g, blue.b);
+    shell.name = 'wave';
+    shell.visible = false;
+    shell.renderOrder = 2;
+    const floor = new THREE.Mesh(new THREE.RingGeometry(0.992, 1, 128), new THREE.MeshBasicMaterial({ color: P.blue, transparent: true, opacity: 0, depthWrite: false }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.name = 'wavefloor';
+    floor.visible = false;
+    floor.renderOrder = 2;
+    // The ripple: two rings that share one geometry, facing the camera like the target ring.
+    const ripGeo = new THREE.RingGeometry(0.9, 1, 64);
+    const rings = [0, 1].map((i) => {
+      const m = new THREE.Mesh(ripGeo, new THREE.MeshBasicMaterial({ color: tone, transparent: true, opacity: 0, depthWrite: false }));
+      m.name = `ripple${i}`;
+      m.visible = false;
+      m.renderOrder = 3;
+      return m;
+    });
+    if (!reduce) world.add(shell, floor, ...(tNode ? rings : []));
+    W.shell = shell;
+    W.floor = floor;
+    W.rings = tNode ? rings : [];
+    W.SHELL = SHELL;
+    W.peak = data.verdict === 'pass' ? 0.12 : 0.16; // a Go item gets a gentler wave
+    return W;
+  }
+
+  /** Draw the wave at a moment of its timeline (ms since it started). */
+  function drawWave(ms, front) {
+    const W = state.wave;
+    const SH = W.SHELL;
+    // The shell thins as it grows, so the far shells never cover the frame.
+    let r = front * SH, o = W.peak * clamp((ms - LEAD_MS) / 120, 0, 1) * (1 - 0.45 * clamp(front / Math.max(1, W.limit), 0, 1));
+    if (ms >= W.arrive) {
+      const k = (ms - W.arrive) / (W.stop ? HIT_MS : TAIL_MS);
+      r = W.stop ? W.limit * SH : (W.limit + 0.2 * easeOut(k)) * SH;
+      o *= 1 - clamp(k, 0, 1);
+    }
+    const on = o > 0.002 && r > 0.3;
+    W.shell.visible = W.floor.visible = on;
+    if (on) {
+      W.shell.scale.set(r, r * FLAT, r);
+      W.shell.material.uniforms.uOpacity.value = o;
+      W.floor.scale.setScalar(r);
+      W.floor.material.opacity = o * 1.6;
+    }
+    W.rings.forEach((m, i) => {
+      const k = (ms - W.rippleAt - i * RING_GAP) / (RIPPLE_MS - RING_GAP);
+      m.visible = k > 0 && k < 1;
+      if (!m.visible) return;
+      const base = state.radius[state.order.findIndex((n) => n.id === state.target)] || 0.25;
+      m.scale.setScalar(base * (1.2 + 2.6 * easeOut(k)));
+      m.material.opacity = 0.7 * (1 - k) ** 1.4;
+      m.position.copy(state.pos[state.target]);
+      m.quaternion.copy(camera.quaternion).premultiply(q2.setFromAxisAngle(Y, -turn));
+    });
+  }
+
+  /** Stop view: nodes past the stop fade toward the stage (0 = not yet, 1 = faded). */
+  const dimC = new THREE.Color();
+  function applyDim(dim) {
+    if (!state || dim === state.dim) return;
+    state.dim = dim;
+    const { order, nodeMesh, P, hopOf, wave } = state;
+    if (!wave.stop) return;
+    order.forEach((n, i) => {
+      const h = hopOf(n);
+      if (h != null && h > wave.limit) nodeMesh.setColorAt(i, dimC.copy(P.idle).lerp(P.bg, 0.55 * dim));
+    });
+    if (nodeMesh.instanceColor) nodeMesh.instanceColor.needsUpdate = true;
   }
 
   /** Labels for the nodes that matter; on a narrow stage only the epicentre, story path and top high-risk nodes. */
@@ -412,10 +538,14 @@ export function mount3d(host, labelsHost) {
 
   /** Jump to the end state: every reached node lit, edges at rest, no pulse. */
   function settle() {
-    for (const n of state.data.graph.nodes) if (state.hopOf(n) != null) light(n, true);
+    const W = state.wave;
+    for (const n of state.data.graph.nodes) if (state.hopOf(n) != null && state.hopOf(n) <= W.limit) light(n, true);
     state.settled = true;
     if (state.lane) stage.dataset.pulse2 = 'still';
-    paintEdges(Infinity, Infinity);
+    stage.dataset.wave = 'off';
+    for (const m of [W.shell, W.floor, ...W.rings]) m.visible = false;
+    applyDim(1);
+    paintEdges(W.limit, Infinity, 0);
     finish();
   }
 
@@ -435,7 +565,8 @@ export function mount3d(host, labelsHost) {
     stage.dataset.lit = String(lit.size);
     nodeMesh.setColorAt(order.indexOf(n), colourOf(n));
     nodeMesh.instanceColor.needsUpdate = true;
-    if (!still && !reduce) state.pop.set(n.id, performance.now());
+    // The pop starts when the wave arrived at the node's link step (not "now"), so a seek gives the same frame.
+    if (!still && !reduce) state.pop.set(n.id, state.wave.arriveAt(state.hopOf(n)));
   }
 
   function finish() {
@@ -468,7 +599,8 @@ export function mount3d(host, labelsHost) {
   const ca = new THREE.Color();
   const fadeC = new THREE.Color();
   function paintEdges(front, front2, fade = 1) {
-    const { edges, hopById, P, lines, lane } = state;
+    const { edges, hopById, P, lines, lane, wave } = state;
+    const dim = wave.stop ? Math.max(0, state.dim) : 0;
     const col = lines.geometry.attributes.color;
     const arr = col.array;
     const put = (k, c) => c.toArray(arr, k);
@@ -490,6 +622,8 @@ export function mount3d(host, labelsHost) {
             c = ca;
           }
         }
+        // Stop view: the part of an edge past the stop fades with the nodes there.
+        if (dim > 0 && ha != null && hb != null && ha + (hb - ha) * t > wave.limit + 0.01) c = (c === ca ? ca : ca.copy(c)).lerp(P.bg, 0.6 * dim);
         if (lane && la != null && lb != null && Math.max(la, lb) <= lane.reach) {
           const k2 = front2 - (la + (lb - la) * t);
           if (k2 >= 0 && fade > 0) {
@@ -546,7 +680,7 @@ export function mount3d(host, labelsHost) {
       const x = clamp(prefer[0], 0, Math.max(0, w - lw)), y = clamp(mid, 0, Math.max(0, h - lh));
       return [x, y, Math.abs(x - prefer[0]) > 8];
     };
-    const lead = (line, on, sx, sy, rp, x, y, lw, lh) => {
+    const lead = (line, on, sx, sy, rp, x, y, lw, lh, op = '1') => {
       if (!on) return void (line.style.opacity = '0');
       // From the node's rim to the nearest point of the label.
       const tx = clamp(sx, x, x + lw), ty = clamp(sy, y, y + lh);
@@ -555,7 +689,7 @@ export function mount3d(host, labelsHost) {
       line.setAttribute('y1', String(Math.round(sy + ((ty - sy) / d) * rp)));
       line.setAttribute('x2', String(Math.round(tx)));
       line.setAttribute('y2', String(Math.round(ty)));
-      line.style.opacity = '1';
+      line.style.opacity = op;
     };
     const active = state.hover ?? (state.focus ? state.order.find((n) => n.id === state.focus) : null);
     for (const { L, sx, sy, rp, vis } of items) {
@@ -571,7 +705,8 @@ export function mount3d(host, labelsHost) {
       L.d.style.opacity = on ? '1' : '0.35';
       L.d.classList.toggle('on', active?.id === L.n.id);
       L.d.classList.toggle('far', far);
-      lead(L.line, far && on, sx, sy, rp, x, y, L.w, L.h);
+      // A faded label (a node the wave did not reach, or past an AI agent's stop) keeps a faded leader line.
+      lead(L.line, far, sx, sy, rp, x, y, L.w, L.h, L.d.style.opacity);
     }
     // A hovered node without a label of its own gets a temporary one, placed last.
     const H = state.hoverEl;
@@ -597,11 +732,15 @@ export function mount3d(host, labelsHost) {
   const q2 = new THREE.Quaternion();
   const sc = new THREE.Vector3();
   const p3 = new THREE.Vector3();
+  const popC = new THREE.Color();
+  const WHITE = new THREE.Color(1, 1, 1);
   function loop() {
     raf = requestAnimationFrame(loop);
     const now = performance.now();
+    // The wave's clock: ms since the view opened, or a fixed moment while a test holds it (seek).
+    const ms = state ? state.freeze ?? now - state.t0 : 0;
     // Idle: a slow sway around the start angle until the person drags, scrolls or uses the keys.
-    const sway = idle && !reduce && state ? Math.sin((now - state.t0) / 5200) * SWAY : 0;
+    const sway = idle && !reduce && state ? Math.sin(ms / 5200) * SWAY : 0;
     turn = rotY + sway;
     world.rotation.set(0, turn, 0);
     fit();
@@ -609,35 +748,54 @@ export function mount3d(host, labelsHost) {
     world.updateMatrixWorld();
     if (state) {
       const { data, order, radius, nodeMesh, lift } = state;
-      const t = (now - state.t0) / PULSE_MS;
+      const W = state.wave;
       if (!reduce && !state.settled) {
-        const front = easeOut(t) * (state.reachedMax + 0.6);
-        const front2 = state.lane ? easeOut(t) * (state.lane.reach + 0.6) : 0;
+        const front = W.frontAt(ms);
+        // The other AI agent's lane pulse runs over the same time as the main wave.
+        const front2 = state.lane ? easeOut(ms / W.arrive) * (state.lane.reach + 0.6) : 0;
         for (const n of data.graph.nodes) {
           const hop = state.hopOf(n);
-          if (hop != null && hop <= front) light(n);
+          if (hop != null && hop <= W.limit && hop <= front + 0.03) light(n);
         }
-        // After the pulse the blue trail fades out over 0.4 s.
-        const fade = t <= 1 ? 1 : Math.max(0, 1 - (t - 1) / 0.33);
+        // The story path and its ring appear as the wave reaches the node that matters.
+        if (W.rippleAt != null && ms >= W.rippleAt) finish();
+        drawWave(ms, front);
+        applyDim(W.stop ? easeOut((ms - W.dimAt) / BEYOND_MS) : 0);
+        // After the last step the blue trail on the edges fades out with the shell.
+        const fade = 1 - clamp((ms - W.arrive) / (W.end - W.arrive || 1), 0, 1);
         paintEdges(front, front2, fade);
-        if (t >= 1) finish();
-        if (fade === 0) {
+        if (ms >= W.end) {
           state.settled = true;
-          for (const n of data.graph.nodes) if (state.hopOf(n) != null) light(n, true);
-          paintEdges(Infinity, Infinity, 0);
+          for (const n of data.graph.nodes) if (state.hopOf(n) != null && state.hopOf(n) <= W.limit) light(n, true);
+          finish();
+          drawWave(Infinity, W.limit);
+          applyDim(W.stop ? 1 : 0);
+          paintEdges(W.limit, Infinity, 0);
           if (state.lane) stage.dataset.pulse2 = 'done';
+          stage.dataset.wave = 'done';
         }
       }
       // Hover and keyboard focus lift a node; a node that just lit pops a little.
       const active = state.hover?.id ?? state.focus;
       const liftOf = (id) => lift[order.findIndex((n) => n.id === id)] || 0;
+      let recolour = false;
+      const dim = W.stop ? Math.max(0, state.dim) : 0;
       order.forEach((n, i) => {
         const target = n.id === active ? 0.16 : 0;
         lift[i] = reduce ? target : lift[i] + (target - lift[i]) * 0.2;
+        // A node the wave just reached: up to 8% larger and a little brighter, settling over POP_MS.
         const started = state.pop.get(n.id);
-        const pop = started && !reduce ? 1 + 0.12 * Math.sin(Math.PI * clamp((now - started) / 200, 0, 1)) : 1;
+        let pop = 1;
+        if (started != null && !reduce) {
+          const k = clamp((ms - started) / POP_MS, 0, 1);
+          pop = 1 + POP * Math.sin(Math.PI * k);
+          nodeMesh.setColorAt(i, popC.copy(colourOf(n)).lerp(WHITE, 0.3 * (1 - k)));
+          recolour = true;
+          if (k >= 1) state.pop.delete(n.id);
+        }
         const faint = state.named.has(String(n.id)) || n.id === active ? 1 : 0.6;
-        const r = radius[i] * pop * faint * (1 + lift[i] * 0.9);
+        const beyond = dim > 0 && state.hopOf(n) != null && state.hopOf(n) > W.limit ? 1 - 0.25 * dim : 1;
+        const r = radius[i] * pop * faint * beyond * (1 + lift[i] * 0.9);
         p3.copy(state.pos[n.id]);
         p3.y += lift[i];
         nodeMesh.setMatrixAt(i, m4.compose(p3, q, sc.setScalar(r)));
@@ -648,6 +806,7 @@ export function mount3d(host, labelsHost) {
         state.ring.quaternion.copy(camera.quaternion).premultiply(q2.setFromAxisAngle(Y, -turn));
       }
       nodeMesh.instanceMatrix.needsUpdate = true;
+      if (recolour) nodeMesh.instanceColor.needsUpdate = true;
       placeLabels(liftOf);
     }
     renderer.render(scene, camera);
@@ -662,12 +821,29 @@ export function mount3d(host, labelsHost) {
     },
     replay: () => state && show(state.data, state.opts),
     clear,
+    /** For tests and recordings: restart the wave and hold it at a moment of its timeline (ms); null lets it run. */
+    seek: (ms) => {
+      if (!state) return;
+      if (ms == null) {
+        state.t0 = performance.now() - (state.freeze ?? 0);
+        state.freeze = null;
+        return;
+      }
+      idle = true;
+      show(state.data, state.opts);
+      state.freeze = ms;
+    },
     /** For tests: where each node is on screen now (CSS px in the canvas), its radius in px, and what is drawn. */
     probe: () => {
       if (!state) return null;
       const w = renderer.domElement.clientWidth, h = renderer.domElement.clientHeight;
       const nodes = state.order.map((n, i) => ({ id: n.id, reached: state.hopOf(n) != null, ...screenOf(n.id, state.lift[i], state.radius[i], w, h) }));
-      return { w, h, nodes, target: state.target, path: state.path, objects: world.children.map((o) => o.name || o.type) };
+      const W = state.wave;
+      const visible = world.children.filter((o) => o.visible).map((o) => o.name || o.type);
+      return {
+        w, h, nodes, target: state.target, path: state.path, objects: world.children.map((o) => o.name || o.type), visible, lit: [...state.lit], calls: renderer.info.render.calls,
+        wave: { phase: stage.dataset.wave, stop: W.stop, limit: W.limit, ripple: W.ripple, end: W.end, dim: state.dim, shell: W.shell.visible ? W.shell.scale.x : 0 },
+      };
     },
   };
 }

@@ -712,7 +712,7 @@ with sync_playwright() as pw:
     p, errs = newpage(b, w=340, reduced=True)
     p.goto(f'{BASE}?case=demo'); p.wait_for_selector('#verdict .vt'); view(p, 'agent'); p.wait_for_timeout(1200)
     far = p.evaluate("() => [...document.querySelectorAll('.lbl.far')].filter(l => +l.style.opacity > 0).length")
-    lines_on = p.evaluate("() => [...document.querySelectorAll('#labels svg.leaders line')].filter(l => l.style.opacity === '1').length")
+    lines_on = p.evaluate("() => [...document.querySelectorAll('#labels svg.leaders line')].filter(l => +l.style.opacity > 0).length")
     check('a label moved away from its node gets a leader line', far == lines_on, f'far={far} lines={lines_on}')
     p.context.close()
 
@@ -825,6 +825,111 @@ with sync_playwright() as pw:
     p.context.close()
     p, errs = newpage(b, w=560)
     p.goto(BASE); p.wait_for_selector('#verdict .vt'); p.wait_for_timeout(5000); p.screenshot(path=f'{OUT}/motion_human_settled_560.png', full_page=True)
+    p.context.close()
+    # --- the shockwave: a soft blue shell out from the work item, one link step at a time; a ripple on the node that matters ---
+    FRAME = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+    WAVE = "() => { const r = window.__ouch3d.probe(); return { wave: r.wave, visible: r.visible, objects: r.objects, lit: r.lit, calls: r.calls, ds: document.getElementById('stage').dataset.wave, rip: document.getElementById('stage').dataset.ripple }; }"
+    FINAL_LIT = "(limit) => { const d = window.__ouchLast; return d.graph.nodes.filter(n => n.id === d.issueKey || (n.hops != null && n.hops <= limit)).map(n => n.id).sort(); }"
+    # Red: green and blue about equal (also when blended over the light stage); amber: green well above blue.
+    WTONE = {'red': lambda c: c[0] > c[1] + 50 and abs(c[1] - c[2]) < 25, 'amber': lambda c: c[0] > c[1] + 20 and c[1] > c[2] + 30}
+
+    def wave_page(kind, case='demo', w=700, reduced=False):
+        p, errs = newpage(b, w=w, reduced=reduced)
+        p.goto(f'{BASE}?case={case}'); p.wait_for_selector('#verdict .vt', timeout=10000)
+        if kind == 'agent':
+            view(p, 'agent'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('stop')", timeout=5000)
+            p.evaluate("() => { document.getElementById('details').open = false; }")
+        return p, errs
+
+    def ripple_hits(p, tone, ms):
+        """Hold the wave at ms and count tone-coloured pixels on a circle around the node that matters, where the ripple is."""
+        p.evaluate("(ms) => window.__ouch3d.seek(ms)", ms); p.evaluate(FRAME)
+        pr = p.evaluate(PROBE)
+        t = next(n for n in pr['nodes'] if n['id'] == pr['target'])
+        img = Image.open(io.BytesIO(p.locator('#gl canvas').screenshot())).convert('RGB')
+        sx_, sy_ = img.size[0] / pr['w'], img.size[1] / pr['h']
+        hits = 0
+        for k in range(48):
+            a = 2 * math.pi * k / 48
+            for f in (2.2, 2.5, 2.8, 3.1, 3.4):
+                x, y = t['sx'] + math.cos(a) * t['rp'] * f, t['sy'] + math.sin(a) * t['rp'] * f
+                if 0 <= x * sx_ < img.size[0] and 0 <= y * sy_ < img.size[1] and WTONE[tone](img.getpixel((int(x * sx_), int(y * sy_)))):
+                    hits += 1; break
+        return hits
+
+    # Agent Stop view at 700px: the wave runs, stops at the team decision, red ripple, the nodes past it fade.
+    p, errs = wave_page('agent')
+    ds = p.evaluate("() => document.getElementById('stage').dataset.wave")
+    check('wave: plays when switching to the AI agent view', ds == 'on', f'wave={ds}')
+    p.wait_for_timeout(3000)
+    st = p.evaluate(WAVE)
+    want = p.evaluate(FINAL_LIT, st['wave']['limit'])
+    check('wave: agent Stop stops at the team decision (limit = its link step, red ripple)', st['wave']['stop'] and st['wave']['limit'] == 1 and st['wave']['ripple'] == 'red' and st['rip'] == 'red', str(st['wave']))
+    check('wave: ends in the final state (done, no shell or ripple drawn, path and ring kept, lit = up to the stop, past nodes faded)',
+          st['ds'] == 'done' and not any(o.startswith(('wave', 'ripple')) for o in st['visible']) and 'path' in st['visible'] and 'ring' in st['visible'] and sorted(st['lit']) == want and st['wave']['dim'] == 1,
+          str({k: st[k] for k in ('ds', 'visible', 'lit')}))
+    check('wave: total length 1.8 to 2.2 s (agent Stop)', 1700 <= st['wave']['end'] <= 2200, str(st['wave']['end']))
+    p.evaluate("() => window.__ouch3d.seek(220)"); p.evaluate(FRAME); mid = p.evaluate(WAVE)
+    check('wave: mid-way the shell is drawn and has reached only the work item', 'wave' in mid['visible'] and 0 < mid['wave']['shell'] and len(mid['lit']) == 1, str({k: mid[k] for k in ('visible', 'lit')}))
+    worst = 0
+    for ms in (300, 520, 640, 900, 1300):
+        p.evaluate("(ms) => window.__ouch3d.seek(ms)", ms); p.evaluate(FRAME)
+        worst = max(worst, int(p.evaluate("() => +document.getElementById('stage').dataset.calls")))
+    check('wave: draw calls <= 60 throughout the wave (agent @ 700)', 0 < worst <= 60, f'max calls={worst}')
+    h = ripple_hits(p, 'red', 620)
+    check('wave: red ripple rings around the team decision (agent Stop)', h >= 10, f'{h}/48 angles')
+    check('wave: no amber in the agent ripple', ripple_hits(p, 'amber', 620) < 4)
+    p.evaluate("() => window.__ouch3d.seek(620)"); p.evaluate(FRAME)
+    check('wave: labels stay HTML and legible mid-ripple (decision label readable)', p.evaluate(DECISION_READABLE) == '', p.evaluate(DECISION_READABLE))
+    p.evaluate("() => window.__ouch3d.seek(null)"); p.wait_for_timeout(2600)
+    check('wave: after a held moment it still ends in the final state', p.evaluate("() => document.getElementById('stage').dataset.wave") == 'done')
+    opendet(p); p.click('#replay'); p.wait_for_timeout(60)
+    check('wave: Replay plays it again', p.evaluate("() => document.getElementById('stage').dataset.wave") == 'on')
+    check('wave: console clean (agent)', not errs, '; '.join(errs)[:300])
+    p.context.close()
+
+    # Person view: the wave passes through every step and the decision takes an amber ripple.
+    p, errs = wave_page('human')
+    p.wait_for_timeout(2800); st = p.evaluate(WAVE)
+    check('wave: person view passes through (no stop, amber ripple, every reached node lit)', not st['wave']['stop'] and st['wave']['ripple'] == 'amber' and sorted(st['lit']) == p.evaluate(FINAL_LIT, 99) and st['ds'] == 'done', str(st['wave']))
+    check('wave: total length 1.8 to 2.2 s (person)', 1800 <= st['wave']['end'] <= 2200, str(st['wave']['end']))
+    h = ripple_hits(p, 'amber', 620)
+    check('wave: amber ripple rings around the team decision (person)', h >= 10, f'{h}/48 angles')
+    p.evaluate("() => window.__ouch3d.seek(1100)"); p.evaluate(FRAME)
+    check('wave: draw calls <= 60 mid-wave (person @ 700)', 0 < int(p.evaluate("() => +document.getElementById('stage').dataset.calls")) <= 60)
+    p.context.close()
+
+    # Go item: one gentle blue wave, no ripple.
+    p, errs = wave_page('human', case='go')
+    p.evaluate("() => window.__ouch3d.seek(300)"); p.evaluate(FRAME); mid = p.evaluate(WAVE)
+    p.evaluate("() => window.__ouch3d.seek(null)"); p.wait_for_timeout(1500); st = p.evaluate(WAVE)
+    check('wave: Go item gets the blue wave and no ripple', 'wave' in mid['visible'] and st['wave']['ripple'] == 'none' and st['rip'] == 'none' and not any(o.startswith('ripple') for o in st['objects']) and st['ds'] == 'done', str((mid['visible'], st['wave'])))
+    check('wave: Go console clean', not errs, '; '.join(errs)[:300])
+    p.context.close()
+
+    # Reduced motion: no wave at all, the final state at once.
+    for kind in ('agent', 'human'):
+        p, errs = wave_page(kind, reduced=True)
+        p.wait_for_timeout(400); st = p.evaluate(WAVE)
+        lim = st['wave']['limit']
+        check(f'reduced motion: no wave, final state at once ({kind})', st['ds'] == 'off' and not any(o.startswith(('wave', 'ripple')) for o in st['objects']) and sorted(st['lit']) == p.evaluate(FINAL_LIT, lim) and 'path' in st['visible'] and (st['wave']['dim'] == 1), str({k: st[k] for k in ('ds', 'objects')}))
+        p.context.close()
+
+    # 2D fallback: the same ripple as two SVG rings on the decision node, in the story tone; none with reduced motion.
+    RIP2D = "() => { const s = document.getElementById('g'); const r = [...s.querySelectorAll('.n circle.rip')]; return { tone: s.dataset.ripple, n: r.length, stroke: r.map(c => getComputedStyle(c).stroke), on: r.map(c => c.closest('.n').dataset.id), want: (() => { const p = document.createElement('span'); p.style.color = s.dataset.tone === 'red' ? 'var(--reddot)' : 'var(--amberdot)'; s.parentElement.appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; })() }; }"
+    for kind, tone in (('agent', 'red'), ('human', 'amber')):
+        p, errs = newpage(b, w=700)
+        p.goto(f'{BASE}?case=demo&nogl=1'); p.wait_for_selector('#verdict .vt', timeout=10000)
+        if kind == 'agent': view(p, 'agent'); p.wait_for_function("() => document.querySelector('#verdict').className.includes('stop')", timeout=5000)
+        p.wait_for_function("() => document.querySelector('#g .n circle.rip')", timeout=4000)
+        r = p.evaluate(RIP2D)
+        check(f'2D fallback: {tone} ripple on the decision node ({kind})', r['tone'] == tone and r['n'] == 2 and set(r['on']) == {'dec-retries'} and all(c == r['want'] for c in r['stroke']), str(r))
+        p.wait_for_timeout(1200)
+        check(f'2D fallback: the ripple ends and leaves the node as it was ({kind})', p.evaluate(RIP2D)['n'] == 0 and p.locator('#g .n.target').count() == 1)
+        p.context.close()
+    p, errs = newpage(b, w=700, reduced=True)
+    p.goto(f'{BASE}?case=demo&nogl=1'); p.wait_for_selector('#verdict .vt', timeout=10000); view(p, 'agent'); p.wait_for_timeout(1500)
+    check('2D fallback, reduced motion: no ripple, target drawn', p.locator('#g .n circle.rip').count() == 0 and p.locator('#g .n.target').count() == 1)
     p.context.close()
     # --- agent activity admin page ---
     ABASE = BASE.rsplit('/', 1)[0] + '/activity.html'

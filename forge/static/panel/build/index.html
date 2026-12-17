@@ -68,6 +68,9 @@ svg .n.lo circle{fill:var(--ds-icon-subtle,#626f86)}
 svg .n.ep circle{fill:var(--ds-icon-brand,#0c66e4)}
 svg .n.target circle{fill:var(--reddot)}
 svg[data-tone=amber] .n.target circle{fill:var(--amberdot)}
+svg .n circle.rip.rip{fill:none;stroke:var(--reddot);stroke-width:1.5;opacity:0;transform-box:fill-box;transform-origin:center;animation:rip .52s cubic-bezier(.2,.7,.3,1) both;pointer-events:none}
+svg[data-tone=amber] .n circle.rip.rip{fill:none;stroke:var(--amberdot)}
+@keyframes rip{from{opacity:.7;transform:scale(1.2)}to{opacity:0;transform:scale(3.8)}}
 svg .n.sh circle{stroke:var(--amberdot);stroke-width:1.5}
 svg .n.sh.hi circle,svg .n.sh.lo circle{fill:var(--amberdot);fill-opacity:1}
 svg .n text{font:var(--f-small);fill:var(--ink);opacity:.55;paint-order:stroke;stroke:var(--bg);stroke-width:3px}
@@ -136,7 +139,7 @@ button.link.inline{padding:0;min-height:0;font-weight:var(--semi)}
 .sm{gap:var(--s150)}
 ul,ol{padding-left:var(--s200)}
 }
-@media(prefers-reduced-motion:reduce){svg *,.lbl{transition:none!important}}
+@media(prefers-reduced-motion:reduce){svg *,.lbl{transition:none!important}svg .n circle.rip.rip{display:none}}
 </style>
 </head>
 <body>

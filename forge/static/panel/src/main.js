@@ -473,9 +473,25 @@ function draw(data) {
   const order = Object.keys(hops).map(Number).sort((a, b) => a - b);
   for (const hop of order) timers.push(setTimeout(() => lightHop(svg, hops[hop], hop === 0, key), reduce ? 0 : hop * 450));
   const endHop = path.length ? Math.max(1, path.length - 1) : order[order.length - 1] ?? 0;
+  // The node that matters takes the same ripple as in 3D: two thin rings in the story tone (red for Stop, amber
+  // for a Check), about 700 ms, once. None with reduced motion, and none for a Go item (no story path).
+  svg.dataset.ripple = path.length > 1 ? svg.dataset.tone : 'none';
   timers.push(setTimeout(() => {
     svg.querySelectorAll('line[data-breach]').forEach((l) => l.classList.add('breach'));
-    if (path.length > 1) svg.querySelector(`.n[data-id="${CSS.escape(String(path[path.length - 1]))}"]`)?.classList.add('target');
+    if (path.length < 2) return;
+    const g = svg.querySelector(`.n[data-id="${CSS.escape(String(path[path.length - 1]))}"]`);
+    if (!g) return;
+    g.classList.add('target');
+    const c = g.querySelector('circle');
+    if (reduce || !c) return;
+    for (const delay of [0, 180]) {
+      const r = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      r.setAttribute('class', 'rip');
+      for (const a of ['cx', 'cy', 'r']) r.setAttribute(a, c.getAttribute(a));
+      r.style.animationDelay = `${delay}ms`;
+      r.addEventListener('animationend', () => r.remove());
+      g.insertBefore(r, c);
+    }
   }, reduce ? 0 : endHop * 450 + 150));
 }
 
@@ -851,7 +867,7 @@ async function run({ live = false, keepMessage = false, status = null } = {}) {
     } else {
       showViz(true);
       legend(d);
-      if (v3) v3.show(d, { labels: labelSet, other: otherLane(d), path: storyPath(d) });
+      if (v3) v3.show(d, { labels: labelSet, other: otherLane(d), path: storyPath(d), actor: actorKind });
       else draw(d);
     }
     $('live').textContent = live ? 'Updated just now' : 'Checked just now';
