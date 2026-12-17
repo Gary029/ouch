@@ -87,6 +87,8 @@ Modules and security model: [technological implementation](docs/DEVPOST.md#techn
 - **Bitbucket merge check.** Bitbucket-side Forge code can't read Jira and one app can't hold both scopes, so a second app would verify a signed Ouch ticket. Blocking needs Bitbucket Premium; elsewhere it only warns ([feasibility](docs/research/merge-check-feasibility.md)).
 - **Observe-only pilots:** does the guard hold under 10% of agent changes on a real team's Jira and catch one that mattered?
 - **Teamwork Graph development artifacts** (pull requests, deployments) inside the check, not only for the reviewer.
+- **Learned weights:** fit the score's weights to each team's own incident history during observe-only pilots (today they are reasoned and tuned on one replay seed; the score ranks and explains, it doesn't predict).
+- **Per-team cut-offs:** calibrate Go / Check / Stop from what people actually approve.
 
 ## Limits
 
