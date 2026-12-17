@@ -6,6 +6,8 @@ Some URLs are marked **(check)**. They come from Atlassian docs as of December 2
 
 ## Status (17 Dec 2026)
 
+- **Submitted for approval 17 Dec 2026:** Marketplace app 782500415 "Ouch for Jira" (vendor GM, app key io.github.gary029.ouch, Free, version 2.0.0, build 2000000) is pending Atlassian approval. Manage: https://marketplace.atlassian.com/manage/apps/782500415/versions . The GM developer space was published (this created the GM partner profile; the hand-made ITTU profile is unused). Watch email for the Partner Verification ticket. The Privacy & Security tab is locked while pending; answers are in SECURITY-ANSWERS.md for when the reviewer asks.
+
 - Done: the listing copy lives in `C:\Users\marve\ouch-listing` (a clone of this repo; only `forge/manifest.yml` differs). It is registered as **Ouch for Jira**, app ID `918b64c6-bc46-476d-a2f5-20eb8a759845`, in the GM developer space, and version 2.0.0 is deployed to production (eligible for Runs on Atlassian). The judge app `66484f8c…` is untouched.
 - Done: the code fixes below (personal data, confused deputy, logging) were made earlier and are in this repo.
 - Next for you: step 1 (partner profile) and step 2 (verification). The partner profile is created on marketplace.atlassian.com: sign in > profile menu > create or join a partner (vendor), or by publishing the GM developer space in the developer console (permanent).
