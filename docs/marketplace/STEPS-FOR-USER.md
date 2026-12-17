@@ -4,8 +4,15 @@ These steps need your Atlassian account, legal identity, or acceptance of terms.
 
 Some URLs are marked **(check)**. They come from Atlassian docs as of December 2026, but the exact path was not opened. If one fails, navigate from the parent page.
 
+## Status (17 Dec 2026)
+
+- Done: the listing copy lives in `C:\Users\marve\ouch-listing` (a clone of this repo; only `forge/manifest.yml` differs). It is registered as **Ouch for Jira**, app ID `918b64c6-bc46-476d-a2f5-20eb8a759845`, in the GM developer space, and version 2.0.0 is deployed to production (eligible for Runs on Atlassian). The judge app `66484f8c…` is untouched.
+- Done: the code fixes below (personal data, confused deputy, logging) were made earlier and are in this repo.
+- Next for you: step 1 (partner profile) and step 2 (verification). The partner profile is created on marketplace.atlassian.com: sign in > profile menu > create or join a partner (vendor), or by publishing the GM developer space in the developer console (permanent).
+- To update the listing copy later: `git pull` in `ouch-listing`, keep its manifest app ID, `npm run build`, `forge deploy -e production`.
+
 1. **Create the Marketplace partner profile** (about 15 min)
-   - URL: https://marketplace.atlassian.com/manage/ (partner portal, then "Create partner profile") **(check)**
+   - URL: sign in at https://marketplace.atlassian.com/ > profile menu > create a partner (vendor) profile; guide: https://developer.atlassian.com/platform/marketplace/onboarding-hub/plan/register-as-an-atlassian-marketplace-partner/
    - Use a **generic support email** (for example a support@ alias), not a personal one. Put it into `SUPPORT_EMAIL_TODO` in PRIVACY.md, SUPPORT.md and LISTING.md.
    - Add support hours and the response target from SUPPORT.md.
    - Accept the **Atlassian Marketplace Partner Agreement** when prompted: https://www.atlassian.com/licensing/marketplace/publisheragreement. Only you can accept it.

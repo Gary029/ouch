@@ -148,7 +148,7 @@ https://github.com/Gary029/ouch#readme
 - Support / SLA page: https://github.com/Gary029/ouch/blob/main/docs/marketplace/SUPPORT.md
 - Issue tracker: `https://github.com/Gary029/ouch/issues`
 - End User Terms: use Atlassian's standard customer agreement option in the form.
-- Demo video: `VIDEO_URL_TODO` (the Devpost film can be reused)
+- Demo video: `https://youtu.be/7HfCtNiPPtY` (the Devpost film can be reused)
 - Support: https://github.com/Gary029/ouch/issues
 
 ## Trademark line (in the description and the footer of the support page)
@@ -195,5 +195,5 @@ Notes for the reviewer
 - No data leaves Atlassian. The manifest declares no external hosts and no remote back end.
 - manage:jira-project and manage:jira-configuration are used only when an admin clicks "Load demo data", to create the PAY project. See the scope justifications in the Privacy & Security tab.
 - Teamwork Graph scopes are optional. If they are not granted, the reviewer suggestion falls back to Jira data.
-- Demo video: VIDEO_URL_TODO
+- Demo video: https://youtu.be/7HfCtNiPPtY
 ```
