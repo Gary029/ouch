@@ -26,6 +26,7 @@ Answers for the Marketplace **Privacy & Security** tab, based on `forge/manifest
 | `reviewer_accounts` | Cached reviewer suggestion (1 h TTL): issue key, reach hash, source, accountId, time. Names and teams are read live, never stored | accountId |
 | `comment_keys` | Dedupe key of the assignment comment: issue key, agent accountId, assignment id | accountId |
 | `__migrations` | Schema version | none |
+| `privacy_runs` | One row per weekly personal data report: day, times, counts, status | none |
 
 **Data written into Jira (stored by Jira, not by the app):**
 - Issue property `ouchVerdict` (verdict, score, agentVerdict, agentScore, breach, decision, updatedAt; indexed for JQL).
@@ -93,6 +94,9 @@ Ouch stores its audit trail and configuration in Atlassian-hosted Forge storage 
 ### `read:jira-user`
 The workflow validator decides by who makes a transition. People are never blocked, and AI agents (app accounts) are checked. To tell them apart it calls `GET /rest/api/3/user?accountId=` as the app and reads `accountType` (`atlassian` or `app`). The admin-only "Ouch: agents" page uses the same endpoint, as the signed-in admin, to show display names next to account IDs in the audit trail. Ouch does not read or store email addresses.
 
+### `report:personal-data`
+Ouch stores Atlassian account IDs in its audit trail (who checked, approved, paused or changed a setting) and declares that it stores personal data. Once a week a scheduled trigger lists every account ID Ouch holds in Forge SQL and reports them to Atlassian's personal data reporting API (`privacy.reportPersonalData` from `@forge/api`, called as the app), as Atlassian's user privacy guidelines require. For every account the API marks closed, Ouch deletes or anonymises the rows that hold it. The scope is used for nothing else.
+
 ### `read:graph:user:atlassian`, `read:graph:issue:jira`, `read:graph:team:atlassian` (Teamwork Graph, Preview)
 When a change is risky, the issue panel suggests who should review it. It asks Teamwork Graph, as the signed-in user (`api.asUser().requestTeamworkGraph`, the queries `atlassianUserWorkItems` and `atlassianUserInTeams`), which of the people related to the reached work items were assigned to or updated them in the last 30 days, and which teams those people are in. At most 5 people are queried per check, with a 2-second timeout. The answer is cached in Forge SQL. If the scopes are not granted, or the call fails, Ouch falls back to the person it picked from Jira data, so these scopes are optional for the app to work.
 
@@ -107,29 +111,25 @@ When a change is risky, the issue panel suggests who should review it. It asks T
 - **Logs:** account IDs and issue keys appear in Forge logs from validator decisions and errors. `index.js` line 70 logs up to 300 characters of Jira error bodies, which can echo field values. ACTION: log only the status and Jira's `errorMessages` before submitting. Atlassian's security requirements say not to log user-generated content.
 - **GDPR role:** Ouch acts on the customer's instructions, so it is a processor, and the customer is the controller. A DPA is needed only for processor apps. Because data never leaves Atlassian's platform, Atlassian's standard customer agreement and DPA cover the hosting. **UNVERIFIED:** whether the Marketplace expects a vendor DPA from a Forge-only app. Answer "no DPA" unless the form insists.
 
-### Personal data reporting API: status
+### Personal data reporting API: implemented
 
-- Atlassian's user privacy guidelines for Forge (https://developer.atlassian.com/platform/forge/user-privacy-guidelines/, updated 30 Oct 2024) say "All apps storing personal data must report user personal data, using the Personal data reporting API".
-  - The report goes every 7 days, or at the returned `Cycle-Period`.
-  - Each call takes at most 90 accounts, needs the scope `report:personal-data`, and runs from a scheduled trigger.
-  - Data for `closed` accounts must be erased and `updated` data refreshed.
-  - Data must also be erased on uninstall.
-- Atlassian staff have said several times (2018, 2021, 2022) that an **accountId alone is not personal data**. A developer community thread from 13–14 Aug 2026 summarises this (community.developer.atlassian.com/t/102147). No staff member has restated it since 2022.
-- **Ouch today:**
-  - Most tables store bare accountIds, which on Atlassian's stated position need no reporting.
-  - DONE: Ouch no longer stores display names or team names. The reviewer cache (`reviewer_accounts`, migration v027) holds `{ source, accountId, atMs }` only, and migration v028 drops the old `reviewer_picks` table that held names. Recent work items and teams are kept only in function memory.
-  - Ouch does **not** implement reporting yet. There is no `report:personal-data` scope and no scheduled trigger.
-- **Answer:** "stores Atlassian account IDs only; no reportable personal data" (option 1 below is done).
-  1. **Done:** stop storing names. The cache holds account IDs only; names are looked up when shown.
-  2. **Belt and braces (about 3–4 h, optional):** also implement reporting.
-     - Add a weekly `scheduledTrigger` that collects distinct account IDs from all tables and calls `privacy.reportPersonalData` in batches of 90.
-     - On `closed`, replace the account ID with a placeholder such as `closed-account` in audit rows (or delete them), and delete `reviewer_accounts` and `comment_keys` rows.
-     - Add the `report:personal-data` scope.
-     - This also covers the open question of whether a closed account's ID must be erased.
+- Atlassian's user privacy guidelines for Forge (https://developer.atlassian.com/platform/forge/user-privacy-guidelines/) say "All apps storing personal data must report user personal data, using the Personal data reporting API". The Forge runtime wraps that API as `privacy.reportPersonalData` (https://developer.atlassian.com/platform/forge/runtime-reference/privacy-api/).
+  - Report every 7 days (or the returned `Cycle-Period`), at most 90 accounts a request, with the scope `report:personal-data`.
+  - Erase data for `closed` accounts; `updated` means a stored copy of profile data is stale.
+- **What Ouch does** (`forge/src/privacy.js`, scheduled trigger `ouch-privacy-report`, `interval: week`, function `privacy-report`):
+  - Collects every distinct account ID from every column that can hold one: `verdicts.actor_id` and the delegation chain, `agent_verdicts.actor_id`, `validator_decisions.actor_id/approved_by/simulated_by`, `clearance_settings.updated_by`, `agent_pause_events.account_id/by_account`, `lanes.agent_id`, `lane_events.agent_id/other_agent`, `agent_changes.agent_id`, `approvals.agent_id/approved_by/revoked_by`, `app_accounts.account_id/updated_by`, `reviewer_accounts.account_id` and the agent ID inside `comment_keys`. A test checks this list against every account column in `migrations.js`.
+  - Reports them in batches of 90, sequentially. `updatedAt` is the earliest time Ouch stored that ID. A 429 waits `Retry-After` (at most 60 s, 3 retries); a 400 skips that batch; any other failure stops the run until next week.
+  - For each `closed` account: deletes the rows about that account (its checks, cached verdicts, validator decisions as the mover, pauses of it, lanes and lane history, budget rows, approvals for it, its app-account entry, reviewer picks, comment keys, and checks delegated through it). Where it only appears as the person who acted on someone else's row, the column is cleared (`approved_by`, `simulated_by`, `updated_by`, `by_account`, `revoked_by`, `other_agent`); an approval it gave stays in force with `approved_by = 'closed-account'`. Check reasons that quoted its display name (a collision with its lane) are replaced with a fixed sentence before its lanes are deleted.
+  - For `updated` accounts: nothing to refresh. Ouch stores no names, emails or avatars (`reviewer_picks`, which held names, was dropped by migration v028).
+  - Idempotent and safe on failure: every statement is a parameterised DELETE/UPDATE that can run twice; an account that was only partly erased is still stored, so it is reported and erased again next week. A `privacy_runs` table (migration v034, counts only) stops a duplicate trigger invocation from reporting the same accounts twice in a cycle.
+  - Logs carry counts and HTTP status codes only: no account IDs, keys or error bodies.
+  - The API is an Atlassian endpoint called through the Forge runtime as the app: no egress, no web trigger, so Runs on Atlassian is unaffected (guarded by `test/admin.test.js` and `test/privacy.test.js`).
+- **Answer:** "Stores personal data: Yes (Atlassian account IDs). Reports them weekly through the personal data reporting API and erases closed accounts."
+- **Release note:** adding `report:personal-data` is a new scope, so this is a major version: admins must accept the upgrade (`forge install --upgrade` on test sites).
 
 ## 8. Retention and deletion
 
-- **While installed:** rows are kept indefinitely. There is no prune job, and the activity page reads up to 90 days. ACTION (recommended): a scheduled prune of `verdicts`, `validator_decisions`, `lane_events` and `agent_changes` older than 180 days, and of `reviewer_accounts` past their TTL and old `comment_keys`. This also keeps the database under Forge SQL's 1 GiB per installation.
+- **While installed:** rows are kept indefinitely, except that rows of closed Atlassian accounts are erased weekly (section 7). There is no age-based prune job, and the activity page reads up to 90 days. ACTION (recommended): a scheduled prune of `verdicts`, `validator_decisions`, `lane_events` and `agent_changes` older than 180 days, and of `reviewer_accounts` past their TTL and old `comment_keys`. This also keeps the database under Forge SQL's 1 GiB per installation.
 - **On uninstall:** Forge soft-deletes the hosted data, keeps it 28 days for recovery, then deletes it. Source: Forge storage reference / hosted storage data lifecycle (found by search). **UNVERIFIED for Forge SQL specifically:** the Forge SQL page (updated 25 Nov 2026) does not state this.
 - **On request:** the customer's admin can delete per-project settings and app account entries in the app. Full deletion means uninstalling. ACTION (optional): add a "Delete all Ouch data" button for admins.
 - **Data in Jira** (comments, labels, properties, the demo project) remains after uninstall. It is customer Jira data, and an admin can delete it.

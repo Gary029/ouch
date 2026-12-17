@@ -43,6 +43,7 @@ All of it is stored in Forge SQL, a database that Atlassian hosts for each insta
 | `reviewer_accounts` | A cached reviewer suggestion per work item, kept for one hour so the suggestion does not change between checks: work item key, a hash of what the change reaches, source (Jira or Teamwork Graph), the suggested person's account ID, time. Display names, team names and recent work are not stored: Ouch reads them again when it shows the suggestion. It replaces an earlier `reviewer_picks` table, which also held names; Ouch deletes that table when it updates. | The person's account ID. |
 | `comment_keys` | One key per AI agent assignment (work item key, agent account ID, assignment), so the automatic comment is posted only once even if Jira delivers the event twice. | Atlassian account IDs. |
 | `__migrations` | The names of database changes already applied. | None. |
+| `privacy_runs` | One row per weekly closed-account check: day, start and end time, how many accounts were checked and how many were closed, status. | None. |
 
 Ouch also writes some data into your Jira site itself. That data is stored by Jira, not by Ouch:
 
@@ -78,11 +79,11 @@ Forge keeps the app's function logs, and Atlassian controls how long they are ke
 
 ## Retention and deletion
 
-- **While Ouch is installed:** stored rows are kept so that admins can review the audit trail. Today Ouch does not delete old rows automatically. The activity page shows up to 90 days. Reviewer suggestions are ignored after a short time but stay in the table.
+- **While Ouch is installed:** stored rows are kept so that admins can review the audit trail. Ouch does not delete old rows by age, but it erases the rows of closed Atlassian accounts every week (see "Closed accounts"). The activity page shows up to 90 days. Reviewer suggestions are ignored after a short time but stay in the table.
 - **Deleting individual records:** admins can delete per-project settings and app account entries on **Ouch: agents**. An approval that is undone is marked revoked, not deleted, so the audit trail stays complete.
 - **Uninstalling:** when Ouch is uninstalled, Atlassian soft-deletes all of its Forge-hosted data. Atlassian keeps it for 28 days so that the installation can be recovered, then deletes it permanently. If your site is deleted, the app data is deleted with it.
 - **Data in Jira:** comments, labels, issue properties and the demo project are part of your Jira site. Uninstalling does not remove them. A Jira admin can delete them. To remove the demo data, delete the `PAY` project.
-- **Closed Atlassian accounts:** see "Your rights" below.
+- **Closed Atlassian accounts:** erased every week. See "Closed accounts" below.
 
 ## Your rights
 
@@ -90,7 +91,15 @@ Ouch stores data on behalf of the organisation that installed it. For access, co
 
 ## Closed accounts
 
-Ouch declares that it stores personal data (Atlassian account IDs, and work item titles inside its stored reasons). It uses Atlassian's personal data reporting service to find accounts that have been closed and deletes their records. This check is being added in the next release; until then, uninstalling Ouch deletes all of its stored data.
+Ouch declares that it stores personal data: Atlassian account IDs, and work item titles inside the stored reasons of a check. Once a week Ouch sends the account IDs it holds to Atlassian's personal data reporting service, which says which of those accounts have been closed. The check runs inside Atlassian's platform; nothing leaves it.
+
+For every closed account, Ouch:
+
+- deletes the records about that account: its risk checks, its cached verdicts, the workflow rule's decisions on its moves, pauses of it, its lanes and lane history, its daily budget rows, approvals given for it, its entry in the admin's app account list, reviewer suggestions of it, its comment keys, and checks delegated through it;
+- removes it from records about other people or agents, where it was only the person who acted. The approver, the person who revoked an approval, paused an agent, changed a setting or tried a simulated move is cleared. An approval it gave still counts, but it is shown as given by a closed account;
+- replaces the stored reasons of other checks that quoted its display name (a collision with its lane) with a fixed sentence.
+
+Ouch stores no names, email addresses or avatars, so when the service says an account's profile has changed there is nothing to update. If a weekly check fails part way, the next one finishes the job.
 
 ## Children
 

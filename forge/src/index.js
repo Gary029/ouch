@@ -1,4 +1,4 @@
-import api, { assumeTrustedRoute, getAppContext } from '@forge/api';
+import api, { assumeTrustedRoute, getAppContext, privacy } from '@forge/api';
 import Resolver from '@forge/resolver';
 import { Queue } from '@forge/events';
 import { publishGlobal } from '@forge/realtime';
@@ -17,6 +17,7 @@ import { handoffSentence } from './handoff.js';
 import { resolveReviewer, pickCache } from './teamwork.js';
 import { listActivity, setPause, getSettings, saveSettings, removeSettings, pausedFrom, PAUSED_MESSAGE, getAppAccounts, setAppAccount, appListsFrom } from './activity.js';
 import { writeVerdictProperty } from './verdictProperty.js';
+import { runPersonalDataReport } from './privacy.js';
 
 // Re-exported for modules that reuse Ouch's checks (for example a workflow validator).
 export { agentClearance, validKey, resolveActor, clearanceFor, runAssessment };
@@ -695,3 +696,22 @@ export const validate = (payload) => validateTransition(payload, validatorJira, 
   budget: budgetStore,
   log: (m) => console.log(m),
 }).then(({ result, errorMessage }) => (result ? { result: true } : { result: false, errorMessage }));
+
+// ---------- personal data reporting (weekly scheduled trigger) ----------
+// Reports every Atlassian account id Ouch stores to Atlassian's personal data reporting API (as the app, an
+// Atlassian endpoint: no egress) and erases what it holds on closed accounts. The logic is in privacy.js.
+
+export async function privacyReport() {
+  try {
+    await migrate();
+    await runPersonalDataReport({
+      query: async (q, params = []) => ((params.length ? sql.prepare(q).bindParams(...params) : sql.prepare(q)).execute()).then((r) => r.rows || []),
+      exec: async (q, params = []) => { await (params.length ? sql.prepare(q).bindParams(...params) : sql.prepare(q)).execute(); },
+      report: (accounts) => privacy.reportPersonalData(accounts),
+      log: (m) => console.log(m),
+    });
+  } catch (e) {
+    // No message: a SQL error can quote the values of the statement.
+    console.error(`privacy report: not run (${e?.code ?? 'error'})`);
+  }
+}

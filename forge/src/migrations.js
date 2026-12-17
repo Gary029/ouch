@@ -182,6 +182,16 @@ export const MIGRATIONS = [
   ['v032_agent_verdicts_via', 'ALTER TABLE agent_verdicts ADD COLUMN via VARCHAR(16)'],
   // The assignment snapshot lookup (index.js assignmentSnapshot): issue, agent, via 'assign', newest first.
   ['v033_agent_verdicts_via_index', 'CREATE INDEX idx_agent_verdicts_via ON agent_verdicts (issue_key, actor_id, via, at_ms)'],
+  // Personal data reporting runs (privacy.js): one row per UTC day a weekly run started, so a duplicate trigger
+  // invocation does not report the same accounts twice. Counts only: no account ids.
+  ['v034_privacy_runs', `CREATE TABLE IF NOT EXISTS privacy_runs (
+       run_day CHAR(10) NOT NULL PRIMARY KEY,
+       started_at_ms BIGINT NOT NULL,
+       finished_at_ms BIGINT,
+       reported INT,
+       closed INT,
+       status VARCHAR(16) NOT NULL
+     )`],
 ];
 
 /** The errors a DDL statement gives when what it adds is already there (MySQL / TiDB 1060 and 1061). */

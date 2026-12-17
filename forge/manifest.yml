@@ -285,6 +285,12 @@ modules:
       filter:
         ignoreSelf: true
 
+  # Atlassian's personal data reporting, once a week: closed accounts are erased from Forge SQL (forge/src/privacy.js).
+  scheduledTrigger:
+    - key: ouch-privacy-report
+      function: privacy-report
+      interval: week
+
   consumer:
     - key: ouch-walker
       queue: ouch-walks
@@ -332,6 +338,9 @@ modules:
     - key: walker
       handler: index.walker
       timeoutSeconds: 300
+    - key: privacy-report
+      handler: index.privacyReport
+      timeoutSeconds: 900
 
 resources:
   - key: panel
@@ -355,6 +364,8 @@ permissions:
     - manage:jira-project
     - manage:jira-configuration
     - storage:app
+    # Atlassian's personal data reporting API (@forge/api privacy.reportPersonalData), for the weekly closed-account check.
+    - report:personal-data
     # Teamwork Graph (Preview), read as the signed-in user in the panel: who recently worked on what a change
     # reaches, and their teams (forge/src/teamwork.js). A declined scope only leaves rows out.
     - read:graph:user:atlassian
