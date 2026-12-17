@@ -4,7 +4,7 @@ Ouch for Jira is a free Forge app maintained by a small independent team. Suppor
 
 ## How to get help
 
-- **Email:** SUPPORT_EMAIL_TODO (a shared support inbox, not a personal address)
+- **Issues:** https://github.com/Gary029/ouch/issues
 - **Bugs and feature requests:** https://github.com/Gary029/ouch/issues. Do not post security problems or customer data there.
 - **Documentation:** https://github.com/Gary029/ouch#readme
 
@@ -19,7 +19,7 @@ Do not send passwords, API tokens or exports of customer data.
 
 ## Response targets
 
-Support hours: Monday to Friday, 09:00 to 17:00, Western Indonesia Time (WIB, UTC+7). Public holidays in Indonesia are excluded. <!-- TODO: confirm hours and time zone with the account owner. -->
+Support is best effort: we aim to reply within 2 business days.
 
 | Severity | Example | First response | Updates |
 |---|---|---|---|
@@ -32,7 +32,7 @@ Support hours: Monday to Friday, 09:00 to 17:00, Western Indonesia Time (WIB, UT
 
 ## Reporting a security issue
 
-Email SUPPORT_EMAIL_TODO with the subject line starting "SECURITY". <!-- Optional: use a separate SECURITY_EMAIL_TODO. -->
+Report security issues privately through GitHub's "Report a vulnerability" button on https://github.com/Gary029/ouch/issues (Security tab), not in a public issue. <!-- Optional: use a separate SECURITY_EMAIL_TODO. -->
 
 - We acknowledge it within 1 business day.
 - We give a first assessment within 3 business days.
@@ -50,4 +50,4 @@ Test only on your own Jira site. Do not access other customers' data, and do not
 
 ## Data and privacy
 
-See the privacy policy: PRIVACY_URL_TODO (source: `docs/marketplace/PRIVACY.md`).
+See the privacy policy: https://github.com/Gary029/ouch/blob/main/docs/marketplace/PRIVACY.md (source: `docs/marketplace/PRIVACY.md`).

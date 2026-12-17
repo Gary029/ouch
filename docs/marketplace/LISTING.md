@@ -144,12 +144,12 @@ https://github.com/Gary029/ouch#readme
 
 ## Other URLs
 
-- Privacy policy: `PRIVACY_URL_TODO`. Suggested: `https://gary029.github.io/ouch/marketplace/PRIVACY`. GitHub Pages is not enabled yet. The blob URL `https://github.com/Gary029/ouch/blob/main/docs/marketplace/PRIVACY.md` also works once this folder is pushed.
-- Support / SLA page: `SUPPORT_URL_TODO`, the same way with `SUPPORT.md`.
+- Privacy policy: https://github.com/Gary029/ouch/blob/main/docs/marketplace/PRIVACY.md
+- Support / SLA page: https://github.com/Gary029/ouch/blob/main/docs/marketplace/SUPPORT.md
 - Issue tracker: `https://github.com/Gary029/ouch/issues`
 - End User Terms: use Atlassian's standard customer agreement option in the form.
 - Demo video: `VIDEO_URL_TODO` (the Devpost film can be reused)
-- Support email: `SUPPORT_EMAIL_TODO`
+- Support: https://github.com/Gary029/ouch/issues
 
 ## Trademark line (in the description and the footer of the support page)
 

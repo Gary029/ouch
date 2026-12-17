@@ -149,7 +149,7 @@ When a change is risky, the issue panel suggests who should review it. It asks T
 
 ## 10. Vulnerability handling
 
-- Reports go to SUPPORT_EMAIL_TODO (subject "SECURITY") or through Atlassian's Marketplace security program. Acknowledged within 1 business day; see `SUPPORT.md`.
+- Reports go to GitHub private vulnerability reporting (https://github.com/Gary029/ouch/issues) or through Atlassian's Marketplace security program. Acknowledged within 1 business day; see `SUPPORT.md`.
 - Fixes follow Atlassian's Marketplace security bug fix policy timeframes, by severity. **UNVERIFIED:** current day counts. Check https://developer.atlassian.com/platform/marketplace/security-bug-fix-policy/ before quoting numbers.
 - Dependencies: `npm ci` from a lockfile. CI runs 175 tests on every push. ACTION (optional): enable Dependabot or `npm audit` in CI.
 - No secrets in the app. Forge handles all authentication.

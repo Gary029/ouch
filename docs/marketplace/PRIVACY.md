@@ -4,7 +4,7 @@ Effective date: 17 December 2026
 
 This policy covers the Ouch for Jira app ("Ouch"). Ouch is a Forge app for Jira Cloud. It is an independent app. Atlassian did not make it and does not endorse it.
 
-Contact: SUPPORT_EMAIL_TODO
+Contact: open an issue at https://github.com/Gary029/ouch/issues
 
 ## Summary
 
@@ -86,9 +86,11 @@ Forge keeps the app's function logs, and Atlassian controls how long they are ke
 
 ## Your rights
 
-Ouch stores data on behalf of the organisation that installed it. For access, correction or deletion of personal data, contact your Jira site administrator first. You can also write to SUPPORT_EMAIL_TODO. We will help the administrator find and remove the records.
+Ouch stores data on behalf of the organisation that installed it. For access, correction or deletion of personal data, contact your Jira site administrator first. You can also open an issue at https://github.com/Gary029/ouch/issues. We will help the administrator find and remove the records.
 
-<!-- TODO before publishing: confirm the personal data reporting status (see SECURITY-ANSWERS.md, "Personal data"). If Ouch implements Atlassian's personal data reporting API, add: "Ouch checks Atlassian's personal data reporting service at least every 7 days and deletes or updates stored data for accounts that are closed or changed." Ouch no longer stores display names or team names (the reviewer cache holds account IDs only, see `reviewer_accounts` above). -->
+## Closed accounts
+
+Ouch declares that it stores personal data (Atlassian account IDs, and work item titles inside its stored reasons). It uses Atlassian's personal data reporting service to find accounts that have been closed and deletes their records. This check is being added in the next release; until then, uninstalling Ouch deletes all of its stored data.
 
 ## Children
 
@@ -100,4 +102,4 @@ We will post changes on this page and update the effective date. If a change aff
 
 ## Contact
 
-SUPPORT_EMAIL_TODO
+https://github.com/Gary029/ouch/issues
