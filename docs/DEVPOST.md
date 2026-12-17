@@ -1,6 +1,6 @@
 # Ouch for Jira: Devpost submission, field by field
 
-Every field below is ready to paste. Open placeholders: `VIDEO_URL_TODO`, `INSTALL_LINK` (the full URL is in [install-link.txt](install-link.txt)), `MARKETPLACE_LINK_TODO` (only if the listing is really submitted). Numbers come from [stop-rate.md](stop-rate.md), [replay-results.md](replay-results.md), [realworld-results.md](realworld-results.md), [research/money-impact.md](research/money-impact.md) and the test suites. Previous version: [DEVPOST_v1.md](DEVPOST_v1.md). Writing method: `C:\Users\marve\ouch-video\research\devpost-writing.md`.
+Every field below is ready to paste. Open placeholders: `https://youtu.be/7HfCtNiPPtY`, `INSTALL_LINK` (the full URL is in [install-link.txt](install-link.txt)), `MARKETPLACE_LINK_TODO` (only if the listing is really submitted). Numbers come from [stop-rate.md](stop-rate.md), [replay-results.md](replay-results.md), [realworld-results.md](realworld-results.md), [research/money-impact.md](research/money-impact.md) and the test suites. Previous version: [DEVPOST_v1.md](DEVPOST_v1.md). Writing method: `C:\Users\marve\ouch-video\research\devpost-writing.md`.
 
 Rules check ([research/codegeist-2026-rules.md](research/codegeist-2026-rules.md), VERIFIED section): five criteria, equally weighted, tie-break in the order Technological Implementation, Design, Potential Impact, Innovation/Idea, Presentation. One Grand Prize plus one Bonus Prize per submission at most, so enter every bonus that fits and lead with the strongest.
 
@@ -32,8 +32,8 @@ Best Agents (lead) · Best app with Atlassian MCP · Best Teamwork Graph integra
 
 ## Links
 
-- Video: VIDEO_URL_TODO
-- Install: INSTALL_LINK
+- Video: https://youtu.be/7HfCtNiPPtY
+- Install: see [install-link.txt](install-link.txt)
 - Code (MIT): https://github.com/Gary029/ouch
 
 ---
@@ -66,7 +66,7 @@ The two options teams have today both fail. No guard lets the agent through. App
 
 ### How we built it
 
-One Forge app (version 6.7.0, `nodejs22.x`, no egress, eligible for Runs on Atlassian):
+One Forge app (version 7.1.0, `nodejs22.x`, no egress, eligible for Runs on Atlassian):
 
 | Forge module | What Ouch does with it |
 |---|---|
@@ -78,7 +78,7 @@ One Forge app (version 6.7.0, `nodejs22.x`, no egress, eligible for Runs on Atla
 | `trigger` + `consumer` | On assignment to an agent: check and comment, off the event path. |
 | Forge SQL, `@forge/realtime`, Teamwork Graph | Approvals and holds; live panel refresh; reviewer pick. |
 
-The check is a bounded walk of Jira links, parents and subtasks that follows link direction. The rule for agents is fixed: act alone within one link of assigned work, with no team decision, past incident, customer or goal within two links. No model decides. Panel, Rovo, MCP and Teamwork Graph calls run as the signed-in user, so Ouch never shows an item the caller can't open. 368 unit tests, 591 panel UI checks and 204 negative UI checks run in CI on every push.
+The check is a bounded walk of Jira links, parents and subtasks that follows link direction. The rule for agents is fixed: act alone within one link of assigned work, with no team decision, past incident, customer or goal within two links. No model decides. Panel, Rovo, MCP and Teamwork Graph calls run as the signed-in user, so Ouch never shows an item the caller can't open. 383 unit tests, 616 panel UI checks and 204 negative UI checks run in CI on every push.
 
 ### Challenges we ran into
 
@@ -106,11 +106,11 @@ Many agents act with a person's login: Claude Code with your API token, or a Rov
 
 | Criterion (from the rules) | Where to see it |
 |---|---|
-| **Technological Implementation**: "genuine, working, non-trivial implementation when tested, not just a shallow wrapper or a single hardcoded demo path" | 12 Forge module types in one app; the check runs on any work item, not only PAY ([engine/risk.js](https://github.com/Gary029/ouch/blob/main/engine/risk.js), [forge/src/validator.js](https://github.com/Gary029/ouch/blob/main/forge/src/validator.js)); 368 unit tests, 795 UI checks. |
+| **Technological Implementation**: "genuine, working, non-trivial implementation when tested, not just a shallow wrapper or a single hardcoded demo path" | 12 Forge module types in one app; the check runs on any work item, not only PAY ([engine/risk.js](https://github.com/Gary029/ouch/blob/main/engine/risk.js), [forge/src/validator.js](https://github.com/Gary029/ouch/blob/main/forge/src/validator.js)); 383 unit tests, 820 UI checks. |
 | **Design**: "a complete, coherent product experience, not just a technical proof of concept" | One sentence and one button per verdict; the refusal in Jira's own dialog; admin page, JQL, observe-only rollout; dark mode, keyboard, 2D fallback. |
 | **Potential Impact**: "a credible, specific case for solving a real problem for a real audience" | Software teams letting agents take Jira work. 41 of 100 approvals instead of 100, with a reason each; 120 of 120 out-of-task changes held ([stop-rate.md](https://github.com/Gary029/ouch/blob/main/docs/stop-rate.md)). |
 | **Innovation/Idea**: creative, novel, different from existing concepts | Approval gates exist. Ouch decides from links your team already made and names the link by key, in Jira, Rovo and MCP alike. |
-| **Presentation**: shows it "working end-to-end"; what problem, who it's for, why it matters | The video follows PAY-12 from 2:07 AM to approval at breakfast on a real Jira site: VIDEO_URL_TODO |
+| **Presentation**: shows it "working end-to-end"; what problem, who it's for, why it matters | The video follows PAY-12 from 2:07 AM to approval at breakfast on a real Jira site: https://youtu.be/7HfCtNiPPtY |
 
 **Why it matters in money.** Over 90% of mid-size and large companies put one hour of downtime at more than $300,000 ([ITIC, 2024](https://itic-corp.com/?p=3152)). Ouch doesn't predict outages; it trades a few minutes of a reviewer's time on a held change against that hour.
 
@@ -156,7 +156,7 @@ Ouch for Jira was submitted for listing on the Atlassian Marketplace: MARKETPLAC
 
 **Before you start.** Use a Forge demo site (Rovo included) where you are a Jira admin. Free developer sites often have no Rovo chat; everything except step 9 still works there. Teamwork Graph scopes need an org admin to allow them (on a personal demo site you are one). About 10 minutes.
 
-1. **Install.** Open INSTALL_LINK, pick your Jira site, and allow access when asked.
+1. **Install.** Open the install link, pick your Jira site, and allow access when asked.
 2. **Load the demo.** Jira settings (gear) > **Apps** > sidebar **Ouch: get started** > **Load demo data**. Ouch creates the company-managed project **PAY** with 15 made-up work items labelled `ouch-demo` and adds the Ouch rule to the PAY workflow on the moves into In Progress and Done. Expected: "Added the Ouch rule to the PAY workflow." Ouch won't touch a PAY project it didn't create.
 3. **Only if the page shows three manual steps instead:** PAY > Project settings > Workflows > edit the workflow > select the transition into In Progress (then the one into Done) > Add rule > validator **Ouch: stop unsafe agent changes** > save the workflow.
 4. **Open PAY-12** "Raise payment retries to 10" and its **Ouch** panel. It links to PAY-11 "Decision: retries max 3", written after the outage INC-212.

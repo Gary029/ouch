@@ -18,8 +18,8 @@ Deadline: 23 Dec 2026 03:00 GMT+7 (22 Dec 12:00 PT). Updated 17 Dec 2026.
 - [ ] Live checks on the dev or demo site, after the final deploy: Try it as an agent on PAY-12 (held) and PAY-15 (goes through); approval then the move goes through; Rovo chat answer before and after approval; MCP from Claude Code; Teamwork Graph reviewer line; `ouchAgentVerdict = "stop"` returns PAY-12.
 - [ ] A real agent on its own account is held by the validator (record `accountType` in the logs). If it can't be shown, keep the video's tag "Ouch's own app account, moving as an agent".
 - [ ] Rehearse the README's 5-minute path on a brand-new Forge demo site (`forge site provision`, install from the distribution link).
-- [ ] Render and upload the film (public YouTube, captions from narration.json); replace `VIDEO_URL_TODO` in README, PITCH and DEVPOST.
-- [ ] Distribution install link for judges; replace `INSTALL_LINK_TODO`.
+- [x] Render and upload the film (https://youtu.be/7HfCtNiPPtY) (public YouTube, captions from narration.json); replace `VIDEO_URL_TODO` in README, PITCH and DEVPOST.
+- [x] Distribution install link for judges; replace `INSTALL_LINK_TODO`.
 - [ ] Replace `docs/img/panel.png` and capture the 6 gallery images ([DEVPOST.md](DEVPOST.md#gallery-plan-6-images-1500--1000-png-under-5-mb-light-theme-demo-data-only)).
 - [ ] Marketplace: submit the listing copy under a separate app ID ([marketplace/STEPS-FOR-USER.md](marketplace/STEPS-FOR-USER.md)); fill `MARKETPLACE_LINK_TODO` or drop that bonus.
 - [ ] Paste [DEVPOST.md](DEVPOST.md) into Devpost, click every link from a logged-out browser, submit with a buffer before the deadline.

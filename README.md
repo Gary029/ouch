@@ -4,10 +4,10 @@
 
 **AI agents can do ordinary work on their own. Ouch stops them when a change touches something your team protects, and shows exactly why.**
 
-[![Watch the video (3:15)](docs/img/devpost-thumbnail.png)](VIDEO_URL_TODO)
+[![Watch the video (3:27)](https://img.youtube.com/vi/7HfCtNiPPtY/maxresdefault.jpg)](https://youtu.be/7HfCtNiPPtY)
 
-- Video (3:15): VIDEO_URL_TODO
-- Install on your Jira Cloud site: INSTALL_LINK_TODO
+- Video (3:27): https://youtu.be/7HfCtNiPPtY
+- Install on your Jira Cloud site: [the install link](https://developer.atlassian.com/console/install/66484f8c-7ce8-42ad-945a-13ac07de1eed?signature=AYABeJG1BWb6zQ6lijKAnrb3rNoAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBZKtG%2FCJK8trXBYcpyvcONgAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDOQe89SFd2J4OYdrcwIBEIA7zBpL52Vpt%2FY%2FOp%2BQ0jBvNtoY0iBHvJ5raCR5jJQCcC1h%2BrnzSUAJe88luadOhrBiXrdL2XszK%2FapRGEAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgEwWCVaDMiTzA4BTExzP2dCAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMIEn61o6hGU6b%2BV72AgEQgDugyetk9vv0Kcp6jPD%2FzlzmpjVPg6iis1VjA5l0hFIdn89hpfJYeWMucOiWDkkVScj%2FXazOSrCSl4OZqQAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAdZELzKlCuPUzaHU5Jy2UXcAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAwdMg1rTragh0IIM3YCARCAOyCIAwIBhMoDajV2bX%2Bejqvxwa5JxHRqzX5nenwMsrkB48nTmZ3k0V0YQe44JtGxHN6zRxUx7ahbyK%2FzAgAAAAAMAAAQAAAAAAAAAAAAAAAAANdAjRtrs0vc2Uy%2BDnc82bL%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADLKuNDd%2FAJg1NAGmw1crPrlFxZvlLRUY6zQGLrAvvV7Ezfy8HIwFWsaejImBMUkOD%2B%2FhRcL5D0yP9NI0T%2FQpS0SKKE%3D&product=jira)
 - Codegeist 2026, Apps for Software Teams. Forge app with a Rovo agent, an MCP server and Teamwork Graph. Runs on Atlassian.
 - Technical detail and judge FAQ: [docs/DEVPOST.md](docs/DEVPOST.md)
 
@@ -27,7 +27,7 @@ Teams write decisions after outages like this into Jira: "retries max 3". An AI 
 
 Use a **Forge demo site** (Rovo included) as a Jira admin. Free developer sites often lack Rovo; only step 8 needs it.
 
-1. Install Ouch from INSTALL_LINK_TODO and allow access when Jira asks.
+1. Install Ouch from [the install link](https://developer.atlassian.com/console/install/66484f8c-7ce8-42ad-945a-13ac07de1eed?signature=AYABeJG1BWb6zQ6lijKAnrb3rNoAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBZKtG%2FCJK8trXBYcpyvcONgAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDOQe89SFd2J4OYdrcwIBEIA7zBpL52Vpt%2FY%2FOp%2BQ0jBvNtoY0iBHvJ5raCR5jJQCcC1h%2BrnzSUAJe88luadOhrBiXrdL2XszK%2FapRGEAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgEwWCVaDMiTzA4BTExzP2dCAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMIEn61o6hGU6b%2BV72AgEQgDugyetk9vv0Kcp6jPD%2FzlzmpjVPg6iis1VjA5l0hFIdn89hpfJYeWMucOiWDkkVScj%2FXazOSrCSl4OZqQAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAdZELzKlCuPUzaHU5Jy2UXcAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAwdMg1rTragh0IIM3YCARCAOyCIAwIBhMoDajV2bX%2Bejqvxwa5JxHRqzX5nenwMsrkB48nTmZ3k0V0YQe44JtGxHN6zRxUx7ahbyK%2FzAgAAAAAMAAAQAAAAAAAAAAAAAAAAANdAjRtrs0vc2Uy%2BDnc82bL%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADLKuNDd%2FAJg1NAGmw1crPrlFxZvlLRUY6zQGLrAvvV7Ezfy8HIwFWsaejImBMUkOD%2B%2FhRcL5D0yP9NI0T%2FQpS0SKKE%3D&product=jira) and allow access when Jira asks.
 2. Jira settings > **Apps** > **Ouch: get started** > **Load demo data**. Ouch creates the project PAY (15 made-up work items) and adds the Ouch rule to its workflow (or shows three manual steps).
 3. Open **PAY-12** "Raise payment retries to 10". It links to the team decision **PAY-11** "retries max 3", written after the March outage INC-212.
 4. Ouch panel, **View as: Person**: *Worth a second look*. **AI agent**: *Needs a person's OK first*. The agent view plays a 3D shockwave across what the change touches; it stops at the team decision with a red ripple.
