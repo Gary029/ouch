@@ -2,11 +2,11 @@
 
 # Ouch for Jira
 
-**AI agents can do ordinary work on their own. Ouch stops them only when a change touches something your team cares about, and shows exactly why.**
+**AI agents can do ordinary work on their own. Ouch stops them when a change touches something your team protects, and shows exactly why.**
 
-[![Watch the 3-minute video](docs/img/devpost-thumbnail.png)](VIDEO_URL_TODO)
+[![Watch the video (3:15)](docs/img/devpost-thumbnail.png)](VIDEO_URL_TODO)
 
-- Video (3 min): VIDEO_URL_TODO
+- Video (3:15): VIDEO_URL_TODO
 - Install on your Jira Cloud site: INSTALL_LINK_TODO
 - Codegeist 2026, Apps for Software Teams. Forge app with a Rovo agent, an MCP server and Teamwork Graph. Runs on Atlassian.
 - Technical detail and judge FAQ: [docs/DEVPOST.md](docs/DEVPOST.md)
@@ -17,6 +17,12 @@ On 12 June 2025 a Google Cloud service hit policy data with blank fields and cra
 
 Teams write decisions after outages like this into Jira: "retries max 3". An AI agent at 2 a.m. can't see them. 53% of organisations say AI agents have exceeded their intended permissions ([Cloud Security Alliance for Zenity, Apr 2026](https://cloudsecurityalliance.org/articles/more-than-half-of-organizations-experience-ai-agent-scope-violations-cloud-security-alliance-study-finds)). In Feb 2026 an agent's `terraform destroy` removed DataTalks.Club's production database.
 
+## Impact
+
+- Downtime costs the Global 2000 an estimated $600B a year ([Splunk / Oxford Economics, 2026](https://newsroom.cisco.com/content/r/newsroom/en/us/a/y2026/m05/the-600-billion-wake-up-call-new-splunk-research-reveals-downtime-is-a-systemic-business-crisis.html)), and 9 in 10 mid-size and large companies put one hour at over $300,000 ([ITIC, 2024](https://itic-corp.com/?p=3152)).
+- 87% of operators say their last serious outage could have been avoided with better management, processes or configuration ([Uptime Institute, 2026](https://intelligence.uptimeinstitute.com/resource/annual-outage-analysis-2026)).
+- Ouch isn't a predictor and doesn't claim to prevent outages: it adds a person's check, for a few minutes, to the agent changes linked to what a team protects.
+
 ## Try it in 5 minutes
 
 Use a **Forge demo site** (Rovo included) as a Jira admin. Free developer sites often lack Rovo; only step 8 needs it.
@@ -24,9 +30,9 @@ Use a **Forge demo site** (Rovo included) as a Jira admin. Free developer sites 
 1. Install Ouch from INSTALL_LINK_TODO and allow access when Jira asks.
 2. Jira settings > **Apps** > **Ouch: get started** > **Load demo data**. Ouch creates the project PAY (15 made-up work items) and adds the Ouch rule to its workflow (or shows three manual steps).
 3. Open **PAY-12** "Raise payment retries to 10". It links to the team decision **PAY-11** "retries max 3", written after the March outage INC-212.
-4. Ouch panel, **View as: Person**: *Worth a second look*. **AI agent**: *Needs a person's OK first*.
+4. Ouch panel, **View as: Person**: *Worth a second look*. **AI agent**: *Needs a person's OK first*. The agent view plays a 3D shockwave across what the change touches; it stops at the team decision with a red ripple.
 5. Click **Try it as an agent**. Ouch's own app account moves PAY-12 to In Progress and Jira holds it: *Ouch held this move: PAY-12 is linked to a team decision (PAY-11) that's outside the agent's work.* Your own drag goes through: people are never blocked.
-6. Click **Approve for AI agents** (*Approve for &lt;agent name&gt;* when an agent is assigned). Try again: *Moved to In Progress. Ouch let the AI agent through.*
+6. Click **Approve for AI agents** (*Approve for &lt;agent name&gt;* when an agent is assigned). Try again: *Moved to In Progress. Ouch let the AI agent through.* The panel also names who should review, picked from Teamwork Graph (Gary M in the film).
 7. **PAY-15** "Fix typo in receipt email": try it as an agent. Nothing important is linked, so it just goes.
 8. Rovo chat > Agents > **Ouch**: "Can an AI agent safely change PAY-12?" Same answer as the panel, approval included.
 9. JQL: `ouchAgentVerdict = "stop"` lists what agents can't move alone; also `ouchVerdict = "check"`, `ouchScore > 40`.
@@ -50,7 +56,7 @@ Every configuration step: [testing instructions](docs/DEVPOST.md#testing-instruc
 Sources: [stop-rate](docs/stop-rate.md), [replay](docs/replay-results.md), [real Jira](docs/realworld-results.md).
 
 - **Approvals:** 41 of 100 agent changes inside their task need a person in our synthetic replay, and 47 of 100 on a real Jira (MariaDB, 332 changes), against 100 for approve-every-move. That is about half, not "only the bad ones".
-- **Outside the task:** 120 of 120 agent changes outside their assigned work were held, on the tuning seeds and on 40 new seeds.
+- **Outside the task:** Ouch held every one of them: 120 of 120 agent changes outside their assigned work, on the tuning seeds and on 40 new seeds.
 - **Not a predictor:** the risk score's AUC is 0.553 over 40 fresh seeds (a coin flip is 0.500). The guard is a policy, not a forecast.
 - **Tests:** 368 unit tests (`npm test`), 591 panel UI checks and 204 negative UI checks ([test/ui/README.md](test/ui/README.md)).
 

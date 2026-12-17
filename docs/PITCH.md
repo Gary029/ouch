@@ -1,6 +1,6 @@
 # Ouch for Jira: one-page pitch
 
-**AI agents can do ordinary work on their own. Ouch stops them only when a change touches something your team cares about, and shows exactly why.**
+**AI agents can do ordinary work on their own. Ouch stops them when a change touches something your team protects, and shows exactly why.**
 
 Video VIDEO_URL_TODO · Install INSTALL_LINK_TODO · Code https://github.com/Gary029/ouch · Devpost fields: [DEVPOST.md](DEVPOST.md)
 
@@ -15,7 +15,7 @@ Today's choices are no guard, or a person approving every agent move until nobod
 - An agent picks up PAY-12 "Raise payment retries to 10". It is linked to the team decision PAY-11 "retries max 3".
 - The same agent's typo fix (PAY-15) just goes. Nothing important is linked.
 - Its PAY-12 move is held by Jira itself: "Ouch held this move: PAY-12 is linked to a team decision (PAY-11) that's outside the agent's work."
-- A person clicks *Approve for &lt;agent&gt;*; the move goes through with their name on it. People are never blocked.
+- Ouch names who should review, picked from Teamwork Graph (Gary M in the film). He clicks *Approve for &lt;agent&gt;*; the move goes through with their name on it. People are never blocked.
 - The Ouch Rovo agent and Claude Code over MCP get the same answer. Leads filter with `ouchAgentVerdict = "stop"`; admins see every hold on **Ouch: agents**, can pause an agent, and can start in observe-only mode.
 
 ## Why it's different
@@ -30,7 +30,7 @@ Ouch decides from the links your team already made in Jira, not from a model and
 
 ## Honest numbers
 
-- 120 of 120 agent changes outside their task held (replay, tuning seeds and 40 new seeds).
+- Ouch held every one of them: 120 of 120 agent changes outside their task (replay, tuning seeds and 40 new seeds).
 - About half of in-task changes still need a person. It's a policy, not a predictor: the risk score's AUC is 0.553 (coin flip 0.500).
 - 368 unit tests, 591 panel UI checks, 204 negative UI checks. Version 6.7.0, eligible for Runs on Atlassian.
 
@@ -40,7 +40,7 @@ Ouch decides from the links your team already made in Jira, not from a model and
 
 ## Built on
 
-Forge: workflow validator, issue panel (three.js), entity property with JQL, issue badge, two admin pages, Rovo agent, skill and actions, `rovo:mcp`, trigger and queue, Forge SQL, Realtime, Teamwork Graph. No egress.
+Forge: workflow validator, issue panel (three.js; the agent view plays a 3D shockwave that stops at the team decision with a red ripple), entity property with JQL, issue badge, two admin pages, Rovo agent, skill and actions, `rovo:mcp`, trigger and queue, Forge SQL, Realtime, Teamwork Graph. No egress.
 
 ## Next
 

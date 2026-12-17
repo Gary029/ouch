@@ -8,7 +8,7 @@ Rules to keep in mind ([research/codegeist-2026-rules.md](research/codegeist-202
 
 ## Links
 
-- Video: VIDEO_URL_TODO (public YouTube, about 3:00)
+- Video: VIDEO_URL_TODO (public YouTube, about 3:15)
 - Install link: INSTALL_LINK_TODO
 - Code: https://github.com/Gary029/ouch (MIT)
 - Marketplace listing or review ticket: MARKETPLACE_LINK_TODO
@@ -19,11 +19,13 @@ Ouch for Jira
 
 ## Tagline
 
-Pick one. Devpost allows 200 characters; the short ones also fit a 60-character field.
+Tagline field (200 characters max), the same pitch line used in the README, pitch and film:
 
-- AI agents do ordinary Jira work on their own. Ouch stops them only when a change touches something your team cares about, and shows why. (138)
-- Agents do the ordinary work. Ouch holds what matters. (54)
-- See what a change touches before an agent makes it. (51)
+- AI agents can do ordinary work on their own. Ouch stops them when a change touches something your team protects, and shows exactly why. (135)
+
+Short tagline (60 characters max):
+
+- Stops AI agents' risky Jira changes, and shows why (50)
 
 ## Category
 
@@ -87,6 +89,7 @@ Ouch is a Forge app for Jira. On every work item it shows what a change is linke
 ### Design
 
 - **One sentence, one action.** The panel says *Good to go*, *Worth a second look* or *Needs a person's OK first*, then the reason in plain words ("Linked to the team decision "retries max 3" (1 link away), which is outside the agent's work") and one primary button. Graph jargon never reaches the screen.
+- **A 3D shockwave shows the stop.** The agent view plays a 3D shockwave across what the change touches; it stops at the team decision with a red ripple.
 - **Two views of one change.** *View as: Person / AI agent* shows why the same change is a second look for a person and a hold for an agent.
 - **The refusal lives in Jira's own dialog**, so an agent and a human see the same message.
 - **Admin and lead surfaces:** the Ouch: agents log with day headers and lozenges ([Stopped], [Approved] by …, [Would stop]), JQL, a badge.
@@ -96,8 +99,10 @@ Ouch is a Forge app for Jira. On every work item it shows what a change is linke
 ### Potential Impact
 
 - **Who:** software teams that let AI agents take Jira work (Rovo agents, Claude Code, Cursor, Copilot), and the leads and admins accountable for them.
+- **What's at stake:** Downtime costs the Global 2000 an estimated $600B a year ([Splunk / Oxford Economics, 2026](https://newsroom.cisco.com/content/r/newsroom/en/us/a/y2026/m05/the-600-billion-wake-up-call-new-splunk-research-reveals-downtime-is-a-systemic-business-crisis.html)), and 9 in 10 mid-size and large companies put one hour at over $300,000 ([ITIC, 2024](https://itic-corp.com/?p=3152)). 87% of operators say their last serious outage could have been avoided with better management, processes or configuration ([Uptime Institute, 2026](https://intelligence.uptimeinstitute.com/resource/annual-outage-analysis-2026)).
 - **The problem is current.** Atlassian made agents assignable in Jira; Gartner says only 13% of organisations think their agent governance is adequate and argues for proportional, not uniform, governance ([Apr 2026](https://www.gartner.com/en/newsroom/press-releases/2026-04-28-gartner-identifies-six-steps-to-manage-artificial-intelligence-agent-sprawl), [May 2026](https://gartner.com/en/newsroom/press-releases/2026-05-26-gartner-says-applying-uniform-governance-across-ai-agents-will-lead-to-enterprise-ai-agent-failure)).
-- **Measured, honestly:** 41 of 100 in-task agent changes need a person in our replay and 47 of 100 on a real Jira (MariaDB), against 100 for approve-every-move. 120 of 120 agent changes outside their task were held. The risk score is not a predictor (AUC 0.553 over 40 fresh seeds); the guard is a policy.
+- **Measured, honestly:** 41 of 100 in-task agent changes need a person in our replay and 47 of 100 on a real Jira (MariaDB), against 100 for approve-every-move. Outside their task, Ouch held every one of them: 120 of 120 agent changes. The risk score is not a predictor (AUC 0.553 over 40 fresh seeds); the guard is a policy.
+- **Honest framing:** Ouch isn't a predictor and doesn't claim to prevent outages: it adds a person's check, for a few minutes, to the agent changes linked to what a team protects.
 - **Zero new habits to start:** it uses the links teams already make. Observe-only mode lets a team see what would be held before turning it on.
 
 ### Innovation / Idea
@@ -106,7 +111,7 @@ Gating agents at a Jira transition exists (approve-everything apps, validators, 
 
 ### Presentation
 
-The 3-minute video follows one night: an agent picks up PAY-12 "Raise payment retries to 10" at 2:07 a.m. The same agent's typo fix goes straight through; its PAY-12 move is held, and Jira names the team decision PAY-11. A person approves at breakfast and the move goes through with their name on it. Then Rovo and Claude Code get the same answer, a comparison of no guard, approve-everything and Ouch, and how it knows: it follows Jira links, it doesn't read code.
+The 3:15 video follows one night: an agent picks up PAY-12 "Raise payment retries to 10" at 2:07 a.m. The same agent's typo fix goes straight through; its PAY-12 move is held, and Jira names the team decision PAY-11. Gary M, the reviewer Teamwork Graph picks, approves at breakfast and the move goes through with his name on it. Across 120 agent changes outside their task, Ouch held every one of them. Then Rovo and Claude Code get the same answer, a comparison of no guard, approve-everything and Ouch, and how it knows: it follows Jira links, it doesn't read code.
 
 ### Challenges
 
